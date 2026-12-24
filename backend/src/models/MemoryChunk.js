@@ -51,6 +51,18 @@ const memoryChunkSchema = new mongoose.Schema(
             index: true,
             default: null,
         },
+        category: {
+            type: String,
+            enum: ["profile", "chat"],
+            default: "chat",
+            index: true,
+        },
+        key: {
+            type: String,
+            trim: true,
+            default: null,
+            index: true,
+        },
     },
     {
         timestamps: true,
@@ -60,6 +72,7 @@ const memoryChunkSchema = new mongoose.Schema(
 
 memoryChunkSchema.index({ userId: 1, sessionId: 1, createdAt: -1 });
 memoryChunkSchema.index({ userId: 1, type: 1, createdAt: -1 });
+memoryChunkSchema.index({ userId: 1, key: 1 });
 
 export const MemoryChunk = mongoose.model("MemoryChunk", memoryChunkSchema);
 export default MemoryChunk;

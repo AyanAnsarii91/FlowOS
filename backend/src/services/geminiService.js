@@ -2,7 +2,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 
 const DEFAULT_PRIMARY_MODEL = "gemini-3.1-flash-lite";
 const DEFAULT_MAX_OUTPUT_TOKENS = 120;
-const MODEL_TIMEOUT_MS = 4500;
+const MODEL_TIMEOUT_MS = 8000;
 const VALID_INTENTS = ["addressed_to_ai", "side_conversation", "noise"];
 
 const getIstNow = () => `${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST`;
@@ -19,16 +19,18 @@ const SYSTEM_INSTRUCTION = [
 ].join("\n");
 
 const ACTION_SCHEMA_HINT = [
-    'Supported optional "action" types (use null for normal chat/general knowledge):',
+    'Supported optional "action" (use null for normal chat/general knowledge):',
     '- SAVE_MEMORY: {"type":"SAVE_MEMORY","payload":{"text":"...","type":"reminder"|"note"|"plan"}}',
-    '- OPEN_APP: {"type":"OPEN_APP","payload":{"appName":"youtube"|"spotify"|"whatsapp"|"camera"|"maps"|"instagram"|"chrome"}}',
-    '- SET_ALARM: {"type":"SET_ALARM","payload":{"hour":6,"minutes":30,"message":"Wake up"}} (convert subah/AM & shaam/raat/PM to 24h)',
-    '- OPEN_SETTINGS: {"type":"OPEN_SETTINGS","payload":{"setting":"wifi"|"bluetooth"|"hotspot"|"internet"|"data"}} (only opens settings panel)',
+    '- SET_ALARM: {"type":"SET_ALARM","payload":{"hour":6,"minutes":30,"message":"Wake up"}} (ONLY when user explicitly asks to set an alarm WITH a time)',
     '- PLAY_YOUTUBE: {"type":"PLAY_YOUTUBE","payload":{"query":"..."}}',
-    '- PLAY_STORE: {"type":"PLAY_STORE","payload":{"query":"..."}} (search/install app or game from Google Play Store)',
-    '- SCROLL: {"type":"SCROLL","payload":{"direction":"up"|"down"}} (scroll current app/feed/reels)',
-    '- TAP_TEXT: {"type":"TAP_TEXT","payload":{"text":"..."}} (tap a visible button/item by text)',
-    '- WHATSAPP_MSG: {"type":"WHATSAPP_MSG","payload":{"text":"..."}}',
+    '- INSTAGRAM_REELS: {"type":"INSTAGRAM_REELS","payload":{"scrollCount":1}}',
+    '- PLAYSTORE_INSTALL: {"type":"PLAYSTORE_INSTALL","payload":{"appName":"..."}}',
+    '- WHATSAPP_SEND: {"type":"WHATSAPP_SEND","payload":{"phone":"","text":"..."}}',
+    '- CALL_PHONE: {"type":"CALL_PHONE","payload":{"number":"...","autoCall":false}}',
+    '- SYSTEM_ACTION: {"type":"SYSTEM_ACTION","payload":{"action":"BACK"|"HOME"|"RECENTS"|"NOTIFICATIONS"|"QUICK_SETTINGS"|"SCREENSHOT"|"WIFI"|"BLUETOOTH"|"HOTSPOT"|"INTERNET"}}',
+    '- MEDIA_CONTROL: {"type":"MEDIA_CONTROL","payload":{"command":"PLAY"|"PAUSE"|"NEXT"|"PREVIOUS"}}',
+    '- OPEN_APP: {"type":"OPEN_APP","payload":{"appName":"youtube"|"spotify"|"whatsapp"|"camera"|"maps"|"instagram"|"chrome"}}',
+    '- SCROLL / TAP_TEXT: {"type":"SCROLL","payload":{"direction":"up"|"down"}} | {"type":"TAP_TEXT","payload":{"text":"..."}}',
 ].join("\n");
 
 const TRANSCRIBE_INSTRUCTION = [
@@ -74,10 +76,13 @@ const formatMemories = (memories = []) =>
         : "(None.)";
 
 const normalizeAction = (action) => {
-    if (!action || typeof action !== "object" || typeof action.type !== "string") return null;
-    const type = action.type.trim().toUpperCase();
-    if (!["SAVE_MEMORY", "OPEN_APP", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "PLAY_STORE", "SCROLL", "TAP_TEXT", "WHATSAPP_MSG"].includes(type)) return null;
-    return { type, payload: action.payload && typeof action.payload === "object" ? action.payload : {} };
+    if (!action || typeof action !== "object") return null;
+    const rawType = typeof action.type === "string" ? action.type : typeof action.action === "string" ? action.action : "";
+    const type = rawType.trim().toUpperCase();
+    const allowed = ["SAVE_MEMORY", "OPEN_APP", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "INSTAGRAM_REELS", "PLAYSTORE_INSTALL", "PLAY_STORE", "WHATSAPP_SEND", "WHATSAPP_MSG", "CALL_PHONE", "SYSTEM_ACTION", "MEDIA_CONTROL", "SCROLL", "TAP_TEXT"];
+    if (!allowed.includes(type)) return null;
+    const payload = action.payload && typeof action.payload === "object" ? action.payload : action.params && typeof action.params === "object" ? action.params : {};
+    return { type, payload };
 };
 
 const normalizeIntent = (rawIntent, transcript, reply) => {

@@ -135,19 +135,30 @@ export const requestMicPermission = async () => {
  * Configures SDK 58 audio mode for Bluetooth earbuds routing (no earpiece) and media ducking.
  */
 export const configureAudioMode = async ({ allowsRecording = true, duckOthers = true } = {}) => {
+  const baseMode = {
+    allowsRecording,
+    playsInSilentMode: true,
+    shouldPlayInBackground: true,
+    shouldRouteThroughEarpiece: false,
+    interruptionMode: duckOthers ? "duckOthers" : "mixWithOthers",
+  };
   try {
-    await setAudioModeAsync({
-      allowsRecording,
-      playsInSilentMode: true,
-      shouldPlayInBackground: true,
-      allowsBackgroundRecording: false,
-      shouldRouteThroughEarpiece: false,
-      interruptionMode: duckOthers ? "duckOthers" : "mixWithOthers",
-    });
-    return { ok: true, error: null };
-  } catch (error) {
-    logFullError("setAudioModeAsync error", error);
-    return { ok: false, error: error?.message || "Unable to configure audio mode." };
+    // Enable native background recording on dev builds; safely downgrade if Expo Go rejects it
+    await setAudioModeAsync({ ...baseMode, allowsBackgroundRecording: true });
+    return { ok: true, error: null, backgroundRecording: true };
+  } catch (err) {
+    if (String(err?.code || "").includes("ERR_AUDIO_RECORDING_SERVICE") || /background/i.test(String(err?.message || ""))) {
+      console.warn("[ambient] Background recording service unavailable; falling back to JS audio mode.");
+      try {
+        await setAudioModeAsync({ ...baseMode, allowsBackgroundRecording: false });
+        return { ok: true, error: null, backgroundRecording: false };
+      } catch (fallbackErr) {
+        logFullError("setAudioModeAsync fallback error", fallbackErr);
+        return { ok: false, error: fallbackErr?.message || "Unable to configure audio mode." };
+      }
+    }
+    logFullError("setAudioModeAsync error", err);
+    return { ok: false, error: err?.message || "Unable to configure audio mode." };
   }
 };
 

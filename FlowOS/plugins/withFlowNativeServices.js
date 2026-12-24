@@ -5,7 +5,8 @@ const {
   withDangerousMod,
 } = require("expo/config-plugins");
 
-const SERVICE_NAME = "com.ayan.flowos.flownative.FlowAccessibilityService";
+const ACCESSIBILITY_SERVICE_NAME = "com.ayan.flowos.flownative.FlowAccessibilityService";
+const VOICE_SERVICE_NAME = "com.ayan.flowos.flownative.FlowVoiceService";
 const ACCESSIBILITY_XML_FILENAME = "accessibility_service_config.xml";
 
 const ACCESSIBILITY_CONFIG_XML = `<?xml version="1.0" encoding="utf-8"?>
@@ -41,7 +42,7 @@ const withAccessibilityXml = (config) =>
     },
   ]);
 
-const withAccessibilityManifest = (config) =>
+const withFlowManifestEntries = (config) =>
   withAndroidManifest(config, (modConfig) => {
     const app = modConfig.modResults.manifest.application?.[0];
     if (!app) return modConfig;
@@ -50,48 +51,54 @@ const withAccessibilityManifest = (config) =>
       app.service = [];
     }
 
-    const alreadyAdded = app.service.some(
-      (svc) => svc?.$?.["android:name"] === SERVICE_NAME
-    );
-
-    if (!alreadyAdded) {
+    // 1. Register AccessibilityService
+    if (!app.service.some((s) => s?.$?.["android:name"] === ACCESSIBILITY_SERVICE_NAME)) {
       app.service.push({
         $: {
-          "android:name": SERVICE_NAME,
+          "android:name": ACCESSIBILITY_SERVICE_NAME,
           "android:permission": "android.permission.BIND_ACCESSIBILITY_SERVICE",
           "android:exported": "true",
         },
         "intent-filter": [
-          {
-            action: [
-              {
-                $: {
-                  "android:name":
-                    "android.accessibilityservice.AccessibilityService",
-                },
-              },
-            ],
-          },
+          { action: [{ $: { "android:name": "android.accessibilityservice.AccessibilityService" } }] },
         ],
         "meta-data": [
-          {
-            $: {
-              "android:name": "android.accessibilityservice",
-              "android:resource": "@xml/accessibility_service_config",
-            },
-          },
+          { $: { "android:name": "android.accessibilityservice", "android:resource": "@xml/accessibility_service_config" } },
         ],
       });
+    }
+
+    // 2. Register FlowVoiceService (foreground microphone service)
+    if (!app.service.some((s) => s?.$?.["android:name"] === VOICE_SERVICE_NAME)) {
+      app.service.push({
+        $: {
+          "android:name": VOICE_SERVICE_NAME,
+          "android:foregroundServiceType": "microphone",
+          "android:exported": "false",
+        },
+      });
+    }
+
+    // 3. Enable showWhenLocked + turnScreenOn on MainActivity for lock-screen replies
+    if (Array.isArray(app.activity)) {
+      const mainActivity = app.activity.find((a) =>
+        String(a?.$?.["android:name"] || "").endsWith("MainActivity")
+      );
+      if (mainActivity?.$) {
+        mainActivity.$["android:showWhenLocked"] = "true";
+        mainActivity.$["android:turnScreenOn"] = "true";
+      }
     }
 
     return modConfig;
   });
 
 /**
- * Expo config plugin registering FlowOS Android Accessibility Service.
+ * Expo config plugin registering FlowAccessibilityService, FlowVoiceService,
+ * and lock-screen wake attributes on MainActivity.
  */
 module.exports = function withFlowNativeServices(config) {
   config = withAccessibilityXml(config);
-  config = withAccessibilityManifest(config);
+  config = withFlowManifestEntries(config);
   return config;
 };

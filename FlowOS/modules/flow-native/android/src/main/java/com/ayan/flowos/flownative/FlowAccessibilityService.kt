@@ -7,6 +7,8 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -216,6 +218,93 @@ class FlowAccessibilityService : AccessibilityService() {
     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     startActivity(launchIntent)
     return true
+  }
+
+  /**
+   * Native Handler-based delayed smart tapper (independent of JS timers).
+   * Checks package guard, skips banners/ads/FlowOS UI, clicks real matching node.
+   */
+  fun performDelayedSmartTap(
+    targetPackage: String,
+    queryKeywords: List<String>,
+    skipKeywords: List<String>,
+    initialDelayMs: Long,
+    maxAttempts: Int,
+    intervalMs: Long,
+    callback: (Map<String, Any?>) -> Unit
+  ) {
+    val handler = Handler(Looper.getMainLooper())
+    val normQuery = queryKeywords.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    val normSkip = skipKeywords.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    val safeAttempts = maxAttempts.coerceIn(1, 20)
+    var attempt = 0
+
+    val pollRunnable = object : Runnable {
+      override fun run() {
+        attempt += 1
+        val root = rootInActiveWindow
+        val currentPkg = root?.packageName?.toString().orEmpty()
+
+        if (root != null && currentPkg == targetPackage) {
+          val match = findSmartNode(root, normQuery, normSkip)
+          if (match != null) {
+            val rect = Rect()
+            match.getBoundsInScreen(rect)
+            val cx = (rect.left + rect.right) / 2
+            val cy = (rect.top + rect.bottom) / 2
+            val label = (match.text?.toString() ?: match.contentDescription?.toString() ?: "").trim().take(60)
+            val clicked = clickNodeOrParent(match) || tapAt(cx.toFloat(), cy.toFloat())
+            if (clicked) {
+              callback(mapOf("ok" to true, "label" to label, "x" to cx, "y" to cy, "attempt" to attempt))
+              return
+            }
+          }
+        }
+
+        if (attempt < safeAttempts) {
+          handler.postDelayed(this, intervalMs.coerceAtLeast(200L))
+        } else {
+          val reason = if (currentPkg != targetPackage) "target_package_not_foreground:$currentPkg" else "no_matching_node"
+          callback(mapOf("ok" to false, "reason" to reason, "attempt" to attempt))
+        }
+      }
+    }
+
+    handler.postDelayed(pollRunnable, initialDelayMs.coerceAtLeast(0L))
+  }
+
+  private fun findSmartNode(
+    node: AccessibilityNodeInfo?,
+    queryKeywords: List<String>,
+    skipKeywords: List<String>
+  ): AccessibilityNodeInfo? {
+    if (node == null) return null
+    val cls = node.className?.toString()?.lowercase().orEmpty()
+    val isEditNode = node.isEditable || cls.contains("edittext")
+    val rawText = node.text?.toString()?.trim().orEmpty()
+    val rawDesc = node.contentDescription?.toString()?.trim().orEmpty()
+    val combined = "$rawText $rawDesc".trim().lowercase()
+
+    val isSkipped = skipKeywords.any { kw ->
+      if (kw == "ad") Regex("\\bad\\b").containsMatchIn(combined) else combined.contains(kw)
+    }
+
+    if (!isEditNode && node.isClickable && !isSkipped && combined.isNotEmpty()) {
+      val rect = Rect()
+      node.getBoundsInScreen(rect)
+      val height = rect.bottom - rect.top
+      val matchesQuery = queryKeywords.any { kw -> combined.contains(kw) }
+      val longEnough = rawText.length > 18 || rawDesc.length > 18
+      if (rect.top > 350 && height > 120 && (matchesQuery || longEnough)) {
+        return node
+      }
+    }
+
+    for (i in 0 until node.childCount) {
+      val found = findSmartNode(node.getChild(i), queryKeywords, skipKeywords)
+      if (found != null) return found
+    }
+    return null
   }
 
   companion object {

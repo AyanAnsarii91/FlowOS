@@ -127,3 +127,38 @@ export const launchAppByPackage = async (packageName) => {
     return false;
   }
 };
+
+/** Whether the native Handler-based delayed smart tapper is compiled in this build. */
+export const hasDelayedSmartTap = () =>
+  Boolean(NativeAccessibility?.performDelayedSmartTap);
+
+/**
+ * Runs a native Android Handler-based delayed tap loop (independent of JS timers).
+ * Resolves { ok: true, label, x, y, attempt } or { ok: false, reason }.
+ */
+export const performDelayedSmartTap = async (
+  targetPackage,
+  queryKeywords = [],
+  skipKeywords = [],
+  initialDelayMs = 2000,
+  maxAttempts = 8,
+  intervalMs = 600
+) => {
+  if (!NativeAccessibility?.performDelayedSmartTap) {
+    return { ok: false, reason: "native_method_unavailable" };
+  }
+  try {
+    const res = await NativeAccessibility.performDelayedSmartTap(
+      String(targetPackage),
+      Array.isArray(queryKeywords) ? queryKeywords : [],
+      Array.isArray(skipKeywords) ? skipKeywords : [],
+      Number(initialDelayMs),
+      Number(maxAttempts),
+      Number(intervalMs)
+    );
+    return res && typeof res === "object" ? res : { ok: false, reason: "invalid_result" };
+  } catch (err) {
+    console.warn("[Accessibility] performDelayedSmartTap error:", err?.message || String(err));
+    return { ok: false, reason: err?.message || "native_error" };
+  }
+};

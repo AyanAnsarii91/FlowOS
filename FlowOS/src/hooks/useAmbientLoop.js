@@ -1,6 +1,15 @@
 import { useEffect, useRef } from "react";
+import { AppState } from "react-native";
 import { useSessionStore } from "../store/useSessionStore";
-
+import { useAuthStore } from "../store/useAuthStore";
+import { API_BASE_URL } from "../services/ai/apiClient";
+import { executeDeviceAction } from "../services/actions/actionExecutor";
+import {
+  addVoiceListener,
+  isNativeVoiceAvailable,
+  startVoiceService,
+  stopVoiceService,
+} from "../services/native/voiceService";
 import {
   disableSessionMicRouting,
   enableSessionMicRouting,
@@ -10,18 +19,19 @@ import {
 } from "../services/audio/audioService";
 
 const POLL_MS = 100;
-const SPEECH_ONSET_DB = -34; // Ignore low background noise
-const SILENCE_DB = -38; // Below this after onset counts as silence
-const SILENCE_ENDPOINT_MS = 550; // Stop & send after ~550ms continuous silence
-const MIN_SPEECH_MS = 400; // Ignore tiny pops/clicks
-const MAX_CHUNK_MS = 8000; // Safety max cap
-const IDLE_RECYCLE_MS = 10000; // Recycle silently if no speech detected (no API call)
-const POST_TTS_GUARD_MS = 300; // Tail guard after TTS ends so speaker echo isn't captured
+const SPEECH_ONSET_DB = -34;
+const SILENCE_DB = -38;
+const SILENCE_ENDPOINT_MS = 550;
+const MIN_SPEECH_MS = 400;
+const MIN_PEAK_DB = -24;
+const MAX_CHUNK_MS = 8000;
+const IDLE_RECYCLE_MS = 10000;
+const POST_TTS_GUARD_MS = 300;
 
 /**
- * Smart VAD / silence-endpointing voice loop.
- * Starts recording, detects speech onset via live metering, stops & uploads
- * ~550ms after speech ends, and skips backend calls completely during silence.
+ * Unified ambient voice loop:
+ * - On native EAS dev builds with FlowVoiceService: runs Kotlin foreground PCM + WebSocket service.
+ * - Otherwise (Expo Go / older builds): runs the Smart VAD expo-audio chunk loop as fallback.
  */
 export const useAmbientLoop = ({
   isActive,
@@ -39,36 +49,87 @@ export const useAmbientLoop = ({
   const wasSpeakingRef = useRef(false);
   const onChunkRef = useRef(onChunkReady);
   const isAwakeRef = useRef(isAwake);
+  const appStateRef = useRef(AppState.currentState);
+  const peakDbRef = useRef(-Infinity);
+  const isRecordingRef = useRef(false);
   onChunkRef.current = onChunkReady;
   isAwakeRef.current = isAwake;
 
-  // Keep Bluetooth SCO active across ambient cycles (avoid flapping on 10s idle recycles)
-  useEffect(() => {
-    if (!isActive) return undefined;
-    enableSessionMicRouting();
-    return () => {
-      disableSessionMicRouting();
-    };
-  }, [isActive]);
+  const useNative = isNativeVoiceAvailable();
 
+  // Monitor AppState + 3s heartbeat while active
   useEffect(() => {
+    const sub = AppState.addEventListener("change", (nextState) => {
+      const prev = appStateRef.current;
+      appStateRef.current = nextState;
+      console.log(`[ambient] AppState: ${prev} → ${nextState} | active=${isActive} | native=${useNative}`);
+    });
+    if (!isActive || useNative) return () => sub.remove();
+
+    const heartbeat = setInterval(() => {
+      const db = getRecorderMeteringDb(null);
+      const dbLabel = typeof db === "number" && Number.isFinite(db) ? `${db.toFixed(1)}dB` : "n/a";
+      const peakLabel = Number.isFinite(peakDbRef.current) ? `${peakDbRef.current.toFixed(1)}dB` : "n/a";
+      console.log(`[ambient:heartbeat] appState=${appStateRef.current} | isRecording=${isRecordingRef.current} | db=${dbLabel} | peakDb=${peakLabel}`);
+    }, 3000);
+    return () => { sub.remove(); clearInterval(heartbeat); };
+  }, [isActive, useNative]);
+
+  // Native Foreground Service path (survives backgrounding & lock screen)
+  useEffect(() => {
+    if (!useNative || !isActive) return undefined;
+
+    const token = useAuthStore.getState().token || "";
+    const durationSec = useSessionStore.getState().sessionDuration || 1800;
+
+    enableSessionMicRouting();
+    startVoiceService({ serverUrl: API_BASE_URL, token, sessionDurationMs: durationSec * 1000 });
+    setRecordingState(true);
+
+    const subs = [
+      addVoiceListener("onTranscript", (e) => console.log("[FlowVoice] transcript:", e?.text)),
+      addVoiceListener("onBargeIn", () => console.log("[FlowVoice] barge-in detected")),
+      addVoiceListener("onServiceState", (e) => setRecordingState(Boolean(e?.running))),
+      addVoiceListener("onAction", async (e) => {
+        try {
+          const payload = typeof e?.payload === "string" ? JSON.parse(e.payload) : e?.payload || {};
+          await executeDeviceAction({ type: e?.type, payload });
+        } catch (err) {
+          console.warn("[FlowVoice] action dispatch error:", err?.message);
+        }
+      }),
+    ];
+
+    return () => {
+      subs.forEach((s) => s?.remove?.());
+      stopVoiceService();
+      disableSessionMicRouting();
+      setRecordingState(false);
+    };
+  }, [useNative, isActive, setRecordingState]);
+
+  // Fallback SCO management for JS expo-audio loop
+  useEffect(() => {
+    if (useNative || !isActive) return undefined;
+    enableSessionMicRouting();
+    return () => { disableSessionMicRouting(); };
+  }, [useNative, isActive]);
+
+  // Fallback JS Smart VAD loop (used when FlowVoiceService is unavailable)
+  useEffect(() => {
+    if (useNative) return undefined;
     let cancelled = false;
 
-    const clearPoll = () => {
-      if (pollRef.current) {
-        clearInterval(pollRef.current);
-        pollRef.current = null;
-      }
-      if (tailTimerRef.current) {
-        clearTimeout(tailTimerRef.current);
-        tailTimerRef.current = null;
-      }
+    const clearTimers = () => {
+      if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+      if (tailTimerRef.current) { clearTimeout(tailTimerRef.current); tailTimerRef.current = null; }
     };
 
     const stopAndCleanup = async () => {
-      clearPoll();
+      clearTimers();
       if (runningRef.current) {
         runningRef.current = false;
+        isRecordingRef.current = false;
         await stopChunkRecording(recorder);
         setRecordingState(false);
       }
@@ -76,16 +137,21 @@ export const useAmbientLoop = ({
 
     const startVadCycle = async () => {
       if (cancelled || !isActive || isSpeaking || isThinking || runningRef.current) return;
-
       runningRef.current = true;
       const started = await startChunkRecording(recorder);
       if (!started.ok || cancelled) {
         runningRef.current = false;
+        isRecordingRef.current = false;
         setRecordingState(false);
-        if (!started.ok && !cancelled) setError?.(started.error);
+        if (!started.ok && !cancelled) {
+          setError?.(started.error);
+          setTimeout(() => { if (!cancelled && isActive) startVadCycle(); }, 600);
+        }
         return;
       }
 
+      isRecordingRef.current = true;
+      peakDbRef.current = -Infinity;
       setRecordingState(true);
 
       const cycleStart = Date.now();
@@ -97,70 +163,46 @@ export const useAmbientLoop = ({
       const finishCycle = async (shouldUpload, reason) => {
         if (finishing) return;
         finishing = true;
-        clearPoll();
+        clearTimers();
 
         const { uri } = await stopChunkRecording(recorder);
+        isRecordingRef.current = false;
         setRecordingState(false);
         runningRef.current = false;
 
-        if (cancelled) return;
-
-        // Drop chunk if TTS started during capture so FlowOS never uploads its own voice/echo
-        if (useSessionStore.getState().isSpeaking) {
-          console.log("[VAD] skipped (tts_echo_guard)");
-          return;
-        }
+        if (cancelled || useSessionStore.getState().isSpeaking) return;
 
         if (shouldUpload && uri) {
-          console.log(`[VAD] upload (${reason}) | peak=${Number.isFinite(peakDb) ? peakDb.toFixed(1) : "n/a"}dB`);
-          await onChunkRef.current?.(uri);
-        } else {
-          console.log(`[VAD] skipped (${reason})`);
-          if (isActive && !isSpeaking && !isThinking && !cancelled) {
-            setTimeout(() => { if (!cancelled) startVadCycle(); }, 150);
+          if (Number.isFinite(peakDb) && peakDb < MIN_PEAK_DB) {
+            console.log(`[ambient] skipped low-volume chunk (peak=${peakDb.toFixed(1)}dB)`);
+          } else {
+            console.log(`[ambient] chunk uploaded (${reason}) | appState=${appStateRef.current} | peak=${Number.isFinite(peakDb) ? peakDb.toFixed(1) : "n/a"}dB`);
+            try { await onChunkRef.current?.(uri); } catch (e) { console.warn("[ambient] upload error:", e?.message); }
           }
+        }
+        if (isActive && !useSessionStore.getState().isSpeaking && !useSessionStore.getState().isThinking && !cancelled) {
+          setTimeout(() => { if (!cancelled) startVadCycle(); }, 200);
         }
       };
 
       pollRef.current = setInterval(() => {
         if (cancelled || finishing) return;
-
         const now = Date.now();
         const elapsed = now - cycleStart;
         const db = getRecorderMeteringDb(recorder);
-
-        // If metering unavailable, fall back cleanly to capped 4.5s upload
         if (typeof db !== "number" || !Number.isFinite(db)) {
           if (elapsed >= 4500) finishCycle(true, "no_metering_fallback");
           return;
         }
-
-        if (db > peakDb) peakDb = db;
-
+        if (db > peakDb) { peakDb = db; peakDbRef.current = db; }
         if (!speechStartedAt) {
-          if (db >= SPEECH_ONSET_DB) {
-            speechStartedAt = now;
-            lastSpeechAt = now;
-          } else if (elapsed >= IDLE_RECYCLE_MS) {
-            finishCycle(false, "no_speech_idle");
-          }
+          if (db >= SPEECH_ONSET_DB) { speechStartedAt = now; lastSpeechAt = now; }
+          else if (elapsed >= IDLE_RECYCLE_MS) finishCycle(false, "no_speech_idle");
           return;
         }
-
-        // Speech has started — track silence endpointing
-        if (db >= SILENCE_DB) {
-          lastSpeechAt = now;
-        }
-
-        const speechDuration = now - speechStartedAt;
-        const silenceDuration = now - lastSpeechAt;
-
-        if (silenceDuration >= SILENCE_ENDPOINT_MS) {
-          if (speechDuration >= MIN_SPEECH_MS) {
-            finishCycle(true, `endpoint_${silenceDuration}ms_silence`);
-          } else {
-            finishCycle(false, "too_short_pop");
-          }
+        if (db >= SILENCE_DB) lastSpeechAt = now;
+        if (now - lastSpeechAt >= SILENCE_ENDPOINT_MS) {
+          finishCycle(now - speechStartedAt >= MIN_SPEECH_MS, "silence_endpoint");
         } else if (elapsed >= MAX_CHUNK_MS) {
           finishCycle(true, "max_cap_8s");
         }
@@ -171,9 +213,7 @@ export const useAmbientLoop = ({
       if (wasSpeakingRef.current) {
         wasSpeakingRef.current = false;
         tailTimerRef.current = setTimeout(() => {
-          if (!cancelled && !useSessionStore.getState().isSpeaking) {
-            startVadCycle();
-          }
+          if (!cancelled && !useSessionStore.getState().isSpeaking) startVadCycle();
         }, POST_TTS_GUARD_MS);
       } else {
         startVadCycle();
@@ -183,9 +223,6 @@ export const useAmbientLoop = ({
       stopAndCleanup();
     }
 
-    return () => {
-      cancelled = true;
-      stopAndCleanup();
-    };
-  }, [isActive, isSpeaking, isThinking, recorder, setRecordingState, setError]);
+    return () => { cancelled = true; stopAndCleanup(); };
+  }, [useNative, isActive, isSpeaking, isThinking, recorder, setRecordingState, setError]);
 };

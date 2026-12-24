@@ -154,4 +154,40 @@ export const requestProactiveCheckIn = async ({ recentReplies = [] } = {}) => {
   }
 };
 
+export const fetchMemoryStats = async () => {
+  try {
+    const { data } = await client.get("/api/memory/stats");
+    return data;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error));
+  }
+};
+
+export const fetchPersonalization = async () => {
+  try {
+    const { data } = await client.get("/api/memory/personalize");
+    return data;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error));
+  }
+};
+
+export const savePersonalization = async (answers) => {
+  try {
+    const { data } = await client.post("/api/memory/personalize", { answers });
+    return data;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error));
+  }
+};
+
+export const clearChatMemories = async () => {
+  try {
+    const { data } = await client.delete("/api/memory/chat");
+    return data;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error));
+  }
+};
+
 export default client;

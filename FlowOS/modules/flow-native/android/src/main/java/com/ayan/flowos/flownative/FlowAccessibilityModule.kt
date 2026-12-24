@@ -3,6 +3,7 @@ package com.ayan.flowos.flownative
 import android.content.Intent
 import android.provider.Settings
 import android.text.TextUtils
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -120,6 +121,32 @@ class FlowAccessibilityModule : Module() {
       } catch (_: Throwable) {
         return@AsyncFunction false
       }
+    }
+
+    AsyncFunction("performDelayedSmartTap") {
+      targetPackage: String,
+      queryKeywords: List<String>,
+      skipKeywords: List<String>,
+      initialDelayMs: Int,
+      maxAttempts: Int,
+      intervalMs: Int,
+      promise: Promise ->
+      val service = FlowAccessibilityService.instance
+      if (service == null) {
+        promise.resolve(mapOf("ok" to false, "reason" to "accessibility_disabled"))
+        return@AsyncFunction null
+      }
+      service.performDelayedSmartTap(
+        targetPackage = targetPackage,
+        queryKeywords = queryKeywords,
+        skipKeywords = skipKeywords,
+        initialDelayMs = initialDelayMs.toLong(),
+        maxAttempts = maxAttempts,
+        intervalMs = intervalMs.toLong()
+      ) { result ->
+        promise.resolve(result)
+      }
+      null
     }
   }
 }

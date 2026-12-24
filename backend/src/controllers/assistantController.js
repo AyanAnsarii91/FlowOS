@@ -122,10 +122,12 @@ export const askAssistantAudio = async (req, res, next) => {
         const requestedSpeaker = MEMORY_SPEAKERS.includes(rawSpeaker) ? rawSpeaker : "owner";
         const mimeType = req.file.mimetype || "audio/m4a";
 
-        const [profileContext, recentMemories] = await Promise.all([
+        const [profileContext, profileFacts, recentChat] = await Promise.all([
             resolveProfileContext(req),
-            MemoryChunk.find({ userId }).sort({ createdAt: -1 }).limit(5).select("text speaker type").lean(),
+            MemoryChunk.find({ userId, category: "profile" }).limit(18).select("text speaker type").lean(),
+            MemoryChunk.find({ userId, category: { $ne: "profile" } }).sort({ createdAt: -1 }).limit(5).select("text speaker type").lean(),
         ]);
+        const recentMemories = [...profileFacts, ...recentChat];
 
         const shot = await respondFromAudio(req.file.buffer, mimeType, recentMemories, requestedSpeaker, profileContext, isAwake);
         const geminiMs = shot.geminiMs || 0;
