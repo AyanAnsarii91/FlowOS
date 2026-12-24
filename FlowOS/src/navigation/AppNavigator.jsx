@@ -1,0 +1,109 @@
+import { useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import {
+  DarkTheme,
+  DefaultTheme,
+  NavigationContainer,
+} from "@react-navigation/native";
+
+import { useAppTheme } from "../store/useThemeStore";
+import { useAuthStore } from "../store/useAuthStore";
+import { useSessionStore } from "../store/useSessionStore";
+import FloatingTabBar from "../components/navigation/FloatingTabBar";
+import FlowScreen from "../screens/FlowScreen";
+import MemoryScreen from "../screens/MemoryScreen";
+import ControlScreen from "../screens/ControlScreen";
+import OnboardingScreen from "../screens/OnboardingScreen";
+import AuthScreen from "../screens/AuthScreen";
+import ProfileScreen from "../screens/ProfileScreen";
+
+export default function AppNavigator() {
+  const { theme, isDark } = useAppTheme();
+  const user = useAuthStore((s) => s.user);
+  const isHydrating = useAuthStore((s) => s.isHydrating);
+  const hydrateAuth = useAuthStore((s) => s.hydrateAuth);
+  const hasCompletedSetup = useSessionStore((s) => s.hasCompletedSetup);
+
+  const [activeTab, setActiveTab] = useState("flow");
+  const [showProfile, setShowProfile] = useState(false);
+
+  useEffect(() => {
+    hydrateAuth();
+  }, [hydrateAuth]);
+
+  const navigationTheme = useMemo(() => {
+    const base = isDark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        background: theme.bg,
+        card: theme.bg,
+        text: theme.text,
+        border: theme.border,
+        primary: theme.accent,
+      },
+    };
+  }, [isDark, theme]);
+
+  if (isHydrating) {
+    return (
+      <View style={[styles.splash, { backgroundColor: theme.bg }]}>
+        <ActivityIndicator size="large" color={theme.accent} />
+        <Text style={[styles.splashText, { color: theme.textMuted }]}>FLOWOS</Text>
+      </View>
+    );
+  }
+
+  if (!user) {
+    return (
+      <NavigationContainer theme={navigationTheme}>
+        <AuthScreen />
+      </NavigationContainer>
+    );
+  }
+
+  if (!hasCompletedSetup) {
+    return (
+      <NavigationContainer theme={navigationTheme}>
+        <OnboardingScreen />
+      </NavigationContainer>
+    );
+  }
+
+  if (showProfile) {
+    return (
+      <NavigationContainer theme={navigationTheme}>
+        <ProfileScreen onBack={() => setShowProfile(false)} />
+      </NavigationContainer>
+    );
+  }
+
+  return (
+    <NavigationContainer theme={navigationTheme}>
+      <View style={[styles.container, { backgroundColor: theme.bg }]}>
+        <View style={[styles.screen, activeTab !== "flow" && styles.hidden]}>
+          <FlowScreen />
+        </View>
+
+        <View style={[styles.screen, activeTab !== "memory" && styles.hidden]}>
+          <MemoryScreen />
+        </View>
+
+        <View style={[styles.screen, activeTab !== "control" && styles.hidden]}>
+          <ControlScreen onOpenProfile={() => setShowProfile(true)} />
+        </View>
+
+        <FloatingTabBar activeTab={activeTab} onSelectTab={setActiveTab} />
+      </View>
+    </NavigationContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  screen: { flex: 1 },
+  hidden: { display: "none" },
+  splash: { flex: 1, alignItems: "center", justifyContent: "center", gap: 14 },
+  splashText: { fontSize: 12, fontWeight: "700", letterSpacing: 4 },
+});

@@ -1,0 +1,38 @@
+# Environment & secrets
+.env
+.env.*
+*.env
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Expo / build outputs
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Logs & debug
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# Android / EAS local build outputs
+.gradle/
+android/.gradle/
+android/app/build/
+*.keystore
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+local.properties
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/

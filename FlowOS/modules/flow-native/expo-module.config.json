@@ -1,0 +1,9 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": [
+      "com.ayan.flowos.flownative.FlowBluetoothScoModule",
+      "com.ayan.flowos.flownative.FlowAccessibilityModule"
+    ]
+  }
+}

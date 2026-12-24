@@ -1,0 +1,47 @@
+# Environment & secrets
+.env
+.env.*
+*.env
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Expo / build outputs
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native / Android / EAS
+.kotlin/
+.gradle/
+android/.gradle/
+android/app/build/
+/ios
+/android
+*.orig.*
+*.keystore
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+local.properties
+
+# Metro & logs
+.metro-health-check*
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# TypeScript
+*.tsbuildinfo
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.pem
+.vscode/

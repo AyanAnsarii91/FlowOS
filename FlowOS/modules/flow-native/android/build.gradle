@@ -1,0 +1,14 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'com.ayan.flowos.flownative'
+version = '1.0.0'
+
+android {
+  namespace 'com.ayan.flowos.flownative'
+
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
