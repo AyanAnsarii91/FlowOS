@@ -2,10 +2,15 @@ package com.ayan.flowos.flownative
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
 
 class FlowAccessibilityService : AccessibilityService() {
   override fun onServiceConnected() {
@@ -14,14 +19,12 @@ class FlowAccessibilityService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    // Event-driven hooks intentionally minimal to save battery
+    // Minimal event handling for battery efficiency
   }
 
-  override fun onInterrupt() {
-    // No-op
-  }
+  override fun onInterrupt() {}
 
-  override fun onUnbind(intent: android.content.Intent?): Boolean {
+  override fun onUnbind(intent: Intent?): Boolean {
     if (instance === this) instance = null
     return super.onUnbind(intent)
   }
@@ -31,51 +34,123 @@ class FlowAccessibilityService : AccessibilityService() {
     super.onDestroy()
   }
 
-  fun performScroll(direction: String): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-
-    val metrics = resources.displayMetrics
-    val centerX = metrics.widthPixels * 0.5f
-    val height = metrics.heightPixels.toFloat()
-
-    val isDown = direction.equals("down", ignoreCase = true)
-    val startY = if (isDown) height * 0.78f else height * 0.25f
-    val endY = if (isDown) height * 0.22f else height * 0.78f
-
-    val path = Path().apply {
-      moveTo(centerX, startY)
-      lineTo(centerX, endY)
-    }
-
-    val stroke = GestureDescription.StrokeDescription(path, 0L, 280L)
-    val gesture = GestureDescription.Builder().addStroke(stroke).build()
-    return dispatchGesture(gesture, null, null)
+  fun getScreenTreeJson(maxNodes: Int = 120): String {
+    val root = rootInActiveWindow ?: return "[]"
+    val arr = JSONArray()
+    collectNodes(root, arr, maxNodes)
+    return arr.toString()
   }
 
-  fun clickNodeByLabels(labels: List<String>): Boolean {
-    val root = rootInActiveWindow ?: return false
-    val normalizedLabels = labels.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-    if (normalizedLabels.isEmpty()) return false
+  private fun collectNodes(node: AccessibilityNodeInfo?, out: JSONArray, maxNodes: Int) {
+    if (node == null || out.length() >= maxNodes) return
+    val text = node.text?.toString()?.trim().orEmpty()
+    val desc = node.contentDescription?.toString()?.trim().orEmpty()
+    val editable = node.isEditable
+    val clickable = node.isClickable
 
-    val matchedNode = findMatchingNode(root, normalizedLabels) ?: return false
-    return clickNodeOrParent(matchedNode)
+    if (text.isNotEmpty() || desc.isNotEmpty() || editable || clickable) {
+      val rect = Rect()
+      node.getBoundsInScreen(rect)
+      val obj = JSONObject()
+        .put("text", text)
+        .put("contentDescription", desc)
+        .put("className", node.className?.toString().orEmpty())
+        .put("isEditable", editable)
+        .put("isClickable", clickable)
+        .put(
+          "bounds",
+          JSONObject()
+            .put("left", rect.left)
+            .put("top", rect.top)
+            .put("right", rect.right)
+            .put("bottom", rect.bottom)
+        )
+      out.put(obj)
+    }
+
+    for (i in 0 until node.childCount) {
+      if (out.length() >= maxNodes) break
+      collectNodes(node.getChild(i), out, maxNodes)
+    }
+  }
+
+  fun tapAt(x: Float, y: Float): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+    val path = Path().apply { moveTo(x, y) }
+    val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
+    return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+  }
+
+  fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 280L): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+    val safeDuration = durationMs.coerceIn(50L, 2000L)
+    val path = Path().apply {
+      moveTo(x1, y1)
+      lineTo(x2, y2)
+    }
+    val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
+    return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+  }
+
+  fun performScroll(direction: String): Boolean {
+    val dir = direction.trim().lowercase()
+    val root = rootInActiveWindow
+    if (root != null && (dir == "down" || dir == "up")) {
+      val scrollNode = findScrollableNode(root)
+      if (scrollNode != null) {
+        val action = if (dir == "down") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        if (scrollNode.performAction(action)) return true
+      }
+    }
+
+    val m = resources.displayMetrics
+    val w = m.widthPixels.toFloat()
+    val h = m.heightPixels.toFloat()
+    return when (dir) {
+      "up" -> performSwipe(w * 0.5f, h * 0.25f, w * 0.5f, h * 0.78f, 280L)
+      "left" -> performSwipe(w * 0.2f, h * 0.5f, w * 0.85f, h * 0.5f, 260L)
+      "right" -> performSwipe(w * 0.85f, h * 0.5f, w * 0.2f, h * 0.5f, 260L)
+      else -> performSwipe(w * 0.5f, h * 0.78f, w * 0.5f, h * 0.22f, 280L)
+    }
+  }
+
+  private fun findScrollableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+    if (node == null) return null
+    if (node.isScrollable) return node
+    for (i in 0 until node.childCount) {
+      val found = findScrollableNode(node.getChild(i))
+      if (found != null) return found
+    }
+    return null
+  }
+
+  fun clickNodeByLabels(labels: List<String>, skipEditable: Boolean = false): Boolean {
+    val root = rootInActiveWindow ?: return false
+    val targets = labels.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    if (targets.isEmpty()) return false
+    val matched = findMatchingNode(root, targets, skipEditable) ?: return false
+    return clickNodeOrParent(matched)
   }
 
   private fun findMatchingNode(
     node: AccessibilityNodeInfo?,
-    targets: List<String>
+    targets: List<String>,
+    skipEditable: Boolean
   ): AccessibilityNodeInfo? {
     if (node == null) return null
+    val cls = node.className?.toString()?.lowercase().orEmpty()
+    val isEditNode = node.isEditable || cls.contains("edittext")
 
-    val nodeText = node.text?.toString()?.trim()?.lowercase().orEmpty()
-    val nodeDesc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
-
-    if (targets.any { target -> nodeText == target || nodeDesc == target || nodeText.contains(target) || nodeDesc.contains(target) }) {
-      return node
+    if (!(skipEditable && isEditNode)) {
+      val nodeText = node.text?.toString()?.trim()?.lowercase().orEmpty()
+      val nodeDesc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+      if (targets.any { t -> nodeText == t || nodeDesc == t || nodeText.contains(t) || nodeDesc.contains(t) }) {
+        return node
+      }
     }
 
     for (i in 0 until node.childCount) {
-      val found = findMatchingNode(node.getChild(i), targets)
+      val found = findMatchingNode(node.getChild(i), targets, skipEditable)
       if (found != null) return found
     }
     return null
@@ -92,6 +167,55 @@ class FlowAccessibilityService : AccessibilityService() {
       depth += 1
     }
     return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+  }
+
+  fun typeTextIntoFocusedOrEditable(text: String): Boolean {
+    val root = rootInActiveWindow ?: return false
+    val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+      ?: findFirstEditable(root)
+      ?: return false
+    val args = Bundle().apply {
+      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+    }
+    return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+  }
+
+  private fun findFirstEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+    if (node == null) return null
+    val cls = node.className?.toString()?.lowercase().orEmpty()
+    if (node.isEditable || cls.contains("edittext")) return node
+    for (i in 0 until node.childCount) {
+      val found = findFirstEditable(node.getChild(i))
+      if (found != null) return found
+    }
+    return null
+  }
+
+  fun performNamedGlobalAction(actionName: String): Boolean {
+    val code = when (actionName.trim().uppercase()) {
+      "BACK" -> GLOBAL_ACTION_BACK
+      "HOME" -> GLOBAL_ACTION_HOME
+      "RECENTS" -> GLOBAL_ACTION_RECENTS
+      "NOTIFICATIONS" -> GLOBAL_ACTION_NOTIFICATIONS
+      "QUICK_SETTINGS" -> GLOBAL_ACTION_QUICK_SETTINGS
+      "POWER_DIALOG" -> GLOBAL_ACTION_POWER_DIALOG
+      "SCREENSHOT" -> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT
+        } else {
+          return false
+        }
+      }
+      else -> return false
+    }
+    return performGlobalAction(code)
+  }
+
+  fun launchAppByPackage(packageName: String): Boolean {
+    val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return false
+    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    startActivity(launchIntent)
+    return true
   }
 
   companion object {

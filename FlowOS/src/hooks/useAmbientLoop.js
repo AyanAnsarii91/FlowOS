@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useSessionStore } from "../store/useSessionStore";
 
 import {
   disableSessionMicRouting,
@@ -15,6 +16,7 @@ const SILENCE_ENDPOINT_MS = 550; // Stop & send after ~550ms continuous silence
 const MIN_SPEECH_MS = 400; // Ignore tiny pops/clicks
 const MAX_CHUNK_MS = 8000; // Safety max cap
 const IDLE_RECYCLE_MS = 10000; // Recycle silently if no speech detected (no API call)
+const POST_TTS_GUARD_MS = 300; // Tail guard after TTS ends so speaker echo isn't captured
 
 /**
  * Smart VAD / silence-endpointing voice loop.
@@ -32,7 +34,9 @@ export const useAmbientLoop = ({
   setError,
 }) => {
   const pollRef = useRef(null);
+  const tailTimerRef = useRef(null);
   const runningRef = useRef(false);
+  const wasSpeakingRef = useRef(false);
   const onChunkRef = useRef(onChunkReady);
   const isAwakeRef = useRef(isAwake);
   onChunkRef.current = onChunkReady;
@@ -54,6 +58,10 @@ export const useAmbientLoop = ({
       if (pollRef.current) {
         clearInterval(pollRef.current);
         pollRef.current = null;
+      }
+      if (tailTimerRef.current) {
+        clearTimeout(tailTimerRef.current);
+        tailTimerRef.current = null;
       }
     };
 
@@ -96,6 +104,12 @@ export const useAmbientLoop = ({
         runningRef.current = false;
 
         if (cancelled) return;
+
+        // Drop chunk if TTS started during capture so FlowOS never uploads its own voice/echo
+        if (useSessionStore.getState().isSpeaking) {
+          console.log("[VAD] skipped (tts_echo_guard)");
+          return;
+        }
 
         if (shouldUpload && uri) {
           console.log(`[VAD] upload (${reason}) | peak=${Number.isFinite(peakDb) ? peakDb.toFixed(1) : "n/a"}dB`);
@@ -154,8 +168,18 @@ export const useAmbientLoop = ({
     };
 
     if (isActive && !isSpeaking && !isThinking) {
-      startVadCycle();
+      if (wasSpeakingRef.current) {
+        wasSpeakingRef.current = false;
+        tailTimerRef.current = setTimeout(() => {
+          if (!cancelled && !useSessionStore.getState().isSpeaking) {
+            startVadCycle();
+          }
+        }, POST_TTS_GUARD_MS);
+      } else {
+        startVadCycle();
+      }
     } else {
+      if (isSpeaking) wasSpeakingRef.current = true;
       stopAndCleanup();
     }
 

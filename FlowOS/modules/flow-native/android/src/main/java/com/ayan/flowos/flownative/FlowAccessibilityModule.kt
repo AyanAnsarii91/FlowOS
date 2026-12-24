@@ -23,9 +23,7 @@ class FlowAccessibilityModule : Module() {
         val splitter = TextUtils.SimpleStringSplitter(':')
         splitter.setString(enabledServices)
         while (splitter.hasNext()) {
-          if (splitter.next().equals(expected, ignoreCase = true)) {
-            return@AsyncFunction true
-          }
+          if (splitter.next().equals(expected, ignoreCase = true)) return@AsyncFunction true
         }
         return@AsyncFunction false
       } catch (_: Throwable) {
@@ -41,9 +39,36 @@ class FlowAccessibilityModule : Module() {
         }
         context.startActivity(intent)
       } catch (_: Throwable) {
-        // Safe fallback — never crash
+        // Safe fallback
       }
       null
+    }
+
+    AsyncFunction("getScreenTree") {
+      try {
+        val service = FlowAccessibilityService.instance ?: return@AsyncFunction "[]"
+        return@AsyncFunction service.getScreenTreeJson()
+      } catch (_: Throwable) {
+        return@AsyncFunction "[]"
+      }
+    }
+
+    AsyncFunction("tapAt") { x: Double, y: Double ->
+      try {
+        val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
+        return@AsyncFunction service.tapAt(x.toFloat(), y.toFloat())
+      } catch (_: Throwable) {
+        return@AsyncFunction false
+      }
+    }
+
+    AsyncFunction("swipe") { x1: Double, y1: Double, x2: Double, y2: Double, durationMs: Double ->
+      try {
+        val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
+        return@AsyncFunction service.performSwipe(x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), durationMs.toLong())
+      } catch (_: Throwable) {
+        return@AsyncFunction false
+      }
     }
 
     AsyncFunction("scroll") { direction: String ->
@@ -55,10 +80,43 @@ class FlowAccessibilityModule : Module() {
       }
     }
 
-    AsyncFunction("clickButtonByText") { labels: List<String> ->
+    AsyncFunction("clickButtonByText") { labels: List<String>, skipEditable: Boolean ->
       try {
         val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
-        return@AsyncFunction service.clickNodeByLabels(labels)
+        return@AsyncFunction service.clickNodeByLabels(labels, skipEditable)
+      } catch (_: Throwable) {
+        return@AsyncFunction false
+      }
+    }
+
+    AsyncFunction("typeText") { text: String ->
+      try {
+        val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
+        return@AsyncFunction service.typeTextIntoFocusedOrEditable(text)
+      } catch (_: Throwable) {
+        return@AsyncFunction false
+      }
+    }
+
+    AsyncFunction("globalAction") { action: String ->
+      try {
+        val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
+        return@AsyncFunction service.performNamedGlobalAction(action)
+      } catch (_: Throwable) {
+        return@AsyncFunction false
+      }
+    }
+
+    AsyncFunction("launchAppByPackage") { packageName: String ->
+      try {
+        val context = appContext.reactContext ?: return@AsyncFunction false
+        val service = FlowAccessibilityService.instance
+        if (service != null) return@AsyncFunction service.launchAppByPackage(packageName)
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+          ?: return@AsyncFunction false
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(launchIntent)
+        return@AsyncFunction true
       } catch (_: Throwable) {
         return@AsyncFunction false
       }

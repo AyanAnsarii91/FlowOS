@@ -25,6 +25,9 @@ const ACTION_SCHEMA_HINT = [
     '- SET_ALARM: {"type":"SET_ALARM","payload":{"hour":6,"minutes":30,"message":"Wake up"}} (convert subah/AM & shaam/raat/PM to 24h)',
     '- OPEN_SETTINGS: {"type":"OPEN_SETTINGS","payload":{"setting":"wifi"|"bluetooth"|"hotspot"|"internet"|"data"}} (only opens settings panel)',
     '- PLAY_YOUTUBE: {"type":"PLAY_YOUTUBE","payload":{"query":"..."}}',
+    '- PLAY_STORE: {"type":"PLAY_STORE","payload":{"query":"..."}} (search/install app or game from Google Play Store)',
+    '- SCROLL: {"type":"SCROLL","payload":{"direction":"up"|"down"}} (scroll current app/feed/reels)',
+    '- TAP_TEXT: {"type":"TAP_TEXT","payload":{"text":"..."}} (tap a visible button/item by text)',
     '- WHATSAPP_MSG: {"type":"WHATSAPP_MSG","payload":{"text":"..."}}',
 ].join("\n");
 
@@ -73,7 +76,7 @@ const formatMemories = (memories = []) =>
 const normalizeAction = (action) => {
     if (!action || typeof action !== "object" || typeof action.type !== "string") return null;
     const type = action.type.trim().toUpperCase();
-    if (!["SAVE_MEMORY", "OPEN_APP", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "WHATSAPP_MSG"].includes(type)) return null;
+    if (!["SAVE_MEMORY", "OPEN_APP", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "PLAY_STORE", "SCROLL", "TAP_TEXT", "WHATSAPP_MSG"].includes(type)) return null;
     return { type, payload: action.payload && typeof action.payload === "object" ? action.payload : {} };
 };
 

@@ -3,7 +3,8 @@
   "android": {
     "modules": [
       "com.ayan.flowos.flownative.FlowBluetoothScoModule",
-      "com.ayan.flowos.flownative.FlowAccessibilityModule"
+      "com.ayan.flowos.flownative.FlowAccessibilityModule",
+      "com.ayan.flowos.flownative.FlowSystemModule"
     ]
   }
 }

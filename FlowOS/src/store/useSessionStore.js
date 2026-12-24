@@ -150,9 +150,17 @@ export const useSessionStore = create(
               set((s) => ({ isThinking: false, orbState: s.isAwake ? "listening" : "idle" }));
               return { ok: true, silent: true, reply: "SILENT" };
             }
-            await dispatchSpokenReply(reply, "", res?.audioBase64 || null);
-            if (res?.action) executeDeviceAction(res.action);
-            return { ok: true, silent: false, reply, action: res?.action || null };
+            let finalReply = reply;
+            let replyAudio = res?.audioBase64 || null;
+            if (res?.action) {
+              const actionResult = await executeDeviceAction(res.action);
+              if (actionResult && actionResult.ok === false && actionResult.message) {
+                finalReply = actionResult.message;
+                replyAudio = null;
+              }
+            }
+            await dispatchSpokenReply(finalReply, "", replyAudio);
+            return { ok: true, silent: false, reply: finalReply, action: res?.action || null };
           } catch (error) {
             const msg = error?.message || "Assistant check failed.";
             set({ assistantError: msg, isThinking: false, isSpeaking: false });
@@ -180,9 +188,17 @@ export const useSessionStore = create(
               set((s) => ({ isThinking: false, orbState: s.isAwake ? "listening" : "idle" }));
               return { ok: true, silent: true, wokeUp: Boolean(res?.wokeUp), transcript, reply: "SILENT" };
             }
-            await dispatchSpokenReply(reply, transcript, res?.audioBase64 || null);
-            if (res?.action) executeDeviceAction(res.action);
-            return { ok: true, silent: false, wokeUp: Boolean(res?.wokeUp), transcript, reply, action: res?.action || null };
+            let finalReply = reply;
+            let replyAudio = res?.audioBase64 || null;
+            if (res?.action) {
+              const actionResult = await executeDeviceAction(res.action);
+              if (actionResult && actionResult.ok === false && actionResult.message) {
+                finalReply = actionResult.message;
+                replyAudio = null; // Speak honest fallback via expo-speech
+              }
+            }
+            await dispatchSpokenReply(finalReply, transcript, replyAudio);
+            return { ok: true, silent: false, wokeUp: Boolean(res?.wokeUp), transcript, reply: finalReply, action: res?.action || null };
           } catch (error) {
             const msg = error?.message || "Voice request failed.";
             set({ assistantError: msg, isThinking: false, isSpeaking: false });

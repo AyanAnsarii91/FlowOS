@@ -11,6 +11,23 @@ import { getDewasWeatherSummary } from "../services/weatherService.js";
 
 const WAKE_REGEX = /\b(hi\s+flow|hey\s+flow|hello\s+flow|hi\s+flo|high\s+flow|hey\s+flo|flow)\b/i;
 const ONLY_NOISE_REGEX = /^[\d\s.,!?;:'"()\-_[\]{}\\/|]+$/;
+const DEDUPE_WINDOW_MS = 8000;
+const recentTurns = new Map();
+
+const isDuplicateTurn = (userId, transcript) => {
+    const key = `${userId}:${String(transcript || "").trim().toLowerCase()}`;
+    if (!transcript) return false;
+    const now = Date.now();
+    const last = recentTurns.get(key) || 0;
+    if (now - last < DEDUPE_WINDOW_MS) return true;
+    recentTurns.set(key, now);
+    if (recentTurns.size > 100) {
+        for (const [k, ts] of recentTurns) {
+            if (now - ts > DEDUPE_WINDOW_MS) recentTurns.delete(k);
+        }
+    }
+    return false;
+};
 
 const isNoiseTranscript = (text) => {
     const cleaned = String(text || "").trim();
@@ -119,6 +136,12 @@ export const askAssistantAudio = async (req, res, next) => {
             return res.status(200).json({ success: true, silent: true, wokeUp: false, intent: "noise", action: null, transcript: shot.transcript, reply: "", audioBase64: null, searchMode: "noise_filtered" });
         }
 
+        // 1b. Deduplicate rapid echo / identical transcript within 8s
+        if (isDuplicateTurn(userId, shot.transcript)) {
+            console.log(`[perf] upload_bytes=${uploadBytes} gemini_ms=${geminiMs} total_ms=${Date.now() - reqStart} mode=duplicate_skipped transcript="${shot.transcript}"`);
+            return res.status(200).json({ success: true, silent: true, wokeUp: false, action: null, transcript: shot.transcript, reply: "", audioBase64: null, searchMode: "duplicate_skipped" });
+        }
+
         const wakeCheck = detectWakePhrase(shot.transcript);
         const nonOwnerWithoutWake = requestedSpeaker !== "owner" && !wakeCheck.matched;
 
@@ -153,7 +176,8 @@ export const askAssistantAudio = async (req, res, next) => {
         }
 
         saveActionMemoryAsync(userId, shot.action);
-        if (shot.important_memory && shot.action?.type !== "SAVE_MEMORY") {
+        // Skip redundant passive RAG save when an explicit device action is already executing
+        if (shot.important_memory && !shot.action?.type) {
             saveMemoryAsync(userId, shot.important_memory, "note", "owner");
         }
 

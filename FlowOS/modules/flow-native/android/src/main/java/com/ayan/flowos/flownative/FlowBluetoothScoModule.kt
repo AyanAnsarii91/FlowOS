@@ -20,14 +20,16 @@ class FlowBluetoothScoModule : Module() {
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-          val scoDevice = audioManager.availableCommunicationDevices.firstOrNull {
-            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+          val devices = audioManager.availableCommunicationDevices
+          val btDevice = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+            ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
+          if (btDevice != null) {
+            return@AsyncFunction audioManager.setCommunicationDevice(btDevice)
           }
-          if (scoDevice != null) {
-            return@AsyncFunction audioManager.setCommunicationDevice(scoDevice)
-          }
+          return@AsyncFunction false
         }
 
+        // Legacy fallback strictly for Android < 12 (API < 31)
         @Suppress("DEPRECATION")
         audioManager.startBluetoothSco()
         @Suppress("DEPRECATION")
@@ -46,12 +48,12 @@ class FlowBluetoothScoModule : Module() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
           audioManager.clearCommunicationDevice()
+        } else {
+          @Suppress("DEPRECATION")
+          audioManager.stopBluetoothSco()
+          @Suppress("DEPRECATION")
+          audioManager.isBluetoothScoOn = false
         }
-
-        @Suppress("DEPRECATION")
-        audioManager.stopBluetoothSco()
-        @Suppress("DEPRECATION")
-        audioManager.isBluetoothScoOn = false
         audioManager.mode = AudioManager.MODE_NORMAL
       } catch (_: Throwable) {
         // Safe cleanup — never throw on teardown
