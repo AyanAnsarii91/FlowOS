@@ -5,8 +5,8 @@ const {
   withDangerousMod,
 } = require("expo/config-plugins");
 
-const ACCESSIBILITY_SERVICE_NAME = "com.ayan.flowos.flownative.FlowAccessibilityService";
-const VOICE_SERVICE_NAME = "com.ayan.flowos.flownative.FlowVoiceService";
+const ACCESSIBILITY_SERVICE_NAME = "com.ayan.flowos.flownative.accessibility.FlowAccessibilityService";
+const VOICE_SERVICE_NAME = "com.ayan.flowos.flownative.voice.FlowVoiceService";
 const ACCESSIBILITY_XML_FILENAME = "accessibility_service_config.xml";
 
 const ACCESSIBILITY_CONFIG_XML = `<?xml version="1.0" encoding="utf-8"?>

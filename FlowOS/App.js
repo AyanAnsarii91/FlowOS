@@ -5,6 +5,7 @@ import { StatusBar } from "expo-status-bar";
 
 import { useAppTheme } from "./src/store/useThemeStore";
 import AppNavigator from "./src/navigation/AppNavigator";
+import ServerWakeUpModal from "./src/components/ServerWakeUpModal";
 
 function RootContent() {
   const { theme } = useAppTheme();
@@ -13,6 +14,7 @@ function RootContent() {
     <>
       <StatusBar style={theme.statusBarStyle} />
       <AppNavigator />
+      <ServerWakeUpModal />
     </>
   );
 }

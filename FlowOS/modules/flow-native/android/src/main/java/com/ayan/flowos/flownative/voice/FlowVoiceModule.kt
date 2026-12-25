@@ -1,5 +1,4 @@
-package com.ayan.flowos.flownative
-
+package com.ayan.flowos.flownative.voice
 import android.content.Intent
 import android.os.Build
 import expo.modules.kotlin.modules.Module
@@ -9,7 +8,7 @@ class FlowVoiceModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("FlowVoice")
 
-    Events("onTranscript", "onAction", "onBargeIn", "onServiceState")
+    Events("onTranscript", "onAction", "onBargeIn", "onServiceState", "onPlaybackStart", "onPlaybackEnd", "onPlaybackRms")
 
     OnCreate {
       FlowVoiceService.eventCallback = { eventName, payload ->

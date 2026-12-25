@@ -11,6 +11,7 @@ import { useAuthStore } from "../store/useAuthStore";
 import { useSessionStore } from "../store/useSessionStore";
 import FloatingTabBar from "../components/navigation/FloatingTabBar";
 import FlowScreen from "../screens/FlowScreen";
+import AvatarScreen from "../screens/AvatarScreen";
 import MemoryScreen from "../screens/MemoryScreen";
 import ControlScreen from "../screens/ControlScreen";
 import OnboardingScreen from "../screens/OnboardingScreen";
@@ -84,6 +85,10 @@ export default function AppNavigator() {
       <View style={[styles.container, { backgroundColor: theme.bg }]}>
         <View style={[styles.screen, activeTab !== "flow" && styles.hidden]}>
           <FlowScreen />
+        </View>
+
+        <View style={[styles.screen, activeTab !== "avatar" && styles.hidden]}>
+          <AvatarScreen />
         </View>
 
         <View style={[styles.screen, activeTab !== "memory" && styles.hidden]}>

@@ -3,16 +3,18 @@ import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-nat
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
-import { ArrowLeft, Bell, Bluetooth, Calendar, ChevronRight, Database, Fingerprint, Mic, Moon, ShieldCheck, Sparkles, Sun, User, Volume2 } from "lucide-react-native";
+import { ArrowLeft, Bell, Bluetooth, Calendar, Check, ChevronRight, Database, Fingerprint, Mic, Moon, ShieldCheck, Sparkles, Sun, User, Volume2 } from "lucide-react-native";
 
 import { useSessionStore } from "../store/useSessionStore";
 import { useAuthStore } from "../store/useAuthStore";
 import { useAppTheme } from "../store/useThemeStore";
 import { useResponsive } from "../utils/responsive";
+import { CHARACTERS, DEFAULT_CHARACTER_ID } from "../avatar/characters";
 import { fetchMemoryStats } from "../services/ai/apiClient";
 import { isEnabled as isAccessibilityEnabled, openAccessibilitySettings } from "../services/native/accessibilityService";
 import PersonalizeFlowScreen from "./PersonalizeFlowScreen";
 import MemoryStorageScreen from "./MemoryStorageScreen";
+import OfflineModelCard from "../components/settings/OfflineModelCard";
 
 const DURATION_OPTIONS = [15, 30, 45];
 const formatBytes = (b = 0) => (b / 1024 >= 1024 ? `${(b / 1048576).toFixed(2)} MB` : `${(b / 1024).toFixed(1)} KB`);
@@ -27,6 +29,8 @@ export default function ControlScreen({ onOpenProfile }) {
   const setSessionDuration = useSessionStore((s) => s.setSessionDuration);
   const mediaDucking = useSessionStore((s) => s.mediaDucking);
   const toggleMediaDucking = useSessionStore((s) => s.toggleMediaDucking);
+  const selectedCharacterId = useSessionStore((s) => s.selectedCharacterId) || DEFAULT_CHARACTER_ID;
+  const setSelectedCharacterId = useSessionStore((s) => s.setSelectedCharacterId);
 
   const [subScreen, setSubScreen] = useState(null); // null | "personalize" | "storage" | "voice" | "automation"
   const [storageSubtitle, setStorageSubtitle] = useState("Tap to view usage");
@@ -161,7 +165,59 @@ export default function ControlScreen({ onOpenProfile }) {
         <Text style={[styles.title, { color: theme.text }]}>Settings</Text>
         <Text style={[styles.subtitle, { color: theme.textMuted }]}>Personalize, memory, audio & account</Text>
 
-        <View style={[styles.card, styles.groupedCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+        <Text style={[styles.sectionLabel, { color: theme.textMuted }]}>CHARACTER COMPANION</Text>
+        <View style={styles.characterGrid}>
+          {CHARACTERS.map((char) => {
+            const isSelected = char.id === selectedCharacterId;
+            return (
+              <Pressable
+                key={char.id}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setSelectedCharacterId(char.id);
+                }}
+                style={({ pressed }) => [
+                  styles.characterCard,
+                  {
+                    backgroundColor: theme.surface,
+                    borderColor: isSelected ? char.accentColor : theme.border,
+                  },
+                  isSelected && styles.characterCardSelected,
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                <View style={styles.characterTopRow}>
+                  <View
+                    style={[
+                      styles.characterPreview,
+                      {
+                        backgroundColor: `${char.accentColor}20`,
+                        borderColor: `${char.accentColor}55`,
+                      },
+                    ]}
+                  >
+                    <Sparkles size={20} color={char.accentColor} />
+                  </View>
+                  {isSelected ? (
+                    <View style={[styles.activeBadge, { backgroundColor: `${char.accentColor}22`, borderColor: `${char.accentColor}66` }]}>
+                      <Check size={11} color={char.accentColor} strokeWidth={2.8} />
+                      <Text style={[styles.activeBadgeText, { color: char.accentColor }]}>Active</Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={[styles.characterName, { color: theme.text }]}>{char.name}</Text>
+                <Text style={[styles.characterSub, { color: theme.textMuted }]} numberOfLines={1}>
+                  {char.subtitle}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={[styles.sectionLabel, { color: theme.textMuted }]}>OFFLINE MODEL</Text>
+        <OfflineModelCard />
+
+        <View style={[styles.card, styles.groupedCard, styles.menuMarginTop, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           {menuRows.map((row, idx) => {
             const Icon = row.icon;
             return (
@@ -207,4 +263,14 @@ const styles = StyleSheet.create({
   durationText: { fontSize: 14, fontWeight: "700" },
   divider: { height: 1, width: "100%" },
   permBadge: { fontSize: 12, fontWeight: "600" },
+  characterGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  characterCard: { width: "48%", flexGrow: 1, borderRadius: 18, borderWidth: 1.5, padding: 14 },
+  characterCardSelected: { shadowColor: "#38bdf8", shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.16, shadowRadius: 14, elevation: 4 },
+  characterTopRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
+  characterPreview: { width: 42, height: 42, borderRadius: 14, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  activeBadge: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, borderWidth: 1 },
+  activeBadgeText: { fontSize: 11, fontWeight: "700" },
+  characterName: { fontSize: 15, fontWeight: "700" },
+  characterSub: { fontSize: 12, marginTop: 2 },
+  menuMarginTop: { marginTop: 18 },
 });

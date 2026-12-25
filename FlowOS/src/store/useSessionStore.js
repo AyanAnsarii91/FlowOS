@@ -6,6 +6,7 @@ import { askAssistant, askAssistantAudio, deleteMemory, fetchMemories, requestPr
 import { speakReply, stopSpeaking } from "../services/audio/speechService";
 import { executeDeviceAction } from "../services/actions/actionExecutor";
 import { tryLocalFastPath } from "../utils/localIntentRouter";
+import { DEFAULT_CHARACTER_ID } from "../avatar/characters";
 
 const DEFAULT_DURATION_SECONDS = 30 * 60;
 const AWAKE_WINDOW_MS = 25 * 1000;
@@ -70,6 +71,7 @@ export const useSessionStore = create(
         hasCompletedSetup: false,
         sessionDuration: DEFAULT_DURATION_SECONDS,
         mediaDucking: true,
+        selectedCharacterId: DEFAULT_CHARACTER_ID,
 
         // Runtime session, wake & voice state
         isActive: false,
@@ -98,6 +100,7 @@ export const useSessionStore = create(
         },
         setMicPermissionStatus: (status) => set({ micPermissionStatus: status }),
         setRecordingState: (isRecording) => set({ isRecording }),
+        setSelectedCharacterId: (id) => set({ selectedCharacterId: id || DEFAULT_CHARACTER_ID }),
         setOrbState: (orbState) => set({ orbState }),
         toggleMediaDucking: () => set((s) => ({ mediaDucking: !s.mediaDucking })),
         wakeNow: () => set({ ...extendAwake(), lastInteractionAt: Date.now(), orbState: "listening" }),
@@ -293,6 +296,7 @@ export const useSessionStore = create(
         hasCompletedSetup: s.hasCompletedSetup,
         sessionDuration: s.sessionDuration,
         mediaDucking: s.mediaDucking,
+        selectedCharacterId: s.selectedCharacterId,
       }),
     }
   )

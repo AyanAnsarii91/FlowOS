@@ -17,6 +17,8 @@ import {
   startChunkRecording,
   stopChunkRecording,
 } from "../services/audio/audioService";
+import { emitExternalSpeechState } from "../services/audio/speechService";
+import { buildVisemeTimeline, inferGestureAndEmotion } from "../avatar/engine/visemeScheduler";
 
 const POLL_MS = 100;
 const SPEECH_ONSET_DB = -34;
@@ -81,14 +83,91 @@ export const useAmbientLoop = ({
 
     const token = useAuthStore.getState().token || "";
     const durationSec = useSessionStore.getState().sessionDuration || 1800;
+    let replySpeakTimer = null;
+    let pendingReplyMeta = null;
+    let nativePlaybackEventsSeen = false;
+
+    const stopNativeSpeaking = () => {
+      if (replySpeakTimer) {
+        clearTimeout(replySpeakTimer);
+        replySpeakTimer = null;
+      }
+      pendingReplyMeta = null;
+      const activeNow = useSessionStore.getState().isActive;
+      useSessionStore.setState({ isSpeaking: false, orbState: activeNow ? "listening" : "idle" });
+      emitExternalSpeechState({ isSpeaking: false, amplitude: 0 });
+    };
+
+    const startNativeSpeaking = (meta, overrideDurationMs = 0) => {
+      if (replySpeakTimer) clearTimeout(replySpeakTimer);
+      const { timeline, durationMs, cues } = buildVisemeTimeline(meta?.text || "");
+      const { gesture, emotion } = inferGestureAndEmotion({
+        text: meta?.text || "",
+        action: meta?.action || null,
+        emotion: meta?.emotion || "neutral",
+        avatarAction: meta?.avatarAction || "none",
+      });
+      const finalMs = overrideDurationMs > 0 ? overrideDurationMs + 300 : durationMs;
+      useSessionStore.setState({ isSpeaking: true, orbState: "speaking" });
+      emitExternalSpeechState({
+        isSpeaking: true,
+        amplitude: 0.55,
+        timeline,
+        cues,
+        gesture,
+        emotion,
+        durationMs: finalMs,
+      });
+      replySpeakTimer = setTimeout(() => {
+        replySpeakTimer = null;
+        stopNativeSpeaking();
+      }, finalMs);
+    };
 
     enableSessionMicRouting();
     startVoiceService({ serverUrl: API_BASE_URL, token, sessionDurationMs: durationSec * 1000 });
     setRecordingState(true);
 
     const subs = [
-      addVoiceListener("onTranscript", (e) => console.log("[FlowVoice] transcript:", e?.text)),
-      addVoiceListener("onBargeIn", () => console.log("[FlowVoice] barge-in detected")),
+      addVoiceListener("onTranscript", (e) => {
+        console.log("[FlowVoice] transcript:", e?.text, e?.isReply ? "(reply)" : "");
+        if (e?.isReply && e?.text) {
+          pendingReplyMeta = {
+            text: e.text,
+            action: e?.action || null,
+            emotion: e?.emotion || "neutral",
+            avatarAction: e?.avatarAction || "none",
+          };
+          // Fallback for older native builds that don't emit onPlaybackStart yet
+          if (!nativePlaybackEventsSeen) {
+            if (replySpeakTimer) clearTimeout(replySpeakTimer);
+            replySpeakTimer = setTimeout(() => {
+              if (!nativePlaybackEventsSeen && pendingReplyMeta) {
+                startNativeSpeaking(pendingReplyMeta, 0);
+              }
+            }, 220);
+          }
+        }
+      }),
+      addVoiceListener("onPlaybackStart", (e) => {
+        nativePlaybackEventsSeen = true;
+        const dur = Number(e?.durationMs) || 0;
+        if (pendingReplyMeta) startNativeSpeaking(pendingReplyMeta, dur);
+        else startNativeSpeaking({ text: "" }, dur);
+      }),
+      addVoiceListener("onPlaybackEnd", () => {
+        stopNativeSpeaking();
+      }),
+      addVoiceListener("onPlaybackRms", (e) => {
+        const rms = Number(e?.rms);
+        if (Number.isFinite(rms) && useSessionStore.getState().isSpeaking) {
+          emitExternalSpeechState({ isSpeaking: true, amplitude: Math.max(0.35, Math.min(0.85, rms * 1.4)) });
+        }
+      }),
+      addVoiceListener("onBargeIn", () => {
+        console.log("[FlowVoice] barge-in detected");
+        stopNativeSpeaking();
+      }),
       addVoiceListener("onServiceState", (e) => setRecordingState(Boolean(e?.running))),
       addVoiceListener("onAction", async (e) => {
         try {
@@ -101,6 +180,7 @@ export const useAmbientLoop = ({
     ];
 
     return () => {
+      stopNativeSpeaking();
       subs.forEach((s) => s?.remove?.());
       stopVoiceService();
       disableSessionMicRouting();

@@ -2,10 +2,34 @@
   "platforms": ["android"],
   "android": {
     "modules": [
-      "com.ayan.flowos.flownative.FlowBluetoothScoModule",
-      "com.ayan.flowos.flownative.FlowAccessibilityModule",
-      "com.ayan.flowos.flownative.FlowSystemModule",
-      "com.ayan.flowos.flownative.FlowVoiceModule"
+      "com.ayan.flowos.flownative.accessibility.FlowAccessibilityModule",
+      "com.ayan.flowos.flownative.accessibility.FlowGlobalActionsModule",
+      "com.ayan.flowos.flownative.voice.FlowVoiceModule",
+      "com.ayan.flowos.flownative.voice.FlowBluetoothScoModule",
+      "com.ayan.flowos.flownative.voice.FlowTtsFallbackModule",
+      "com.ayan.flowos.flownative.notifications.FlowNotificationModule",
+      "com.ayan.flowos.flownative.device.FlowDeviceUtilsModule",
+      "com.ayan.flowos.flownative.device.FlowHardwareModule",
+      "com.ayan.flowos.flownative.device.FlowSystemModule",
+      "com.ayan.flowos.flownative.device.FlowClipboardModule",
+      "com.ayan.flowos.flownative.device.FlowAppManagerModule",
+      "com.ayan.flowos.flownative.device.FlowConnectivityModule",
+      "com.ayan.flowos.flownative.device.FlowLocationModule",
+      "com.ayan.flowos.flownative.device.FlowShareModule",
+      "com.ayan.flowos.flownative.clock.FlowClockModule",
+      "com.ayan.flowos.flownative.media.FlowMediaModule",
+      "com.ayan.flowos.flownative.comms.FlowCommsModule",
+      "com.ayan.flowos.flownative.comms.FlowContactsModule",
+      "com.ayan.flowos.flownative.triggers.FlowTriggerModule",
+      "com.ayan.flowos.flownative.triggers.FlowSchedulerModule",
+      "com.ayan.flowos.flownative.overlay.FlowOverlayModule",
+      "com.ayan.flowos.flownative.accessibility.FlowScreenshotHelper",
+      "com.ayan.flowos.flownative.accessibility.FlowGestureExtrasModule",
+      "com.ayan.flowos.flownative.files.FlowFileManagerModule",
+      "com.ayan.flowos.flownative.files.FlowPdfModule",
+      "com.ayan.flowos.flownative.browser.FlowBrowserModule",
+      "com.ayan.flowos.flownative.screenstream.FlowScreenStreamModule",
+      "com.ayan.flowos.flownative.camera.FlowCameraStreamModule"
     ]
   }
 }

@@ -5,6 +5,10 @@ const NativeVoice =
   Platform.OS === "android"
     ? requireOptionalNativeModule("FlowVoice")
     : null;
+const NativeTtsFallback =
+  Platform.OS === "android"
+    ? requireOptionalNativeModule("FlowTtsFallback")
+    : null;
 
 export const isNativeVoiceAvailable = () =>
   Boolean(NativeVoice?.startVoiceService);
@@ -43,5 +47,38 @@ export const addVoiceListener = (eventName, callback) => {
     return NativeVoice.addListener(eventName, callback);
   } catch {
     return { remove: () => {} };
+  }
+};
+
+// --- Offline Android TextToSpeech Fallback ---
+export const speakFallback = async (text = "", lang = "hi-IN") => {
+  if (!NativeTtsFallback?.speakFallback) {
+    return { ok: false, reason: "native_unavailable" };
+  }
+  try {
+    return await NativeTtsFallback.speakFallback(String(text), String(lang));
+  } catch (err) {
+    console.warn("[FlowTtsFallback] speakFallback error:", err?.message || String(err));
+    return { ok: false, reason: err?.message || "error" };
+  }
+};
+
+export const stopFallback = async () => {
+  if (!NativeTtsFallback?.stopFallback) return { ok: true };
+  try {
+    return await NativeTtsFallback.stopFallback();
+  } catch {
+    return { ok: false };
+  }
+};
+
+export const isTtsAvailable = async () => {
+  if (!NativeTtsFallback?.isTtsAvailable) {
+    return { ok: false, available: false };
+  }
+  try {
+    return await NativeTtsFallback.isTtsAvailable();
+  } catch {
+    return { ok: false, available: false };
   }
 };

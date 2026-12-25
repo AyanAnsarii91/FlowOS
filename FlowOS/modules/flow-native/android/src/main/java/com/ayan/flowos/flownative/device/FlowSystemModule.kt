@@ -1,10 +1,11 @@
-package com.ayan.flowos.flownative
-
+package com.ayan.flowos.flownative.device
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.modules.Module
@@ -78,6 +79,45 @@ class FlowSystemModule : Module() {
         return@AsyncFunction true
       } catch (_: Throwable) {
         return@AsyncFunction false
+      }
+    }
+
+    AsyncFunction("isIgnoringBatteryOptimizations") {
+      val context = appContext.reactContext
+        ?: return@AsyncFunction mapOf("ok" to false, "ignoring" to false)
+      return@AsyncFunction try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+          mapOf("ok" to true, "ignoring" to pm.isIgnoringBatteryOptimizations(context.packageName))
+        } else {
+          mapOf("ok" to true, "ignoring" to true)
+        }
+      } catch (_: Throwable) {
+        mapOf("ok" to false, "ignoring" to false)
+      }
+    }
+
+    AsyncFunction("requestIgnoreBatteryOptimizations") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      return@AsyncFunction try {
+        val intent = Intent(
+          Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+          Uri.parse("package:${context.packageName}")
+        ).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+      } catch (_: Throwable) {
+        try {
+          val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          context.startActivity(fallback)
+          true
+        } catch (_: Throwable) {
+          false
+        }
       }
     }
   }

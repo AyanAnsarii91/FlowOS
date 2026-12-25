@@ -12,6 +12,29 @@ let voicesResolved = false;
 let activePlayer = null;
 let activeSub = null;
 let activeTempFile = null;
+const speechListeners = new Set();
+
+/**
+ * Subscribe to lightweight real-time speech state events ({ isSpeaking, amplitude }).
+ */
+export const subscribeSpeechState = (listener) => {
+  speechListeners.add(listener);
+  return () => speechListeners.delete(listener);
+};
+
+const emitSpeechState = (state) => {
+  speechListeners.forEach((cb) => {
+    try { cb(state); } catch { /* ignore listener errors */ }
+  });
+};
+
+/**
+ * Allows external playback paths (e.g., native FlowVoiceService replies)
+ * to drive avatar lip-sync without breaking expo-audio / expo-speech playback.
+ */
+export const emitExternalSpeechState = (state) => {
+  emitSpeechState(state);
+};
 
 const pickBestVoice = (voices = []) => {
   if (!Array.isArray(voices) || voices.length === 0) return null;
@@ -74,6 +97,7 @@ const cleanupPlayer = () => {
  */
 export const stopSpeaking = async () => {
   cleanupPlayer();
+  emitSpeechState({ isSpeaking: false, amplitude: 0 });
   try {
     await Speech.stop();
   } catch (error) {
@@ -96,6 +120,7 @@ const playNeuralBase64 = async (audioBase64, { onStart, onDone }) => {
     if (finished) return;
     finished = true;
     cleanupPlayer();
+    emitSpeechState({ isSpeaking: false, amplitude: 0 });
     onDone?.();
   };
 
@@ -105,6 +130,7 @@ const playNeuralBase64 = async (audioBase64, { onStart, onDone }) => {
     }
   });
 
+  emitSpeechState({ isSpeaking: true, amplitude: 0.75 });
   onStart?.();
   player.play();
 };
@@ -115,10 +141,11 @@ const playExpoSpeechFallback = async (text, { onStart, onDone, onError, rate, pi
     language: DEFAULT_LANGUAGE,
     rate,
     pitch,
-    onStart: () => onStart?.(),
-    onDone: () => onDone?.(),
-    onStopped: () => onDone?.(),
+    onStart: () => { emitSpeechState({ isSpeaking: true, amplitude: 0.7 }); onStart?.(); },
+    onDone: () => { emitSpeechState({ isSpeaking: false, amplitude: 0 }); onDone?.(); },
+    onStopped: () => { emitSpeechState({ isSpeaking: false, amplitude: 0 }); onDone?.(); },
     onError: (err) => {
+      emitSpeechState({ isSpeaking: false, amplitude: 0 });
       console.warn("[speechService] Speech error:", err?.message || err);
       onError?.(err);
     },

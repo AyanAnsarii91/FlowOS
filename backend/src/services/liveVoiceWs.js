@@ -10,6 +10,13 @@ import { synthesizeSpeechBase64 } from "./ttsService.js";
 
 const DEV_USER_ID = "dev-user-01";
 const WS_PATH = "/ws/live-voice";
+const MIN_WAV_BYTES = 48000; // ~1.5s at 16 kHz, 16-bit mono PCM (drops short ambient clips)
+const REPLY_COOLDOWN_MS = 1800; // Ignore immediate post-reply tail/echo frames
+const FOLLOW_UP_WINDOW_MS = 25000; // Active follow-up window after a direct turn
+const STALE_REQUEST_MS = 4500; // Cancel stuck request if a newer audio frame arrives after 4.5s
+
+const WAKE_WORD_RE = /\bflow\b/i;
+const ALARM_INTENT_RE = /\b(alarm|wake\s*me|utha\s*de|utha\s*dena|jaga\s*de)\b|अलार्म|उठा\s*दे|जगा\s*दे/i;
 
 const resolveWsUserId = (reqUrl) => {
     try {
@@ -47,12 +54,42 @@ export const attachLiveVoiceWs = (server) => {
 
         console.log(`[liveVoiceWs] Connected userId=${userId}`);
 
+        let currentRequestId = 0;
+        let currentStartedAt = 0;
+        let currentAbortController = null;
+        let lastReplyAt = 0;
+        let awakeUntil = 0;
+
         ws.on("message", async (data, isBinary) => {
             if (!isBinary) return;
             const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
-            if (buffer.length < 1000) return;
+            if (buffer.length < MIN_WAV_BYTES) return;
 
-            const startedAt = Date.now();
+            const now = Date.now();
+            if (currentAbortController) {
+                const ageMs = now - currentStartedAt;
+                if (ageMs <= STALE_REQUEST_MS) {
+                    console.log(`[liveVoiceWs] Dropped overlapping frame (${buffer.length}B) — fresh request #${currentRequestId} (${ageMs}ms)`);
+                    return;
+                }
+                console.warn(`[liveVoiceWs] Cancelling stale request #${currentRequestId} (${ageMs}ms) for new frame`);
+                currentAbortController.abort();
+                currentAbortController = null;
+            }
+            if (now - lastReplyAt < REPLY_COOLDOWN_MS) {
+                console.log(`[liveVoiceWs] Dropped echo/cooldown frame (${buffer.length}B)`);
+                return;
+            }
+
+            const requestId = ++currentRequestId;
+            const abortController = new AbortController();
+            currentAbortController = abortController;
+            currentStartedAt = now;
+            const startedAt = now;
+            const isAwake = now < awakeUntil;
+
+            const isStale = () => requestId !== currentRequestId || abortController.signal.aborted;
+
             try {
                 const [userDoc, profileFacts, recentChat] = await Promise.all([
                     userId !== DEV_USER_ID
@@ -62,38 +99,78 @@ export const attachLiveVoiceWs = (server) => {
                     MemoryChunk.find({ userId, category: { $ne: "profile" } }).sort({ createdAt: -1 }).limit(5).select("text speaker type").lean(),
                 ]);
 
+                if (isStale()) return;
+
                 const profileContext = buildUserProfileContext(userDoc);
                 const memories = [...profileFacts, ...recentChat];
 
-                const shot = await respondFromAudio(buffer, "audio/wav", memories, "owner", profileContext, true);
-                if (!shot.transcript || shot.intent === "noise") return;
+                const shot = await respondFromAudio(
+                    buffer,
+                    "audio/wav",
+                    memories,
+                    "owner",
+                    profileContext,
+                    isAwake,
+                    abortController.signal
+                );
+                if (isStale() || !shot.transcript || shot.intent === "noise") return;
 
                 safeSend(ws, { type: "transcript", text: shot.transcript });
 
                 if (shot.intent !== "addressed_to_ai" || !shot.reply) return;
 
+                // Require explicit wake word when sleeping (isAwake === false)
+                if (!isAwake && !WAKE_WORD_RE.test(shot.transcript)) {
+                    console.log(`[liveVoiceWs] #${requestId} Dropped non-wake standby transcript="${shot.transcript}"`);
+                    return;
+                }
+
+                // Defense-in-depth: never forward a hallucinated SET_ALARM without explicit alarm intent
+                let action = shot.action;
+                if (action?.type === "SET_ALARM" && !ALARM_INTENT_RE.test(shot.transcript)) {
+                    console.warn(`[liveVoiceWs] #${requestId} Blocked hallucinated SET_ALARM for transcript="${shot.transcript}"`);
+                    action = null;
+                }
+
+                awakeUntil = Date.now() + FOLLOW_UP_WINDOW_MS;
                 safeSend(ws, {
                     type: "reply",
                     text: shot.reply,
-                    action: shot.action?.type || null,
-                    params: shot.action?.payload || {},
+                    emotion: shot.emotion || "neutral",
+                    avatarAction: shot.avatarAction || "none",
+                    action: action?.type || null,
+                    params: action?.payload || {},
                 });
 
+                const ttsStart = Date.now();
                 const audioBase64 = await synthesizeSpeechBase64(shot.reply);
+                const ttsMs = Date.now() - ttsStart;
+                if (isStale()) return;
+
                 if (audioBase64) {
                     safeSend(ws, { type: "audio", data: audioBase64 });
                 }
+                lastReplyAt = Date.now();
 
                 console.log(
-                    `[liveVoiceWs] userId=${userId} bytes=${buffer.length} gemini_ms=${shot.geminiMs} total_ms=${Date.now() - startedAt} action=${shot.action?.type || "none"}`
+                    `[liveVoiceWs] #${requestId} userId=${userId} bytes=${buffer.length} isAwake=${isAwake} gemini_ms=${shot.geminiMs} tts_ms=${ttsMs} total_ms=${Date.now() - startedAt} action=${action?.type || "none"}`
                 );
             } catch (err) {
-                console.warn("[liveVoiceWs] Processing error:", err?.message);
+                if (err?.name === "AbortError" || isStale()) return;
+                console.warn(`[liveVoiceWs] #${requestId} Processing error:`, err?.message);
                 safeSend(ws, { type: "error", message: err?.message || "Voice processing failed." });
+            } finally {
+                if (currentAbortController === abortController) {
+                    currentAbortController = null;
+                }
             }
         });
 
         ws.on("close", () => {
+            if (currentAbortController) {
+                currentAbortController.abort();
+                currentAbortController = null;
+            }
             console.log(`[liveVoiceWs] Disconnected userId=${userId}`);
         });
     });

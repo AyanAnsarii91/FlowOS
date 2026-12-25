@@ -1,7 +1,9 @@
-import { Platform } from "react-native";
+import { Linking, Platform } from "react-native";
+import Constants from "expo-constants";
 import {
   clickButtonByText,
   isEnabled as isAccessibilityEnabled,
+  launchAppByPackage,
   scroll as performScroll,
   swipe,
   tapAt,
@@ -13,6 +15,7 @@ import { runYoutubeRecipe } from "./recipes/youtubeRecipe";
 import { runInstagramRecipe } from "./recipes/instagramRecipe";
 import { runPlayStoreRecipe } from "./recipes/playStoreRecipe";
 import { runWhatsappRecipe } from "./recipes/whatsappRecipe";
+import { runCallWhatsapp, runSendWhatsapp } from "../automation/whatsappRecipe";
 import { runPhoneRecipe } from "./recipes/phoneRecipe";
 import { runSystemRecipe } from "./recipes/systemRecipe";
 import { runMediaRecipe } from "./recipes/mediaRecipe";
@@ -27,6 +30,27 @@ const APP_SCHEMES = {
   camera: { url: Platform.OS === "android" ? "intent:#Intent;action=android.media.action.IMAGE_CAPTURE;end" : "camera://", fallback: null },
 };
 
+const normalizeAppToken = (raw = "") => String(raw).toLowerCase().replace(/[^a-z0-9]/g, "");
+
+const resolveAppEntry = (rawName = "") => {
+  const token = normalizeAppToken(rawName);
+  if (!token) return null;
+  if (APP_SCHEMES[token]) return { key: token, ...APP_SCHEMES[token] };
+  const fuzzyKey = Object.keys(APP_SCHEMES).find((k) => k.includes(token) || token.includes(k));
+  return fuzzyKey ? { key: fuzzyKey, ...APP_SCHEMES[fuzzyKey] } : null;
+};
+
+const returnToSelfApp = async () => {
+  if (Platform.OS !== "android") return { ok: false, message: "App return is supported on Android only." };
+  const selfPackage =
+    Constants.expoConfig?.android?.package ||
+    Constants.manifest2?.extra?.expoClient?.android?.package ||
+    null;
+  if (!selfPackage) return { ok: false, message: "Unable to resolve FlowOS package name." };
+  const launched = await launchAppByPackage(selfPackage);
+  return launched ? { ok: true, message: "Returned to app." } : { ok: false, message: "Couldn't bring the app to the front." };
+};
+
 const RECIPE_ROUTES = {
   SET_ALARM: runAlarmRecipe,
   PLAY_YOUTUBE: runYoutubeRecipe,
@@ -35,6 +59,8 @@ const RECIPE_ROUTES = {
   PLAY_STORE: runPlayStoreRecipe,
   WHATSAPP_SEND: runWhatsappRecipe,
   WHATSAPP_MSG: runWhatsappRecipe,
+  SEND_WHATSAPP: runSendWhatsapp,
+  CALL_WHATSAPP: runCallWhatsapp,
   CALL_PHONE: runPhoneRecipe,
   SYSTEM_ACTION: runSystemRecipe,
   OPEN_SETTINGS: runSystemRecipe,
@@ -45,7 +71,7 @@ const RECIPE_ROUTES = {
  * Hybrid Action Router: dispatches known intents to situation-aware daily recipes,
  * falling back to OPEN_APP and generic Accessibility primitives for everything else.
  */
-export const executeDeviceAction = async (rawAction) => {
+export const executeDeviceAction = async (rawAction, options = {}) => {
   if (!rawAction || typeof rawAction !== "object") return { ok: true, status: "none" };
 
   const type = String(rawAction.type || rawAction.action || "").trim().toUpperCase();
@@ -57,15 +83,29 @@ export const executeDeviceAction = async (rawAction) => {
   try {
     const recipe = RECIPE_ROUTES[type];
     if (recipe) {
-      return await recipe(params);
+      return await recipe(params, options);
+    }
+
+    if (type === "RETURN_TO_FLOW") {
+      return await returnToSelfApp();
     }
 
     if (type === "OPEN_APP") {
-      const key = String(params.appName || "").trim().toLowerCase();
-      const target = APP_SCHEMES[key];
-      if (!target) return { ok: false, message: `Sorry, I can't open ${key || "that app"} yet.` };
-      const opened = await openUrlWithFallback(target.url, target.fallback);
-      return opened ? { ok: true, message: `Opened ${key}.` } : { ok: false, message: `Couldn't open ${key}.` };
+      const rawName = String(params.appName || "").trim();
+      const token = normalizeAppToken(rawName);
+      if (token === "settings" || token === "setting") {
+        await Linking.openSettings();
+        return { ok: true, message: "Opened Settings." };
+      }
+      const target = resolveAppEntry(rawName);
+      if (target) {
+        const opened = await openUrlWithFallback(target.url, target.fallback);
+        return opened ? { ok: true, message: `Opened ${rawName}.` } : { ok: false, message: `Couldn't open ${rawName}.` };
+      }
+      if (rawName.includes(".") && (await launchAppByPackage(rawName))) {
+        return { ok: true, message: `Opened ${rawName}.` };
+      }
+      return { ok: false, message: `Sorry, I couldn't find ${rawName || "that app"}.` };
     }
 
     if (!(await isAccessibilityEnabled())) {

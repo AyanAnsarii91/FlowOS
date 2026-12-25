@@ -2,13 +2,14 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Brain, Orbit, SlidersHorizontal } from "lucide-react-native";
+import { Brain, Orbit, SlidersHorizontal, Sparkles } from "lucide-react-native";
 
 import { useAppTheme } from "../../store/useThemeStore";
 import { useResponsive } from "../../utils/responsive";
 
 const TABS = [
   { key: "flow", label: "Flow", icon: Orbit },
+  { key: "avatar", label: "Avatar", icon: Sparkles },
   { key: "memory", label: "Memory", icon: Brain },
   { key: "control", label: "Control", icon: SlidersHorizontal },
 ];
@@ -37,7 +38,7 @@ export default function FloatingTabBar({ activeTab, onSelectTab }) {
           {
             borderColor: theme.borderStrong,
             backgroundColor: theme.tabBarBg,
-            maxWidth: isCompact ? 320 : 370,
+            maxWidth: isCompact ? 344 : 410,
           },
         ]}
       >
@@ -58,7 +59,7 @@ export default function FloatingTabBar({ activeTab, onSelectTab }) {
                   pressed && styles.pressed,
                 ]}
               >
-                <Icon size={18} color={color} strokeWidth={isActive ? 2.4 : 2} />
+                <Icon size={17} color={color} strokeWidth={isActive ? 2.4 : 2} />
                 <Text
                   style={[
                     styles.tabLabel,

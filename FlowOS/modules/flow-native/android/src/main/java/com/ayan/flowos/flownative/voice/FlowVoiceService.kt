@@ -1,5 +1,4 @@
-package com.ayan.flowos.flownative
-
+package com.ayan.flowos.flownative.voice
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -13,6 +12,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.audiofx.Visualizer
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -36,6 +36,7 @@ import kotlin.math.sqrt
 class FlowVoiceService : Service() {
   private var audioRecord: AudioRecord? = null
   private var mediaPlayer: MediaPlayer? = null
+  private var visualizer: Visualizer? = null
   private var wakeLock: PowerManager.WakeLock? = null
   private var webSocket: WebSocket? = null
   private var httpClient: OkHttpClient? = null
@@ -186,7 +187,12 @@ class FlowVoiceService : Service() {
             )
           }
           if (replyText.isNotBlank()) {
-            eventCallback?.invoke("onTranscript", mapOf("text" to replyText, "isReply" to true))
+            val emotion = msg.optString("emotion", "neutral")
+            val avatarAction = msg.optString("avatarAction", "none")
+            eventCallback?.invoke(
+              "onTranscript",
+              mapOf("text" to replyText, "isReply" to true, "emotion" to emotion, "avatarAction" to avatarAction)
+            )
           }
         }
         "audio" -> {
@@ -205,22 +211,83 @@ class FlowVoiceService : Service() {
       tmp.writeBytes(bytes)
       mediaPlayer = MediaPlayer().apply {
         setDataSource(tmp.absolutePath)
-        setOnCompletionListener { isPlayingReply = false }
-        setOnErrorListener { _, _, _ -> isPlayingReply = false; true }
-        prepare()
-        isPlayingReply = true
-        start()
+        setOnPreparedListener { mp ->
+          val dur = try { mp.duration } catch (_: Throwable) { 0 }
+          isPlayingReply = true
+          mp.start()
+          eventCallback?.invoke("onPlaybackStart", mapOf("durationMs" to dur))
+          attachVisualizer(mp.audioSessionId)
+        }
+        setOnCompletionListener {
+          releaseVisualizer()
+          if (isPlayingReply) {
+            isPlayingReply = false
+            eventCallback?.invoke("onPlaybackEnd", emptyMap<String, Any?>())
+          }
+        }
+        setOnErrorListener { _, _, _ ->
+          releaseVisualizer()
+          if (isPlayingReply) {
+            isPlayingReply = false
+            eventCallback?.invoke("onPlaybackEnd", emptyMap<String, Any?>())
+          }
+          true
+        }
+        prepareAsync()
       }
     } catch (_: Throwable) {
+      releaseVisualizer()
       isPlayingReply = false
+      eventCallback?.invoke("onPlaybackEnd", emptyMap<String, Any?>())
     }
   }
 
+  private fun attachVisualizer(sessionId: Int) {
+    releaseVisualizer()
+    if (sessionId <= 0) return
+    try {
+      var lastEmitMs = 0L
+      visualizer = Visualizer(sessionId).apply {
+        captureSize = Visualizer.getCaptureSizeRange()[0].coerceAtMost(256)
+        setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+          override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {
+            if (waveform == null || waveform.isEmpty() || !isPlayingReply) return
+            val now = System.currentTimeMillis()
+            if (now - lastEmitMs < 45L) return
+            lastEmitMs = now
+            var sum = 0.0
+            for (b in waveform) {
+              val centered = (b.toInt() and 0xFF) - 128
+              sum += centered * centered
+            }
+            val rms = (sqrt(sum / waveform.size) / 128.0).coerceIn(0.0, 1.0)
+            eventCallback?.invoke("onPlaybackRms", mapOf("rms" to rms))
+          }
+          override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {}
+        }, Visualizer.getMaxCaptureRate() / 2, true, false)
+        enabled = true
+      }
+    } catch (_: Throwable) {
+      releaseVisualizer()
+    }
+  }
+
+  private fun releaseVisualizer() {
+    try { visualizer?.enabled = false } catch (_: Throwable) {}
+    try { visualizer?.release() } catch (_: Throwable) {}
+    visualizer = null
+  }
+
   private fun stopReplyPlayback() {
+    val wasPlaying = isPlayingReply
     isPlayingReply = false
+    releaseVisualizer()
     try { mediaPlayer?.stop() } catch (_: Throwable) {}
     try { mediaPlayer?.release() } catch (_: Throwable) {}
     mediaPlayer = null
+    if (wasPlaying) {
+      eventCallback?.invoke("onPlaybackEnd", emptyMap<String, Any?>())
+    }
   }
 
   private fun startPcmLoop() {

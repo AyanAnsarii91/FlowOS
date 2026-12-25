@@ -63,3 +63,31 @@ export const shareText = async (text = "") => {
     return false;
   }
 };
+
+/** Checks whether FlowOS is exempt from Android battery optimizations. Returns { ok, ignoring }. */
+export const isIgnoringBatteryOptimizations = async () => {
+  if (!NativeSystem?.isIgnoringBatteryOptimizations) {
+    return { ok: false, ignoring: false };
+  }
+  try {
+    const res = await NativeSystem.isIgnoringBatteryOptimizations();
+    return res && typeof res === "object" ? res : { ok: false, ignoring: false };
+  } catch (err) {
+    console.warn("[System] isIgnoringBatteryOptimizations error:", err?.message || String(err));
+    return { ok: false, ignoring: false };
+  }
+};
+
+/** Opens Android's battery optimization exemption dialog (falling back to the settings list). */
+export const requestIgnoreBatteryOptimizations = async () => {
+  try {
+    if (NativeSystem?.requestIgnoreBatteryOptimizations) {
+      return Boolean(await NativeSystem.requestIgnoreBatteryOptimizations());
+    }
+    if (Platform.OS === "android") await Linking.openSettings();
+    return true;
+  } catch (err) {
+    console.warn("[System] requestIgnoreBatteryOptimizations error:", err?.message || String(err));
+    return false;
+  }
+};

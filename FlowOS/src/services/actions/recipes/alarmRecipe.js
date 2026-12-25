@@ -3,14 +3,29 @@ import * as IntentLauncher from "expo-intent-launcher";
 import { createDedupeGuard } from "../recipeUtils";
 
 const alarmDedupe = createDedupeGuard(60000);
+const GLOBAL_COOLDOWN_MS = 5000;
+
+let isAlarmIntentActive = false;
+let lastAlarmLaunchAt = 0;
 
 /**
- * SET_ALARM recipe: 60s duplicate guard per hour:minute, smart label handling,
- * opens Android Clock pre-filled (SKIP_UI: false) reliably.
+ * SET_ALARM recipe: in-flight lock + 5s global cooldown + 60s per-time duplicate guard,
+ * preventing concurrent ExpoIntentLauncher.startActivity rejections.
  */
 export const runAlarmRecipe = async (params = {}) => {
   if (Platform.OS !== "android") {
     return { ok: false, message: "Setting alarms is supported on Android only." };
+  }
+
+  if (isAlarmIntentActive) {
+    console.log("[recipe:alarm] Skipped — IntentLauncher already in flight");
+    return { ok: true, skipped: true, message: "Clock is already opening." };
+  }
+
+  const now = Date.now();
+  if (now - lastAlarmLaunchAt < GLOBAL_COOLDOWN_MS) {
+    console.log("[recipe:alarm] Skipped — global cooldown active");
+    return { ok: true, skipped: true, message: "Alarm was just triggered." };
   }
 
   const rawH = Number(params.hour);
@@ -29,6 +44,8 @@ export const runAlarmRecipe = async (params = {}) => {
     return { ok: true, skipped: true, message: "Alarm already triggered just now." };
   }
 
+  isAlarmIntentActive = true;
+  lastAlarmLaunchAt = now;
   try {
     console.log(`[recipe:alarm] Launching Clock for ${hour}:${String(minutes).padStart(2, "0")} ("${label}")`);
     await IntentLauncher.startActivityAsync("android.intent.action.SET_ALARM", {
@@ -43,5 +60,7 @@ export const runAlarmRecipe = async (params = {}) => {
   } catch (err) {
     console.warn("[recipe:alarm] Failed:", err?.message);
     return { ok: false, message: "Couldn't open the Clock app." };
+  } finally {
+    isAlarmIntentActive = false;
   }
 };

@@ -1,170 +1,487 @@
-# FlowOS — Proactive, Screenless Voice-First AI Companion
+# FlowOS
 
-> **Read First (For AI Agents & Developers):** Before writing, modifying, or generating any code in this repository, read and strictly follow the **Engineering & Modularity Rules** below.
+[![Platform: Android](https://img.shields.io/badge/platform-Android%208%2B%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
+[![Expo SDK](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo&logoColor=white)](https://expo.dev)
+[![React Native](https://img.shields.io/badge/React%20Native-0.88.2-61DAFB?logo=react&logoColor=black)](https://reactnative.dev)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.3%2B-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-FlowOS is a next-generation, proactive AI operating layer for Android smartphones. Instead of a traditional chat-screen assistant that waits for manual prompts, FlowOS operates through **opt-in 30-minute Ambient Sessions**, Bluetooth earbud audio input, speaker discrimination (Owner vs. Background/Friend), contextual memory (**MongoDB Atlas Vector Search + Gemini Embeddings**), and proactive conflict interruptions.
-
----
-
-## 1. Engineering & Modularity Rules (STRICT)
-
-All code in this repository—whether written manually or by an AI coding agent—must adhere to senior-level production standards:
-
-1. **Maximum File Length (450–500 LOC Cap):**
-   - No single file should exceed **450 lines of code** (hard ceiling: **500 lines**).
-   - If a file starts approaching ~400 lines, refactor and split it into focused sub-modules (e.g., extract custom hooks, utility functions, sub-components, or service handlers).
-2. **Single Responsibility Principle (SRP):**
-   - One file = one clear job.
-   - Keep **UI rendering** (components/screens) completely separate from **business logic** (services/hooks) and **global state** (stores).
-3. **Strict Naming Conventions:**
-   - **Components / Screens:** `PascalCase` (e.g., `OrbVisualizer.jsx`, `FlowScreen.jsx`)
-   - **Hooks:** `camelCase` starting with `use` (e.g., `useAudioSession.js`, `useResponsive.js`)
-   - **Services / Utils / Helpers:** `camelCase` with clear action/domain name (e.g., `embeddingService.js`, `ragService.js`, `apiClient.js`)
-   - **Constants / Config:** `UPPER_SNAKE_CASE` for values, `camelCase` for filenames.
-4. **Scalable Folder Hierarchy:**
-   - Never dump multiple unrelated files into the root or a single `utils/` folder. Group files by feature or architectural layer.
-5. **No Silent Errors / Clean Code:**
-   - Always handle async failures gracefully with clear `try/catch` blocks, typed/structured responses, and meaningful logs.
-   - Avoid dead code, unused imports, and bloated inline styles or hardcoded API URLs.
-6. **Token & Cost Discipline (AI Layer):**
-   - Never send full 30-minute transcripts to the LLM.
-   - Use local rule-based filtering first; send only the **latest utterance + top relevant RAG memory chunks** to the backend.
-   - Enforce short, natural, voice-friendly responses (1–2 sentences max) or exact `"SILENT"` when no proactive intervention is needed.
+A native-accelerated, voice-first Android OS automation layer built without a chat screen — designed for opt-in 30-minute background sessions over Bluetooth earbuds. Most tasks run directly on Android's native `AccessibilityService` and `Handler` loop in milliseconds; vision snapshots are only captured when an app exposes no usable text nodes.
 
 ---
 
-## 2. Core Product Philosophy
+### What FlowOS Can Actually Do Today
 
-- **No Chat Screen (Zero-UI):** FlowOS replaces scrolling chat bubbles with a minimal **Live Orb**, a **session timer** (`15m` / `30m` / `45m`), subtle glassmorphic status pills, and an **Event/Activity Timeline & Memories Feed** (`@shopify/flash-list`).
-- **Dark & Light Responsive UI:** Adapts cleanly across Dark (`#050811`) and Light themes and scales across small and large mobile devices.
-- **30-Minute Opt-In Sessions:** Audio listening and proactive checks run only when explicitly enabled by the user—protecting battery life, privacy, and API cost.
-- **Audio & Speaker Awareness:** Designed to route input/output cleanly via Bluetooth earbuds, duck background media playback during AI responses, and differentiate between the **Owner** and **background/friend conversations**.
-- **Proactive Conflict Interruption:** Passively buffers conversation context and checks it against the user's calendar and RAG memory to deliver timely, short whisper alerts (e.g., *“You have cricket at 4 PM, and you're agreeing to a movie.”*).
+- **UI Automation (background-safe):** Read active window trees with `viewIdResourceName` and screen bounds, run multi-step JSON recipes (`launch`, `sleep`, `waitFor`, `tap`, `tapAt`, `swipe`, `type`, `verifyText`, `back`, `home`, `notifications`, `quickSettings`, `recents`) on Android's main `Handler`, dispatch `longPressAt` and `drag`, and launch apps by package or fuzzy label match.
+- **On-Screen Overlay & Vision Fallback:** Draw a floating `WindowManager` status pill with an instant **Stop** button (`onOverlayStopPressed`), highlight target coordinates with a non-touchable ring/tooltip, and take downscaled API 30+ JPEG screen snapshots (`captureScreenBase64`) without `MediaProjection` permission dialogs.
+- **File Ops & Instant PDF:** Browse, recursively search, create, rename, copy, move, and delete files across internal storage shortcuts (`Downloads`, `Documents`, `Pictures`, `DCIM`), and generate paginated A4 PDFs directly from text using Android's built-in `PdfDocument` (zero third-party PDF libraries).
+- **System & Hardware Control:** Adjust stream volumes (`music`, `ring`, `alarm`, `notification`, `call`), screen brightness (`WRITE_SETTINGS`), ringer mode, DND, auto-rotate, flashlight torch, keep-awake flag, battery status & optimization exemption shortcut, installed app listing, storage stats (`StatFs`), Android 10+ `Settings.Panel` sheets, clipboard read/write, last-known location, and universal share sheet.
+- **Comms & Notifications:** Send direct SMS (API 31+ safe), read inbox/OTP SMS, query missed call logs (`.use {}` cursor cleanup), and capture incoming non-ongoing notifications into a bounded 30-item in-memory ring buffer.
+- **Proactive Triggers & Scheduling:** Listen for power connect/disconnect, low battery, wired headset plug, and Bluetooth ACL connect/disconnect events (`RECEIVER_EXPORTED` on API 33+), plus schedule Doze-safe background reminder notifications via `AlarmManager.setAndAllowWhileIdle`.
+- **Voice, RAG & 3D Avatar:** Continuous foreground PCM listening service (`FlowVoiceService`) with WebSocket streaming (`/ws/live-voice`), Bluetooth SCO routing, Gemini single-shot audio classification + MongoDB Atlas Vector Search RAG, `msedge-tts` neural Hindi/English TTS, optional on-device LLM (`react-native-litert-lm@0.9.0`), and a 3D VRM companion (`Megumi`) with word-level Hinglish/English/Devanagari lip-sync and dynamic emotes.
 
 ---
 
-## 3. Current RAG Architecture (No Pinecone)
+## 1. Why FlowOS Exists (Design Philosophy)
+
+Most mobile AI agent prototypes do the same slow loop: take a full-resolution screenshot, send 1–2 MB to a multimodal model, wait 4–8 seconds, guess `(x, y)` coordinates, tap, repeat. That burns battery, blows through API quotas, and breaks as soon as an animation takes 300ms longer than expected.
+
+FlowOS splits execution into two tiers:
+
+| Path | Share of Tasks | Mechanism | Latency & Cost |
+| :--- | :---: | :--- | :--- |
+| **Fast Path** | ~90% | `AccessibilityService` UI tree + `FlowAutomationRunner` running on Android `Handler(Looper.getMainLooper())` | Milliseconds · Low token cost · Survives JS background throttling |
+| **Vision Fallback** | ~10% | `FlowScreenshotHelper` (`AccessibilityService.takeScreenshot`, API 30+, downscaled to `720px` JPEG) | Only invoked for unlabeled icons, games, or canvas UIs · No `MediaProjection` prompt |
+
+### Why We Moved Multi-Step Recipes Out of JS `setTimeout`
+Early WhatsApp and YouTube recipes called `await sleep(900)` in JS after launching the target app. On Android, launching another full-screen app immediately transitions FlowOS to `AppState: background`, causing React Native's JS timer queue to pause or throttle. The recipe would print `Waiting 900ms...` and freeze until the user manually returned to FlowOS.
+
+`FlowAutomationRunner.kt` moves the entire step loop (`launch → waitFor → tap → type → verifyText`) onto Android's native main `Handler`. Delays, `rootInActiveWindow` polling, clicks, and `ACTION_SET_TEXT` keep executing reliably even while FlowOS is in the background.
+
+### Why `AccessibilityService.takeScreenshot` Instead of `MediaProjection`
+`MediaProjection` pops up a scary "Start recording or casting with FlowOS?" system dialog on every session and needs its own foreground service type. On Android 11+ (API 30+), `AccessibilityService.takeScreenshot(Display.DEFAULT_DISPLAY, ...)` captures the screen silently using the accessibility permission the user already granted. We copy the `HardwareBuffer` to a software bitmap, downscale to `720px` wide, compress to JPEG (`quality=60`), encode Base64, and recycle/close everything inside `finally`.
+
+### Why No Chat Screen (30-Minute Session Model)
+Scrolling chat bubbles force you to pull your phone out and stare at a screen. FlowOS replaces chat with a **Live Orb**, a **3D VRM Avatar tab**, session timer presets (`15m` / `30m` / `45m`), and an activity timeline/memories feed. Sessions are strictly opt-in so microphones, wake locks, and API calls only run when you explicitly turn them on.
+
+### Strict `< 500` LOC Modularity Rule
+Every Kotlin and JS file in this repo stays strictly under **500 lines** (most native modules are 35–145 lines). Keeping each Android domain in its own sub-package and each capability in its own `Module` class avoids turning `FlowAccessibilityModule.kt` into an unmaintainable 2,000-line file, and makes it trivial to inspect what changed before running an EAS build.
+
+---
+
+## 2. Architecture Overview
 
 ```text
-Mobile App (apiClient.js)
+  Voice (Bluetooth SCO / Mic)        OS Broadcasts / Triggers
+  (FlowVoiceService /VAD loop)       (Power, Headset, BT ACL, Alarm)
+              │                                    │
+              ▼                                    ▼
+  ┌─────────────────────────────────────────────────────────────────┐
+  │                 JS Orchestrator & App Layer                     │
+  │  FlowOS/src/hooks/useAmbientLoop.js · useSessionStore.js        │
+  │  FlowOS/src/services/actions/actionExecutor.js & recipes/       │
+  │  FlowOS/src/services/automation/whatsappRecipe.js               │
+  │  FlowOS/src/services/ai/apiClient.js · offlineLlmService.js     │
+  └───────────────────────────────┬─────────────────────────────────┘
+                                  │
+                                  ▼
+  ┌─────────────────────────────────────────────────────────────────┐
+  │       JS Bridge Wrappers (FlowOS/src/services/native/)          │
+  │  Feature-detected requireOptionalNativeModule() + try/catch     │
+  │  Safe no-op fallbacks on older dev builds & Expo Go             │
+  └───────────────────────────────┬─────────────────────────────────┘
+                                  │  Expo Modules JSI / Bridge
+                                  ▼
+  ┌─────────────────────────────────────────────────────────────────┐
+  │      flow-native Kotlin Sub-Packages (13 domains · 28 mods)     │
+  │  accessibility/ · browser/ · camera/ · clock/ · comms/          │
+  │  device/ · files/ · media/ · notifications/ · overlay/          │
+  │  screenstream/ · triggers/ · voice/                             │
+  └───────────────────────────────┬─────────────────────────────────┘
+                                  │
+                                  ▼
+  ┌─────────────────────────────────────────────────────────────────┐
+  │                       Android OS APIs                           │
+  │  AccessibilityService · WindowManager · PdfDocument · StatFs    │
+  │  AlarmManager · SmsManager · CallLog · LocationManager          │
+  │  AudioManager · CameraManager · NotificationListenerService     │
+  │  PackageManager · BroadcastReceiver · PowerManager              │
+  └───────────────────────────────┬─────────────────────────────────┘
+                                  │
+                                  ▼
+      Structured { ok, ..., reason? } Promises & Native Events
+      (onPlaybackStart/End/Rms, onPackageInstalled,
+       onNotificationReceived, onPowerEvent, onHeadsetEvent,
+       onOverlayStopPressed)
+```
+
+### Backend & RAG Pipeline (Voice + Memory)
+
+```text
+Mobile (FlowVoiceService PCM WAV / expo-audio M4A)
+   │
+   ├── WS  /ws/live-voice        (binary 16kHz PCM WAV frames)
+   │     ├── MIN_WAV_BYTES = 48000 (~1.5s floor drops coughs/taps)
+   │     ├── Stale-request cancellation (abort > 4500ms if new frame arrives)
+   │     ├── Wake-word gate when isAwake === false (/\bflow\b/i)
+   │     └── 1800ms post-reply echo cooldown
+   │
+   ├── POST /api/assistant/audio (fallback HTTP multipart upload)
    │
    ▼
-Express API (/api/*) ── rateLimiter + devUser ("dev-user-01")
-   │
-   ├── POST /api/memory
-   │     └── embeddingService (Gemini text-embedding-004)
-   │           └── Save MemoryChunk + vector to MongoDB Atlas (db: flowos)
-   │
-   └── POST /api/assistant
-         ├── 1. embeddingService → embed latest utterance
-         ├── 2. ragService → MongoDB Atlas $vectorSearch (index: "vector_index", filtered by userId)
-         │        └── Fallback: in-memory cosine similarity if index is not yet created
-         └── 3. geminiService (gemini-2.5-flash-lite, strict maxOutputTokens)
-                  └── Returns concise 1–2 sentence whisper alert OR exact "SILENT"
+Express 5 API (backend/src/)
+   ├── 1. Profile context + MongoDB Atlas $vectorSearch (db: flowos)
+   │        └── Fallback: in-memory cosine similarity if index absent
+   ├── 2. geminiService.js (gemini-3.1-flash-lite 5000ms → 3.5-flash-lite 5500ms)
+   │        └── Returns strict JSON: { transcript, intent, emotion, avatarAction, reply, action }
+   ├── 3. ttsService.js (msedge-tts neural Hindi/English, 7000ms timeout + 1 fast retry)
+   └── 4. Emits text reply immediately, then streams Base64 MP3 audio
 ```
 
 ---
 
-## 4. API Endpoints
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/` | Dark-themed HTML server status page (environment badge, live UTC clock, `/health` check) |
-| `GET` | `/health` | JSON health check (`status`, `service`, `environment`, `uptimeSeconds`, `timestamp`) |
-| `GET` | `/api/memory` | List stored `MemoryChunk` items for `req.user.id` (supports `?type=` and `?limit=`) |
-| `POST` | `/api/memory` | Generate embedding via Gemini and store a new `MemoryChunk` (`text`, `speaker`, `type`, `sessionId`) |
-| `DELETE` | `/api/memory/:id` | Delete a specific `MemoryChunk` owned by `req.user.id` |
-| `POST` | `/api/assistant` | Run RAG pipeline (`text`, optional `calendarContext`, `speaker`) → `{ success, silent, reply, meta }` |
-
-> **Pre-Auth Note:** All `/api/*` routes currently run `src/middleware/devUser.js`, which attaches `req.user = { id: "dev-user-01" }`. Replace with real JWT/auth verification before production release.
-
----
-
-## 5. Folder Structure
+## 3. Project & `flow-native` Directory Tree
 
 ```text
 Flow OS/
-├── backend/                        # Node.js + Express (ES Modules) API & RAG backend
-│   ├── src/
-│   │   ├── app.js                  # Express middleware, security headers, routes, error handlers
-│   │   ├── config/
-│   │   │   └── db.js               # Mongoose connection to MongoDB Atlas (dbName: "flowos")
-│   │   ├── controllers/
-│   │   │   ├── assistantController.js  # POST /api/assistant handler
-│   │   │   └── memoryController.js     # GET / POST / DELETE /api/memory handlers
-│   │   ├── middleware/
-│   │   │   ├── devUser.js          # Pre-auth placeholder user ("dev-user-01")
-│   │   │   ├── errorHandler.js     # 404 & global JSON error handler
-│   │   │   └── rateLimiter.js      # express-rate-limit for /api routes
-│   │   ├── models/
-│   │   │   └── MemoryChunk.js      # MongoDB schema (userId, text, embedding, speaker, type, sessionId)
-│   │   ├── routes/
-│   │   │   ├── assistantRoutes.js  # /api/assistant router
-│   │   │   ├── memoryRoutes.js     # /api/memory router
-│   │   │   └── rootRoute.js        # HTML status page on /
-│   │   ├── services/
-│   │   │   ├── embeddingService.js # Gemini text-embedding-004 vector generator
-│   │   │   ├── geminiService.js    # Gemini proactive whisper / SILENT generator
-│   │   │   └── ragService.js       # Atlas $vectorSearch + cosine similarity fallback
-│   │   └── utils/
-│   │       └── startupBanner.js    # Zero-dependency ANSI startup banner (IST timestamp)
-│   ├── .env.example                # Environment variable template
-│   ├── package.json                # Scripts: npm run dev / npm start
-│   └── server.js                   # Entry point (dotenv, connectDB, listen, startup banner)
-├── FlowOS/                         # React Native (Expo) Mobile App
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── common/
-│   │   │   │   └── StatusPill.jsx      # Glassmorphic status pill (expo-blur)
-│   │   │   ├── memory/
-│   │   │   │   ├── AddMemoryModal.jsx  # Modal to create plan/habit/note memories via API
-│   │   │   │   ├── CoreContextCard.jsx # Pinned personal context card + edit modal (X / 300 words)
-│   │   │   │   └── MemoryCard.jsx      # Compact RAG memory chunk card with delete action
-│   │   │   ├── navigation/
-│   │   │   │   └── FloatingTabBar.jsx  # Floating glass 3-tab bar (Flow, Memory, Control)
-│   │   │   ├── orb/
-│   │   │   │   └── OrbVisualizer.jsx   # 60fps Reanimated orb (idle/listening/speaking/alert)
-│   │   │   └── timeline/
-│   │   │       └── EventCard.jsx       # Compact activity event card
-│   │   ├── config/
-│   │   │   └── theme.js            # DARK_THEME & LIGHT_THEME palettes
-│   │   ├── navigation/
-│   │   │   └── AppNavigator.jsx    # Onboarding gate + 3-tab navigator (Dark/Light)
-│   │   ├── screens/
-│   │   │   ├── ControlScreen.jsx   # Voiceprint, duration (15/30/45m), ducking, theme, permissions
-│   │   │   ├── FlowScreen.jsx      # Keep-awake live session, mic recording, orb, Test Voice Check
-│   │   │   ├── HomeOrbScreen.jsx   # Phase-1 standalone orb screen (superseded by FlowScreen)
-│   │   │   ├── MemoryScreen.jsx    # Live API Memories + CoreContextCard + pull-to-refresh + add/delete
-│   │   │   └── OnboardingScreen.jsx# 2-step first-time Companion Setup (name + 200–300 word context)
-│   │   ├── services/
-│   │   │   ├── ai/
-│   │   │   │   └── apiClient.js    # Axios API client (fetchMemories, saveMemory, deleteMemory, askAssistant)
-│   │   │   └── audio/
-│   │   │       ├── audioService.js # expo-audio permissions, audio mode, chunk recording helpers
-│   │   │       └── speechService.js# expo-speech TTS whisper playback & safe stop cleanup
-│   │   ├── store/
-│   │   │   ├── useSessionStore.js  # Persisted setup, live RAG actions, timer & handleAssistantCheck
-│   │   │   └── useThemeStore.js    # Zustand Dark/Light theme store
-│   │   └── utils/
-│   │       └── responsive.js       # Responsive layout sizing hook
-│   ├── App.js                      # GestureHandlerRootView + SafeAreaProvider + AppNavigator
-│   ├── app.json                    # Expo config & permissions
-│   └── package.json
-└── README.md                       # Project guide, RAG architecture & AI agent rules
+├── backend/                               # Node.js + Express 5 (ES Modules) RAG & Voice API
+│   ├── server.js                          # Entry point (dotenv, MongoDB, HTTP + WS, startup banner)
+│   └── src/
+│       ├── app.js                         # Security headers, CORS, /health, rate limiter, routers
+│       ├── config/db.js                   # Mongoose Atlas connection (dbName: "flowos")
+│       ├── controllers/                   # auth, profile, memory, assistant controllers
+│       ├── middleware/                    # authMiddleware, devUser, errorHandler, rateLimiter
+│       ├── models/                        # User.js, MemoryChunk.js
+│       ├── routes/                        # rootRoute, authRoutes, profileRoutes, memoryRoutes, assistantRoutes
+│       ├── services/
+│       │   ├── embeddingService.js        # Gemini embedding generator
+│       │   ├── geminiService.js           # Single-shot audio + RAG + emotion + avatarAction + guards
+│       │   ├── liveVoiceWs.js             # /ws/live-voice server with stale-request AbortController
+│       │   ├── ragService.js              # $vectorSearch + cosine fallback
+│       │   ├── ttsService.js              # msedge-tts Hindi/English + cached wake greeting
+│       │   └── weatherService.js          # Cached Open-Meteo weather (Dewas, MP)
+│       └── utils/                         # startupBanner, phoneUtils, profileContext, personalizeUtils
+│
+├── FlowOS/                                # React Native (Expo SDK 58) Android App
+│   ├── App.js                             # Root GestureHandler + SafeArea + AppNavigator + ServerWakeUpModal
+│   ├── app.json                           # Icons, splash, permissions & plugins (react-native-litert-lm, etc.)
+│   ├── eas.json                           # Strictly locked to android.buildType: "apk" on all profiles
+│   ├── plugins/withFlowNativeServices.js  # Registers AccessibilityService, FlowVoiceService & lock-screen flags
+│   ├── modules/flow-native/
+│   │   ├── expo-module.config.json        # Registers all 28 Expo modules
+│   │   └── android/src/main/
+│   │       ├── AndroidManifest.xml        # Module permissions + FlowNotificationService + FlowReminderReceiver + FlowScreenStreamService
+│   │       └── java/com/ayan/flowos/flownative/
+│   │           ├── accessibility/
+│   │           │   ├── FlowAccessibilityModule.kt      (342L | Name: "FlowAccessibility")
+│   │           │   ├── FlowAccessibilityService.kt     (465L | Android AccessibilityService)
+│   │           │   ├── FlowAutomationRunner.kt         (460L | Native Handler step engine)
+│   │           │   ├── FlowGestureExtrasModule.kt      ( 65L | Name: "FlowGestureExtras")
+│   │           │   ├── FlowGlobalActionsModule.kt      ( 37L | Name: "FlowGlobalActions")
+│   │           │   └── FlowScreenshotHelper.kt         ( 96L | Name: "FlowScreenshot")
+│   │           ├── browser/
+│   │           │   └── FlowBrowserModule.kt            (108L | Name: "FlowBrowser")
+│   │           ├── camera/
+│   │           │   └── FlowCameraStreamModule.kt       (190L | Name: "FlowCameraStream")
+│   │           ├── clock/
+│   │           │   └── FlowClockModule.kt              ( 53L | Name: "FlowClock")
+│   │           ├── comms/
+│   │           │   ├── FlowCommsModule.kt              (130L | Name: "FlowComms")
+│   │           │   └── FlowContactsModule.kt           (135L | Name: "FlowContacts")
+│   │           ├── device/
+│   │           │   ├── FlowAppManagerModule.kt         ( 82L | Name: "FlowAppManager")
+│   │           │   ├── FlowClipboardModule.kt          ( 45L | Name: "FlowClipboard")
+│   │           │   ├── FlowConnectivityModule.kt       (141L | Name: "FlowConnectivity")
+│   │           │   ├── FlowDeviceUtilsModule.kt        (143L | Name: "FlowDeviceUtils")
+│   │           │   ├── FlowHardwareModule.kt           ( 64L | Name: "FlowHardware")
+│   │           │   ├── FlowLocationModule.kt           ( 58L | Name: "FlowLocation")
+│   │           │   ├── FlowShareModule.kt              ( 36L | Name: "FlowShare")
+│   │           │   └── FlowSystemModule.kt             (125L | Name: "FlowSystem")
+│   │           ├── files/
+│   │           │   ├── FlowFileManagerModule.kt        (200L | Name: "FlowFileManager")
+│   │           │   └── FlowPdfModule.kt                (135L | Name: "FlowPdf")
+│   │           ├── media/
+│   │           │   └── FlowMediaModule.kt              ( 43L | Name: "FlowMedia")
+│   │           ├── notifications/
+│   │           │   ├── FlowNotificationModule.kt       ( 74L | Name: "FlowNotifications")
+│   │           │   └── FlowNotificationService.kt      ( 92L | NotificationListenerService)
+│   │           ├── overlay/
+│   │           │   ├── FlowOverlayModule.kt            (115L | Name: "FlowOverlay")
+│   │           │   └── FlowOverlayService.kt           (439L | WindowManager pill, highlight & animated mascot)
+│   │           ├── screenstream/
+│   │           │   ├── FlowScreenStreamModule.kt       (106L | Name: "FlowScreenStream")
+│   │           │   └── FlowScreenStreamService.kt      (212L | MediaProjection 1 fps foreground streamer)
+│   │           ├── triggers/
+│   │           │   ├── FlowReminderReceiver.kt         ( 53L | BroadcastReceiver)
+│   │           │   ├── FlowSchedulerModule.kt          ( 66L | Name: "FlowScheduler")
+│   │           │   └── FlowTriggerModule.kt            (115L | Name: "FlowTriggers")
+│   │           └── voice/
+│   │               ├── FlowBluetoothScoModule.kt       ( 64L | Name: "FlowBluetoothSco")
+│   │               ├── FlowTtsFallbackModule.kt        (119L | Name: "FlowTtsFallback")
+│   │               ├── FlowVoiceModule.kt              ( 62L | Name: "FlowVoice")
+│   │               └── FlowVoiceService.kt             (421L | Foreground PCM + WS + MediaPlayer)
+│   └── src/
+│       ├── avatar/                        # 3D VRM avatar (characters.js, AvatarView, useLipSync, vrmViewerHtml, engine/)
+│       ├── components/                    # ServerWakeUpModal, FloatingTabBar, OrbVisualizer, settings/OfflineModelCard
+│       ├── hooks/                         # useAmbientLoop, useProactiveLoop, useVoiceBargeIn
+│       ├── screens/                       # Flow, Avatar, Memory, Control, Profile, PersonalizeFlow, MemoryStorage, Onboarding, Auth
+│       ├── services/
+│       │   ├── actions/                   # actionExecutor.js, recipeUtils.js, recipes/
+│       │   ├── ai/                        # apiClient.js, offlineLlmService.js
+│       │   ├── audio/                     # audioService.js, speechService.js
+│       │   ├── automation/                # whatsappRecipe.js, guidedFixRunner.js, recipes/settingsFixRecipe.js
+│       │   └── native/                    # 15 JS bridge wrapper files (mapped below)
+│       └── store/                         # useSessionStore, useAuthStore, useThemeStore
+```
+
+### Native Package → JS Bridge Wrapper Mapping
+
+| Kotlin Sub-Package | Expo Modules (`Name(...)`) | JS Wrapper (`FlowOS/src/services/native/`) |
+| :--- | :--- | :--- |
+| `accessibility/` | `FlowAccessibility`, `FlowGlobalActions`, `FlowGestureExtras`, `FlowScreenshot` | `accessibilityService.js` (334L), `jarvisUtilsService.js` (77L), `skydiveExtrasService.js` (114L) |
+| `overlay/` | `FlowOverlay` | `skydiveExtrasService.js` (142L) |
+| `browser/` | `FlowBrowser` | `browserService.js` (55L) |
+| `screenstream/` | `FlowScreenStream` | `screenStreamService.js` (56L) |
+| `camera/` | `FlowCameraStream` | `cameraStreamService.js` (62L) |
+| `files/` | `FlowFileManager`, `FlowPdf` | `filesService.js` (82L) |
+| `device/` | `FlowDeviceUtils`, `FlowSystem`, `FlowAppManager`, `FlowConnectivity`, `FlowHardware`, `FlowClipboard`, `FlowLocation`, `FlowShare` | `deviceUtilsService.js` (84L), `systemService.js` (94L), `deviceExtraService.js` (90L), `jarvisUtilsService.js` (77L), `skydiveExtrasService.js` (142L) |
+| `comms/` | `FlowComms`, `FlowContacts` | `commsService.js` (63L) |
+| `notifications/` | `FlowNotifications` | `notificationService.js` (79L) |
+| `voice/` | `FlowVoice`, `FlowBluetoothSco`, `FlowTtsFallback` | `voiceService.js` (85L), `bluetoothScoService.js` (54L) |
+| `clock/` | `FlowClock` | `jarvisUtilsService.js` (77L) |
+| `media/` | `FlowMedia` | `jarvisUtilsService.js` (77L) |
+| `triggers/` | `FlowTriggers`, `FlowScheduler` | `triggersService.js` (60L) |
+
+---
+
+## 4. In-Depth Subsystem Breakdown
+
+### `accessibility/` — UI Tree, Native Step Engine, Gestures & Snapshots
+- **`FlowAccessibilityService.kt` (465L):** Singleton `AccessibilityService` exposing `getScreenTreeJson(maxNodes = 120)`. Filters out invisible nodes (`!isVisibleToUser`), empty non-interactive containers, and zero-area bounds **before** counting toward `maxNodes` so dense feeds (YouTube, Instagram, WhatsApp) don't truncate the bottom half of the screen. Each node includes `text`, `contentDescription`, `viewIdResourceName`, `packageName`, `className`, `isVisibleToUser`, `isEditable`, `isClickable`, `isScrollable`, `isEnabled`, `isChecked`, `bounds`, and precomputed `cx`/`cy`. Uses `safeRecycle()` on API `< 33`.
+- **`FlowAccessibilityModule.kt` (342L):** Bridge exposing `isEnabled`, `openAccessibilitySettings`, `getScreenTree`, `tapAt`, `swipe`, `scroll`, `clickButtonByText`, `clickByViewId`, `longClickNodeByLabelOrId`, `typeText`, `typeTextIntoTarget` (text/`contentDescription`/`hintText` on API 26+), `globalAction`, `launchAppByPackage`, `nativeDelay`, `runAutomationSteps`, `makePhoneCall` (runtime `CALL_PHONE` check with `ACTION_DIAL` fallback), `launchIntent`, `performDelayedSmartTap`, `isPackageInstalled`, and a dynamic `BroadcastReceiver` on `Intent.ACTION_PACKAGE_ADDED` emitting `onPackageInstalled` (`{ packageName, label, isUpdate, timestamp }`).
+- **`FlowAutomationRunner.kt` (460L):** Background-safe `Handler(Looper.getMainLooper())` step engine executing JSON arrays independently of JS timers:
+  - `launch`: `{ op: "launch", packageName }`
+  - `sleep`: `{ op: "sleep", ms }` (clamped `0..15000`)
+  - `waitFor`: `{ op: "waitFor", viewIds?, texts?, packageName?, timeoutMs?, pollMs? }`
+  - `tap`: `{ op: "tap", viewIds?, texts?, fuzzy?, optional? }` (walks up 5 parents for `isClickable`, falls back to center `tapAt`; fuzzy matcher normalizes `w`↔`v` for Hinglish spellings)
+  - `type`: `{ op: "type", viewIds?, texts?, value, clearFirst? }` (`ACTION_SET_TEXT`)
+  - `verifyText`: `{ op: "verifyText", viewIds?, expected, timeoutMs? }`
+  - `swipe`: `{ op: "swipe", direction?: "up"|"down"|"left"|"right", startX?, startY?, endX?, endY?, normalized?: true, durationMs?: 280 }` (normalized `0.0..1.0` `DisplayMetrics` coordinates; duration clamped `40..2000ms`, API 24+)
+  - `tapAt`: `{ op: "tapAt", x, y, normalized?: true, durationMs?: 60 }`
+  - `back` / `home` / `notifications` / `quickSettings` / `recents`: Android `performGlobalAction(...)`
+  - Returns `{ ok, stepIndex, op, reason?, label?, pkg? }`.
+- **`FlowGlobalActionsModule.kt` (37L):** Separate module for `lockScreen()` (`GLOBAL_ACTION_LOCK_SCREEN`) and `takeScreenshot()` (`GLOBAL_ACTION_TAKE_SCREENSHOT`), guarded at API 28+ (`Build.VERSION_CODES.P`).
+- **`FlowGestureExtrasModule.kt` (65L):** Separate module for `longPressAt` (`300..3000ms`, default `700ms`) and `drag` (`200..3000ms`, default `600ms`), both supporting normalized `0.0..1.0` coordinates via `DisplayMetrics`.
+- **`FlowScreenshotHelper.kt` (96L):** API 30+ (`Build.VERSION_CODES.R`) `AccessibilityService.takeScreenshot(Display.DEFAULT_DISPLAY, ...)`. Wraps `HardwareBuffer` into a software `Bitmap`, downscales to `maxWidth` (default `720px`), JPEG-compresses (`quality` default `60`, clamped `20..95`), returns `{ ok, base64, width, height }`, and recycles bitmaps + closes `HardwareBuffer` in `finally`.
+
+### `overlay/` — Floating Status Pill, Highlights & Animated Mascot
+- **`FlowOverlayService.kt` (439L):** Lightweight programmatic `WindowManager` controller (no XML layouts) using `TYPE_APPLICATION_OVERLAY` on API 26+ (`TYPE_PHONE` fallback below).
+  - **Status Pill:** Dark rounded pill (`FlowOS Active`) with a clickable **Stop** button that immediately hides the overlay and emits `onOverlayStopPressed` to JS.
+  - **Highlight Ring / Tooltip:** Translucent cyan ring with optional tooltip label positioned using normalized `(x, y)` coordinates and `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE` so touches pass straight through to the app underneath.
+  - **Animated Floating Mascot:** Non-touchable circular app-icon view (`applicationInfo.icon`) with native `ObjectAnimator` state loops (`idle` float, `thinking` pulse, `speaking` rapid pulse) and smooth `ValueAnimator` `moveMascotTo(x, y, durationMs, tapPulse)` transitions with a tap-bounce effect (`1.0→0.82→1.15→1.0`).
+- **`FlowOverlayModule.kt` (115L):** Exposes `canDrawOverlays()`, `openOverlaySettings()`, `showStatusPill(text?)`, `hideOverlay()`, `showHighlight(...)`, `clearHighlight()`, `showMascot(...)`, `moveMascotTo(...)`, `hideMascot()`, and event `onOverlayStopPressed`. Cleans up views and animators on `OnDestroy`.
+
+### `browser/` — Direct URL & Web Search Intents
+- **`FlowBrowserModule.kt` (108L):** `openUrl(url, packageName?)` (prepends `https://`, tries Chrome first with default-browser fallback), `searchWeb(query)` (`ACTION_WEB_SEARCH` with Google Search URL fallback), and `openChromeShortcut("new_tab" | "downloads")`. Wrapped in `browserService.js`.
+
+### `screenstream/` — Live 1 fps MediaProjection Screen Streaming
+- **`FlowScreenStreamService.kt` (212L):** Dedicated foreground service (`FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION`) started **only after** receiving valid `MediaProjection` consent data (Android 14+ safe). Captures via `VirtualDisplay` → `ImageReader` (`RGBA_8888`, `maxWidth = 720`), throttled to `1000ms` (`500..5000ms`), JPEG-compressed (`quality = 55`) to Base64, with full `Image`/`Bitmap`/`VirtualDisplay`/`MediaProjection` cleanup.
+- **`FlowScreenStreamModule.kt` (106L):** Exposes `startScreenStream`, `stopScreenStream`, `isStreaming`, and events `onScreenFrame` / `onScreenStreamState` via `OnActivityResult`. Wrapped in `screenStreamService.js`.
+
+### `camera/` — Live 1 fps Camera2 Vision Streaming
+- **`FlowCameraStreamModule.kt` (190L):** Opens `"back"` or `"front"` lens via `CameraManager` on a dedicated `HandlerThread`, captures `ImageFormat.JPEG` frames throttled by `intervalMs` (`500..5000ms`), downscales to `maxWidth` (`640px`), re-compresses (`quality = 55`), emits `onCameraFrame` (`{ base64, width, height, facing, ts }`) and `onCameraStreamState`. Includes `switchCamera()` and full `OnDestroy` teardown. Wrapped in `cameraStreamService.js`.
+
+### Pure-JS Guided Fix Mode (`FlowOS/src/services/automation/`)
+- **`guidedFixRunner.js` (249L):** Interactive step-by-step runner supporting `"guided"` (status pill + `speakFallback` + `showHighlight` + `nativeDelay`) and `"fast"` modes. Supports `launch`, `tap`, `type`, `wait`, `checkToggle` (reads `isChecked` and verifies state after tap), and `back`. Pressing the floating **Stop** button aborts instantly and cleans up.
+- **`recipes/settingsFixRecipe.js` (90L):** Reusable `runSettingsGuidedFix({ keyword, desiredState, mode })` for walking users through Android Settings toggles (e.g., Auto-rotate, Do Not Disturb, TalkBack).
+
+### `files/` — Background File Ops & Built-In A4 PDF Generation
+- **`FlowFileManagerModule.kt` (200L):** Full CRUD with safe relative path shortcuts (`Downloads`, `Documents`, `Pictures`, `DCIM`, `Music`, `Movies`) resolved against `Environment.getExternalStorageDirectory()` / `getExternalStoragePublicDirectory()`.
+  - Permission helpers: `hasStoragePermission()` (`Environment.isExternalStorageManager()` on API 30+) and `openStoragePermissionSettings()`.
+  - Operations: `listFiles(path)`, depth-limited recursive `searchFiles(query, path?, maxResults = 30)` (max depth 5, skips hidden dot-folders), `createFolder(path)`, `createFile(path, content?)` (UTF-8), `renameItem(oldPath, newName)` (sanitizes path separators), `copyItem(source, dest)`, `moveItem(source, dest)` (`renameTo` with copy+delete fallback), and `deleteItem(path)` (`deleteRecursively()`).
+- **`FlowPdfModule.kt` (135L):** Uses Android's built-in `android.graphics.pdf.PdfDocument` — zero external PDF dependencies.
+  - `createPdfFromText(text, fileName?, folder?)`: lays out text on A4 pages (`595×842` PostScript points, `40pt` margins) with `StaticLayout.Builder` (API 23+ with legacy fallback), handles multi-page slicing automatically, saves to `Documents/FlowOS/` by default, closes `PdfDocument` in `finally`, and returns `{ ok, path, fileName, pageCount, sizeBytes }`.
+
+### `device/` — Hardware, System, Apps, Connectivity & Location
+- **`FlowDeviceUtilsModule.kt` (143L):** `getVolume(stream?)` / `setVolume(percent, stream?)` (`music`, `ring`, `alarm`, `notification`, `call`, clamped `0..100`), `getBrightness()` / `setBrightness(percent)` (checks `Settings.System.canWrite`, returns `{ ok: false, needsPermission: "WRITE_SETTINGS" }` if missing), `openWriteSettings()`, and `getBatteryInfo()` (`level`, `isCharging`, `chargingType`).
+- **`FlowSystemModule.kt` (125L):** `openDialer(number, autoCall)`, `openInternetPanel()`, `openSmsComposer(number, text)`, `shareText(text)`, `isIgnoringBatteryOptimizations()` (API 23+ safe), and `requestIgnoreBatteryOptimizations()` (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` with settings-list fallback).
+- **`FlowAppManagerModule.kt` (82L):** `getInstalledApps(includeSystem?)` (`{ packageName, label, isSystem }`), `openAppInfo(packageName)`, and `getStorageInfo()` via `StatFs` on `Environment.getDataDirectory()`.
+- **`FlowConnectivityModule.kt` (141L):** `getRingerMode()`, `setRingerMode("normal"|"vibrate"|"silent")` (checks `isNotificationPolicyAccessGranted` for `"silent"`), `setDndMode(enabled)` + `openDndSettings()`, `setAutoRotate(enabled)` (checks `WRITE_SETTINGS`), and `openSettingsPanel("internet"|"wifi"|"volume"|"nfc"|"bluetooth")` (Android 10+ `Settings.Panel` with fallback).
+- **`FlowHardwareModule.kt` (64L):** `setTorch(enabled)` via `CameraManager.setTorchMode` (picks first rear flash camera, API 23+ safe) and `setKeepAwake(enabled)` toggling `FLAG_KEEP_SCREEN_ON` on the UI thread.
+- **`FlowClipboardModule.kt` (45L):** `getClipboardText()` (handles null/empty/non-text clips) and `setClipboardText(text, label?)`.
+- **`FlowLocationModule.kt` (58L):** `getLastKnownLocation()` via `LocationManager` (checks `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`, selects freshest fix across GPS/Network/Passive providers).
+- **`FlowShareModule.kt` (36L):** `shareText(text, title?)` via `Intent.ACTION_SEND` (`text/plain`).
+
+### `comms/` — Direct SMS, Missed Calls & Contacts
+- **`FlowCommsModule.kt` (130L):**
+  - `sendSms(phoneNumber, message)`: checks `SEND_SMS`, uses `getSystemService(SmsManager::class.java)` on API 31+ (`SmsManager.getDefault()` below), and splits long messages via `divideMessage()` / `sendMultipartTextMessage()`.
+  - `getRecentSms(limit = 15)`: checks `READ_SMS`, queries `content://sms/inbox` (`DESC`, clamped `1..50`), closes cursor safely with `.use {}`.
+  - `getMissedCalls(limit = 15)`: checks `READ_CALL_LOG`, queries `CallLog.Calls.CONTENT_URI` filtered by `MISSED_TYPE`, closes cursor safely with `.use {}`.
+- **`FlowContactsModule.kt` (135L):** `searchContacts(query, limit?)` (`READ_CONTACTS`, `.use {}` cursor cleanup), `addContact(name, phoneNumber, email?)` (`WRITE_CONTACTS`, `ContentProviderOperation` batch insert), and zero-permission `openAddContactIntent(name?, phoneNumber?)`.
+
+### `notifications/` — Bounded Notification Reader
+- **`FlowNotificationService.kt` (92L):** Extends `NotificationListenerService`. Drops ongoing, empty, and self notifications; extracts `packageName`, `appLabel`, `title`, `text` (preferring `EXTRA_BIG_TEXT`), and `timestamp` into a synchronized **30-item in-memory ring buffer**.
+- **`FlowNotificationModule.kt` (74L):** Exposes `isNotificationAccessEnabled()`, `openNotificationAccessSettings()`, `getRecentNotifications(packageName?, limit?)`, `clearRecentNotifications()`, and live event `onNotificationReceived`.
+
+### `voice/` — Foreground Listening, Playback Sync & Bluetooth SCO
+- **`FlowVoiceService.kt` (421L):** Android foreground service (`foregroundServiceType="microphone"`) with `PARTIAL_WAKE_LOCK`, `AudioRecord` (16 kHz mono PCM), VAD endpointing (`550ms` silence / `8s` cap), OkHttp WebSocket client (`/ws/live-voice`), lock-screen guard for sensitive actions, barge-in detection, `MediaPlayer` MP3 playback (`prepareAsync()`), and optional `Visualizer` RMS sampling (`~45ms` throttle). Emits `onTranscript`, `onAction`, `onBargeIn`, `onServiceState`, `onPlaybackStart { durationMs }`, `onPlaybackEnd`, and `onPlaybackRms { rms }`.
+- **`FlowVoiceModule.kt` (62L):** Lifecycle bridge (`startVoiceService`, `stopVoiceService`, `isVoiceServiceRunning`).
+- **`FlowBluetoothScoModule.kt` (64L):** Routes mic input through Bluetooth earbuds using `AudioManager.setCommunicationDevice()` on Android 12+ (API 31+) with legacy `startBluetoothSco()` fallback below API 31.
+- **`FlowTtsFallbackModule.kt` (119L):** Offline Android `TextToSpeech` backup (`speakFallback`, `stopFallback`, `isTtsAvailable`) using `QUEUE_FLUSH` and `hi-IN`/`en-IN` locale resolution, shutting down cleanly in `OnDestroy`.
+
+### `clock/` — Native Alarms & Timers
+- **`FlowClockModule.kt` (53L):** `setAlarm(hour, minute, message?, skipUi?)` (`AlarmClock.ACTION_SET_ALARM`) and `setTimer(seconds, message?, skipUi?)` (`AlarmClock.ACTION_SET_TIMER`), defaulting `skipUi = true` with `FLAG_ACTIVITY_NEW_TASK`.
+
+### `media/` — Background Media Controls
+- **`FlowMediaModule.kt` (43L):** `sendMediaKey(action)` dispatching `KeyEvent.ACTION_DOWN` + `ACTION_UP` via `AudioManager.dispatchMediaKeyEvent` for `playPause`, `play`, `pause`, `next`, `previous`, and `stop`.
+
+### `triggers/` — Hardware Events & Doze-Safe Reminders
+- **`FlowTriggerModule.kt` (115L):** Dynamically registers a `BroadcastReceiver` in `OnCreate` (`Context.RECEIVER_EXPORTED` on API 33+) and unregisters safely in `OnDestroy`:
+  - `ACTION_POWER_CONNECTED`, `ACTION_POWER_DISCONNECTED`, `ACTION_BATTERY_LOW` → `onPowerEvent { type, timestamp }`.
+  - `ACTION_HEADSET_PLUG`, `BluetoothDevice.ACTION_ACL_CONNECTED`, `BluetoothDevice.ACTION_ACL_DISCONNECTED` → `onHeadsetEvent { type, deviceName, connected, timestamp }`.
+- **`FlowSchedulerModule.kt` (66L):** `scheduleReminder(id, triggerAtMs, title, body)` using `AlarmManager.setAndAllowWhileIdle` (avoids restricted exact-alarm crashes on API 31+) and `cancelReminder(id)`.
+- **`FlowReminderReceiver.kt` (53L):** Posts a high-priority notification on channel `flowos_reminders_channel` even when FlowOS is closed.
+
+---
+
+## 5. Permissions & OEM Survival Guide
+
+### Android Permissions (`modules/flow-native/android/src/main/AndroidManifest.xml`)
+
+| Permission | Used By | Why |
+| :--- | :--- | :--- |
+| `WRITE_SETTINGS` | `FlowDeviceUtilsModule`, `FlowConnectivityModule` | Set screen brightness and auto-rotate |
+| `SET_ALARM` (`com.android.alarm.permission.SET_ALARM`) | `FlowClockModule` | Silent alarm/timer creation without ColorOS `SecurityException` |
+| `QUERY_ALL_PACKAGES` | `FlowAppManagerModule`, `FlowAccessibilityModule` | List installed apps & check install status |
+| `ACCESS_NOTIFICATION_POLICY` | `FlowConnectivityModule` | Toggle DND and `silent` ringer mode |
+| `ACCESS_COARSE_LOCATION` / `ACCESS_FINE_LOCATION` | `FlowLocationModule` | One-shot last-known location lookup |
+| `SEND_SMS` / `READ_SMS` | `FlowCommsModule` | Direct SMS sending and inbox/OTP reading |
+| `READ_CALL_LOG` | `FlowCommsModule` | Query missed calls |
+| `POST_NOTIFICATIONS` | `FlowReminderReceiver`, `FlowVoiceService` | Post reminders and foreground service notification |
+| `SYSTEM_ALERT_WINDOW` | `FlowOverlayService` | Draw floating status pill & highlight ring |
+| `MANAGE_EXTERNAL_STORAGE` | `FlowFileManagerModule`, `FlowPdfModule` | All Files Access on Android 11+ (API 30+) |
+| `READ_EXTERNAL_STORAGE` (`maxSdkVersion="32"`) | `FlowFileManagerModule` | Legacy file read compatibility |
+| `WRITE_EXTERNAL_STORAGE` (`maxSdkVersion="28"`) | `FlowFileManagerModule` | Legacy file write compatibility |
+| `READ_CONTACTS` / `WRITE_CONTACTS` | `FlowContactsModule` | Search contacts and direct batch insert |
+| `FOREGROUND_SERVICE_MEDIA_PROJECTION` | `FlowScreenStreamService` | Low-FPS `MediaProjection` live screen streaming |
+| `CAMERA` | `FlowCameraStreamModule` | Low-FPS Camera2 live vision streaming |
+
+### Additional App Permissions (`FlowOS/app.json`)
+`RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `BLUETOOTH`, `BLUETOOTH_ADMIN`, `BLUETOOTH_CONNECT`, `ACCESS_BACKGROUND_LOCATION`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `FOREGROUND_SERVICE_LOCATION`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `SCHEDULE_EXACT_ALARM`, `READ_CONTACTS`, `CAMERA`, `READ_CALENDAR`, `WRITE_CALENDAR`, `WAKE_LOCK`, `CALL_PHONE`, `READ_MEDIA_*`.
+
+### Aggressive OEM Checklist (ColorOS / Realme, MIUI, OneUI)
+Stock Android documentation rarely mentions this, but OEM battery managers will kill background services silently unless you enable these once on the phone:
+
+- [ ] **Battery:** Set FlowOS to **Unrestricted** / **Allow background activity** (use `requestIgnoreBatteryOptimizations()`).
+- [ ] **Auto-launch / Auto-start:** Enable for FlowOS in OEM app settings.
+- [ ] **Lock in Recents:** Pin FlowOS in the app switcher so "Clear all" doesn't kill `FlowVoiceService`.
+- [ ] **Accessibility Service:** Enable **FlowOS** in *Settings → Accessibility*. (On Android 13+ sideloaded APKs, open *App Info → ⋮ → Allow restricted settings* first.)
+- [ ] **Notification Access:** Enable **FlowOS Notification Reader** for WhatsApp/SMS reading.
+- [ ] **Display over other apps (`SYSTEM_ALERT_WINDOW`):** Required for the floating status pill & highlight rings.
+- [ ] **All Files Access (`MANAGE_EXTERNAL_STORAGE`):** Required for `FlowFileManager` and saving PDFs outside app-private storage.
+- [ ] **Do Not Disturb Access:** Required for `setDndMode()` and `setRingerMode("silent")`.
+- [ ] **Modify System Settings (`WRITE_SETTINGS`):** Required for `setBrightness()` and `setAutoRotate()`.
+
+---
+
+## 6. JS Automation Recipes (Real Examples)
+
+### 1. Background-Safe Multi-Step UI Automation (Normalized Coordinates)
+
+```js
+import { runAutomationSteps } from "./src/services/native/accessibilityService";
+
+// Runs completely on Android's native Handler — does not freeze when FlowOS backgrounds
+const res = await runAutomationSteps([
+  { op: "launch", packageName: "com.whatsapp" },
+  { op: "waitFor", packageName: "com.whatsapp", timeoutMs: 5000 },
+  { op: "tap", viewIds: ["com.whatsapp:id/my_search_bar_view"], texts: ["Ask Meta AI or Search"], fuzzy: true },
+  { op: "type", viewIds: ["com.whatsapp:id/search_src_text"], value: "Vishesh", clearFirst: true },
+  { op: "sleep", ms: 450 },
+  { op: "tap", texts: ["Vishesh"], fuzzy: true },
+  { op: "waitFor", viewIds: ["com.whatsapp:id/entry"], timeoutMs: 4000 },
+  { op: "type", viewIds: ["com.whatsapp:id/entry"], value: "On my way" },
+  { op: "tap", viewIds: ["com.whatsapp:id/send"], texts: ["Send"] },
+]);
+
+console.log(res); // { ok: true, stepIndex: 8, op: "complete" }
+```
+
+### 2. Grab Screen Text → Generate a Multi-Page A4 PDF
+
+```js
+import { getScreenTree } from "./src/services/native/accessibilityService";
+import { createPdfFromText } from "./src/services/native/filesService";
+
+const nodes = await getScreenTree();
+const pageText = nodes
+  .map((n) => n.text || n.contentDescription)
+  .filter(Boolean)
+  .join("\n");
+
+const pdf = await createPdfFromText({
+  text: pageText,
+  fileName: "screen-notes",
+  folder: "Documents/FlowOS",
+});
+// { ok: true, path: "/storage/emulated/0/Documents/FlowOS/screen-notes.pdf", pageCount: 2, sizeBytes: 18422 }
+```
+
+### 3. React to Headset Plug & Overlay Stop Button
+
+```js
+import { addHeadsetEventListener } from "./src/services/native/triggersService";
+import { showStatusPill, addOverlayStopListener } from "./src/services/native/skydiveExtrasService";
+
+const unsubHeadset = addHeadsetEventListener((event) => {
+  // { type: "bluetooth_acl", deviceName: "KTW-551", connected: true, timestamp: ... }
+  if (event.connected) showStatusPill(`Listening · ${event.deviceName || "Earbuds"}`);
+});
+
+const unsubStop = addOverlayStopListener(() => {
+  // Stop active voice session or automation immediately
+  console.log("User tapped Stop on floating pill");
+});
+
+// Cleanup on unmount
+// unsubHeadset();
+// unsubStop();
 ```
 
 ---
 
-## 6. Quick Start
+## 7. Getting Started & Build Workflow
+
+### Prerequisites
+- Node.js 20+ (backend uses ES modules `"type": "module"`)
+- Expo CLI & EAS CLI (`npm install -g eas-cli`)
+- Android phone (API 26+ / Android 8.0+) with USB debugging or internal APK installation enabled
+- MongoDB Atlas URI & Gemini API key for `backend/.env`
+
+### 1. Start the Backend Server
 
 ```powershell
-# 1. Start the Backend API
 cd backend
+npm install
 npm run dev
-
-# 2. Start the Expo Mobile App
-cd ..\FlowOS
-npx expo start
 ```
 
-Configure `EXPO_PUBLIC_API_URL` in `FlowOS/.env` when testing on a physical device or Android emulator (e.g., `http://10.0.2.2:5000` for Android emulator or `http://<YOUR_LAN_IP>:5000` for a physical phone).
+Set `EXPO_PUBLIC_API_URL` in `FlowOS/.env` (e.g., `http://<YOUR_LAN_IP>:5000` on a physical phone, or your Render URL in production).
+
+### 2. Run the Single EAS Android Dev Build
+
+```powershell
+cd FlowOS
+npm install
+eas build --profile development --platform android
+```
+
+All build profiles in `FlowOS/eas.json` (`development`, `preview`, `production`) are locked to `"android": { "buildType": "apk" }` — no `.aab` files are produced.
+
+### 3. Day-to-Day Workflow After Installing the Dev Build
+
+Once the APK is installed, all 28 native Expo modules, `react-native-litert-lm@0.9.0`, and Android services are compiled in. Start Metro and iterate purely in JS without rebuilding Kotlin:
+
+```powershell
+cd FlowOS
+npx expo start --dev-client
+```
+
+---
+
+## 8. Roadmap & Contributing
+
+### What's Built vs. What's Next
+- **Done:** Full 13-package `flow-native` engine (28 modules / 35 `.kt` files), 15 JS bridge wrappers, pure-JS Guided Fix Mode (`guidedFixRunner.js` + `settingsFixRecipe.js`), animated floating mascot overlay, 1 fps `MediaProjection` & Camera2 streams, offline Android TTS fallback, `/ws/live-voice` server with stale-request cancellation, MongoDB Atlas RAG, `msedge-tts` neural TTS, `react-native-litert-lm` service & Settings card, Character Companion registry, 3D VRM avatar (`Megumi`) with Hinglish/English/Devanagari viseme scheduler, Render cold-start modal (`ServerWakeUpModal`), cleaned branding assets, and `.apk`-locked EAS config.
+- **Next:**
+  - Expanding JS automation recipes on top of `FlowAutomationRunner` (Instagram, YouTube, Play Store, Files, PDF export) without new native builds.
+  - Wiring LLM tool-routing directly to `deviceExtraService`, `jarvisUtilsService`, `commsService`, `filesService`, and `skydiveExtrasService`.
+  - Explicit confirmation/pause gates before destructive actions (deleting files, sending SMS/WhatsApp, placing calls).
+  - User-defined custom automation instructions persisted per account.
+
+### Contributing Guidelines
+1. **Keep every file under 500 lines.** If a module grows past ~400 lines, split it into a focused sibling class inside the same domain sub-package.
+2. **Respect domain sub-packages.** Place new Kotlin code inside the matching folder under `flownative/` (`accessibility/`, `clock/`, `comms/`, `device/`, `files/`, `media/`, `notifications/`, `overlay/`, `triggers/`, `voice/`).
+3. **Keep Expo `Name("...")` strings stable.** Renaming a module name breaks JS wrappers across existing dev builds.
+4. **Return structured objects (`{ ok, reason?, ... }`).** Wrap Android API calls in `try/catch`, guard version-specific APIs with `Build.VERSION.SDK_INT`, and recycle cursors/`AccessibilityNodeInfo`/`HardwareBuffer` resources in `finally` or `.use {}`.
+5. **Do not commit `.env` files, API keys, or `desktop.ini`.** All of these are ignored in `.gitignore`.

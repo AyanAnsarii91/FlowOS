@@ -1,0 +1,199 @@
+package com.ayan.flowos.flownative.files
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+
+/**
+ * Background file manager module with Android 11+ All Files Access helpers,
+ * shortcut path resolution (Downloads, Documents, Pictures, DCIM), and full CRUD.
+ */
+class FlowFileManagerModule : Module() {
+  private fun resolvePath(raw: String?): File {
+    val root = Environment.getExternalStorageDirectory()
+    val clean = raw?.trim().orEmpty()
+    if (clean.isEmpty()) return root
+    if (clean.startsWith("/")) return File(clean)
+    val first = clean.substringBefore("/").lowercase()
+    val shortcut = when (first) {
+      "downloads", "download" -> Environment.DIRECTORY_DOWNLOADS
+      "documents", "document" -> Environment.DIRECTORY_DOCUMENTS
+      "pictures", "picture" -> Environment.DIRECTORY_PICTURES
+      "dcim" -> Environment.DIRECTORY_DCIM
+      "music" -> Environment.DIRECTORY_MUSIC
+      "movies" -> Environment.DIRECTORY_MOVIES
+      else -> null
+    }
+    return if (shortcut != null) {
+      val rest = clean.substringAfter("/", "")
+      val dir = Environment.getExternalStoragePublicDirectory(shortcut)
+      if (rest.isEmpty()) dir else File(dir, rest)
+    } else {
+      File(root, clean)
+    }
+  }
+
+  private fun toItemMap(file: File): Map<String, Any> = mapOf(
+    "name" to file.name,
+    "path" to file.absolutePath,
+    "isDirectory" to file.isDirectory,
+    "sizeBytes" to (if (file.isFile) file.length() else 0L),
+    "lastModified" to file.lastModified()
+  )
+
+  private fun searchRecursive(dir: File, query: String, maxResults: Int, depth: Int, out: MutableList<Map<String, Any>>) {
+    if (depth > 5 || out.size >= maxResults || !dir.isDirectory) return
+    val children = try { dir.listFiles() } catch (_: Throwable) { null } ?: return
+    for (child in children) {
+      if (out.size >= maxResults) break
+      if (child.name.lowercase().contains(query)) out.add(toItemMap(child))
+      if (child.isDirectory && !child.name.startsWith(".")) {
+        searchRecursive(child, query, maxResults, depth + 1, out)
+      }
+    }
+  }
+
+  override fun definition() = ModuleDefinition {
+    Name("FlowFileManager")
+
+    AsyncFunction("hasStoragePermission") {
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "granted" to false)
+      val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+      } else {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+      }
+      return@AsyncFunction mapOf("ok" to true, "granted" to granted)
+    }
+
+    AsyncFunction("openStoragePermissionSettings") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      return@AsyncFunction try {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+        } else {
+          Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+        }.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        context.startActivity(intent)
+        true
+      } catch (_: Throwable) {
+        try {
+          val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+          context.startActivity(fallback)
+          true
+        } catch (_: Throwable) {
+          false
+        }
+      }
+    }
+
+    AsyncFunction("listFiles") { path: String ->
+      return@AsyncFunction try {
+        val dir = resolvePath(path)
+        if (!dir.exists() || !dir.isDirectory) {
+          mapOf("ok" to false, "path" to dir.absolutePath, "items" to emptyList<Map<String, Any>>(), "reason" to "not_a_directory")
+        } else {
+          val items = dir.listFiles()?.map { toItemMap(it) }?.sortedWith(compareBy({ !(it["isDirectory"] as Boolean) }, { (it["name"] as String).lowercase() })) ?: emptyList()
+          mapOf("ok" to true, "path" to dir.absolutePath, "items" to items)
+        }
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "items" to emptyList<Map<String, Any>>(), "reason" to (err.message ?: "list_error"))
+      }
+    }
+
+    AsyncFunction("searchFiles") { query: String, path: String?, maxResults: Int? ->
+      return@AsyncFunction try {
+        val cleanQ = query.trim().lowercase()
+        if (cleanQ.isEmpty()) return@AsyncFunction mapOf("ok" to false, "results" to emptyList<Map<String, Any>>(), "reason" to "empty_query")
+        val root = resolvePath(path)
+        val out = mutableListOf<Map<String, Any>>()
+        searchRecursive(root, cleanQ, (maxResults ?: 30).coerceIn(1, 100), 0, out)
+        mapOf("ok" to true, "results" to out)
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "results" to emptyList<Map<String, Any>>(), "reason" to (err.message ?: "search_error"))
+      }
+    }
+
+    AsyncFunction("createFolder") { path: String ->
+      return@AsyncFunction try {
+        val dir = resolvePath(path)
+        val ok = dir.exists() || dir.mkdirs()
+        if (ok) mapOf("ok" to true, "path" to dir.absolutePath) else mapOf("ok" to false, "reason" to "mkdir_failed")
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "reason" to (err.message ?: "mkdir_error"))
+      }
+    }
+
+    AsyncFunction("createFile") { path: String, content: String? ->
+      return@AsyncFunction try {
+        val file = resolvePath(path)
+        file.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        val bytes = (content ?: "").toByteArray(Charsets.UTF_8)
+        file.writeBytes(bytes)
+        mapOf("ok" to true, "path" to file.absolutePath, "sizeBytes" to bytes.size.toLong())
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "reason" to (err.message ?: "write_error"))
+      }
+    }
+
+    AsyncFunction("renameItem") { oldPath: String, newName: String ->
+      return@AsyncFunction try {
+        val src = resolvePath(oldPath)
+        val cleanName = newName.trim().replace(Regex("[/\\\\]"), "_")
+        if (!src.exists() || cleanName.isEmpty()) return@AsyncFunction mapOf("ok" to false, "reason" to "invalid_source_or_name")
+        val dest = File(src.parentFile, cleanName)
+        if (src.renameTo(dest)) mapOf("ok" to true, "path" to dest.absolutePath) else mapOf("ok" to false, "reason" to "rename_failed")
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "reason" to (err.message ?: "rename_error"))
+      }
+    }
+
+    AsyncFunction("copyItem") { sourcePath: String, destPath: String ->
+      return@AsyncFunction try {
+        val src = resolvePath(sourcePath)
+        val dest = resolvePath(destPath)
+        if (!src.exists()) return@AsyncFunction mapOf("ok" to false, "reason" to "source_missing")
+        dest.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        val ok = if (src.isDirectory) src.copyRecursively(dest, overwrite = true) else { src.copyTo(dest, overwrite = true); true }
+        if (ok) mapOf("ok" to true, "path" to dest.absolutePath) else mapOf("ok" to false, "reason" to "copy_failed")
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "reason" to (err.message ?: "copy_error"))
+      }
+    }
+
+    AsyncFunction("moveItem") { sourcePath: String, destPath: String ->
+      return@AsyncFunction try {
+        val src = resolvePath(sourcePath)
+        val dest = resolvePath(destPath)
+        if (!src.exists()) return@AsyncFunction mapOf("ok" to false, "reason" to "source_missing")
+        dest.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        val moved = src.renameTo(dest) || run {
+          val copied = if (src.isDirectory) src.copyRecursively(dest, overwrite = true) else { src.copyTo(dest, overwrite = true); true }
+          copied && src.deleteRecursively()
+        }
+        if (moved) mapOf("ok" to true, "path" to dest.absolutePath) else mapOf("ok" to false, "reason" to "move_failed")
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "reason" to (err.message ?: "move_error"))
+      }
+    }
+
+    AsyncFunction("deleteItem") { path: String ->
+      return@AsyncFunction try {
+        val target = resolvePath(path)
+        if (!target.exists()) return@AsyncFunction mapOf("ok" to false, "deleted" to false, "reason" to "not_found")
+        val deleted = target.deleteRecursively()
+        mapOf("ok" to deleted, "deleted" to deleted)
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "deleted" to false, "reason" to (err.message ?: "delete_error"))
+      }
+    }
+  }
+}
