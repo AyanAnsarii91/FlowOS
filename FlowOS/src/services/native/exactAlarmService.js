@@ -1,0 +1,30 @@
+import { Platform } from "react-native";
+import { requireOptionalNativeModule } from "expo-modules-core";
+
+const ExactAlarmNative =
+  Platform.OS === "android" ? requireOptionalNativeModule("FlowExactAlarm") : null;
+
+const safeCall = async (fn, fallback) => {
+  try { return await fn(); } catch (err) {
+    console.warn("[ExactAlarm] error:", err?.message || String(err));
+    return fallback;
+  }
+};
+
+export const scheduleExactAlarm = ({ id, triggerAtMs, title = "FlowOS Alarm", message = "" } = {}) =>
+  ExactAlarmNative?.scheduleExactAlarm
+    ? safeCall(
+        () => ExactAlarmNative.scheduleExactAlarm(Number(id), Number(triggerAtMs), String(title), String(message)),
+        { ok: false, reason: "error" }
+      )
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+export const cancelExactAlarm = (id) =>
+  ExactAlarmNative?.cancelExactAlarm
+    ? safeCall(() => ExactAlarmNative.cancelExactAlarm(Number(id)), { ok: false, reason: "error" })
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+export const openExactAlarmSettings = () =>
+  ExactAlarmNative?.openExactAlarmSettings
+    ? safeCall(() => ExactAlarmNative.openExactAlarmSettings(), false)
+    : Promise.resolve(false);

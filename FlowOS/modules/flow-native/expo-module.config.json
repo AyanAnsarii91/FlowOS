@@ -29,7 +29,19 @@
       "com.ayan.flowos.flownative.files.FlowPdfModule",
       "com.ayan.flowos.flownative.browser.FlowBrowserModule",
       "com.ayan.flowos.flownative.screenstream.FlowScreenStreamModule",
-      "com.ayan.flowos.flownative.camera.FlowCameraStreamModule"
+      "com.ayan.flowos.flownative.camera.FlowCameraStreamModule",
+      "com.ayan.flowos.flownative.location.FlowLocationModule",
+      "com.ayan.flowos.flownative.usagestats.FlowUsageStatsModule",
+      "com.ayan.flowos.flownative.security.FlowBiometricModule",
+      "com.ayan.flowos.flownative.shortcuts.FlowShortcutsModule",
+      "com.ayan.flowos.flownative.exactalarm.FlowExactAlarmModule",
+      "com.ayan.flowos.flownative.batteryhistory.FlowBatteryHistoryModule",
+      "com.ayan.flowos.flownative.context.FlowContextModule",
+      "com.ayan.flowos.flownative.nearby.FlowNearbyShareModule",
+      "com.ayan.flowos.flownative.audiofocus.FlowAudioFocusModule",
+      "com.ayan.flowos.flownative.sensors.FlowSensorsModule",
+      "com.ayan.flowos.flownative.clipboard.FlowClipboardModule",
+      "com.ayan.flowos.flownative.calendar.FlowCalendarModule"
     ]
   }
 }

@@ -1,0 +1,27 @@
+import { Platform } from "react-native";
+import { requireOptionalNativeModule } from "expo-modules-core";
+
+const UsageStatsNative =
+  Platform.OS === "android" ? requireOptionalNativeModule("FlowUsageStats") : null;
+
+const safeCall = async (fn, fallback) => {
+  try { return await fn(); } catch (err) {
+    console.warn("[UsageStats] error:", err?.message || String(err));
+    return fallback;
+  }
+};
+
+export const hasUsageAccess = () =>
+  UsageStatsNative?.hasUsageAccess
+    ? safeCall(() => UsageStatsNative.hasUsageAccess(), { ok: false, granted: false })
+    : Promise.resolve({ ok: false, granted: false, reason: "native_unavailable" });
+
+export const openUsageAccessSettings = () =>
+  UsageStatsNative?.openUsageAccessSettings
+    ? safeCall(() => UsageStatsNative.openUsageAccessSettings(), false)
+    : Promise.resolve(false);
+
+export const getUsageSummary = (hoursBack = 24) =>
+  UsageStatsNative?.getUsageSummary
+    ? safeCall(() => UsageStatsNative.getUsageSummary(Number(hoursBack) || 24), { ok: false, totalMinutes: 0, apps: [] })
+    : Promise.resolve({ ok: false, totalMinutes: 0, apps: [], reason: "native_unavailable" });
