@@ -1,21 +1,24 @@
 /**
- * Inline WebView JS module: Lip-Sync & Expression Engine.
- * Supports VRM 0.x (a/i/u/e/o, joy, fun, sorrow, angry, blink) and VRM 1.0 aliases.
- * Plays exact timed viseme sequences ({ t, v, w, cue? }[]) with smooth lerping and
- * strict eye-safe emotion caps so Megumi's eyelids never squint shut during speech.
+ * Inline WebView JS module: Rig-Probing Lip-Sync & True PCM Energy Engine.
+ * - Probes actual megumi.vrm expression/bone names once on load (logs to Metro).
+ * - Decodes real PCM energy (~35 Hz) via Web Audio AudioContext.decodeAudioData()
+ *   (ZERO fake RMS on compressed MP3 bytes!).
+ * - Anchors playback strictly to a single audio clock (smooth slew, hard-snap if drift > 100ms).
+ * - Instant zero-lag mouth close on stop/barge-in. Zero per-frame React bridge spam.
  */
 export const LIP_SYNC_ENGINE_JS = `
-const createLipSyncEngine = () => {
+const createLipSyncEngine = ({ cfg, post } = {}) => {
   const mouthKeys = ["aa", "ih", "ou", "ee", "oh"];
   const emotionKeys = ["happy", "joy", "fun", "angry", "sad", "sorrow", "surprised", "neutral"];
-
-  const MOUTH_CAPS = { aa: 0.72, oh: 0.58, ou: 0.42, ih: 0.45, ee: 0.52 };
-  const SHORT_TO_CANON = { a: "aa", i: "ih", u: "ou", e: "ee", o: "oh" };
-  const VOWEL_SEQ = ["aa", "ih", "oh", "ee", "aa", "ou", "ih", "aa", "ee", "oh"];
+  const MOUTH_CAPS = (cfg && cfg.mouthCaps) || { aa: 0.90, oh: 0.78, ou: 0.62, ih: 0.64, ee: 0.70 };
+  const DRIFT_SNAP_MS = (cfg && cfg.driftSnapMs) || 100;
+  const DRIFT_SLEW = (cfg && cfg.driftSlewRate) || 10.0;
+  const ENV_HZ = (cfg && cfg.envelopeHz) || 35;
+  const SHORT_TO_CANON = { a: "aa", i: "ih", u: "ou", e: "ee", o: "oh", aa: "aa", ih: "ih", ou: "ou", ee: "ee", oh: "oh" };
 
   const exprCurrent = {};
   const exprTarget = {};
-  [...mouthKeys, ...emotionKeys, "blink"].forEach((k) => {
+  [...mouthKeys, ...emotionKeys, "blink", "blinkLeft", "blinkRight"].forEach((k) => {
     exprCurrent[k] = 0;
     exprTarget[k] = 0;
   });
@@ -24,98 +27,176 @@ const createLipSyncEngine = () => {
     aa: ["aa", "a"], ih: ["ih", "i"], ou: ["ou", "u"], ee: ["ee", "e"], oh: ["oh", "o"],
     happy: ["happy", "joy"], joy: ["joy", "happy"], fun: ["fun", "happy", "joy"],
     sad: ["sad", "sorrow"], sorrow: ["sorrow", "sad"],
-    angry: ["angry"], surprised: ["surprised"], neutral: ["neutral"], blink: ["blink", "Blink"],
+    angry: ["angry"], surprised: ["surprised"], neutral: ["neutral"],
+    blink: ["blink", "Blink"], blinkLeft: ["blinkLeft"], blinkRight: ["blinkRight"],
   };
 
-  // Maps backend emotion tags to safe VRM expressions
   const EMOTION_MAP = {
-    happy: { key: "happy", cap: 0.14 },
-    joy: { key: "joy", cap: 0.14 },
-    fun: { key: "fun", cap: 0.12 },
-    playful: { key: "fun", cap: 0.14 },
-    curious: { key: "surprised", cap: 0.24 },
-    empathetic: { key: "sorrow", cap: 0.22 },
-    focused: { key: "neutral", cap: 0 },
-    sad: { key: "sad", cap: 0.35 },
-    sorrow: { key: "sorrow", cap: 0.35 },
-    angry: { key: "angry", cap: 0.35 },
-    surprised: { key: "surprised", cap: 0.28 },
-    neutral: { key: "neutral", cap: 0 },
+    happy: { key: "happy", cap: 0.14 }, joy: { key: "joy", cap: 0.14 },
+    fun: { key: "fun", cap: 0.12 }, playful: { key: "fun", cap: 0.14 },
+    curious: { key: "surprised", cap: 0.24 }, warm: { key: "happy", cap: 0.14 },
+    celebratory: { key: "joy", cap: 0.14 }, confident: { key: "neutral", cap: 0 },
+    helpful: { key: "fun", cap: 0.10 }, calm: { key: "neutral", cap: 0 },
+    empathetic: { key: "sorrow", cap: 0.22 }, alert: { key: "surprised", cap: 0.20 },
+    focused: { key: "neutral", cap: 0 }, sad: { key: "sad", cap: 0.32 },
+    sorrow: { key: "sorrow", cap: 0.32 }, angry: { key: "angry", cap: 0.32 },
+    surprised: { key: "surprised", cap: 0.26 }, neutral: { key: "neutral", cap: 0 },
   };
 
+  let rig = { expressions: new Set(), hasBlinkLR: false, hasEyes: false };
   let isSpeaking = false;
-  let baseAmplitude = 0.55;
-  let timeline = null; // [{ t, v, w, cue? }]
-  let timelineElapsedMs = 0;
+  let timeline = null;
+  let energyEnv = null; // Float32Array 0..1 at ENV_HZ from real decoded PCM
+  let metaDurationMs = 0;
+  let metaSource = "fallback";
+  let metaMood = "calm";
+  let playbackMs = 0;
+  let anchorMs = null;
   let timelineIdx = 0;
-  let lastCueTriggered = -1;
+  let lastCueIdx = -1;
+  let startDriftMs = 0;
   let onCueCallback = null;
+  let onPeakCallback = null;
+  let audioCtx = null;
+  let decodeToken = 0;
+  let lastPeakVal = 0;
 
-  // Fallback syllable state (used only when no viseme timeline is provided)
-  let syllableTimer = 0;
-  let syllableDuration = 0.17;
-  let pauseTimer = 0;
-  let syllablesInWord = 2;
-  let vowelIdx = 0;
-  let activeVowel = "aa";
-  let syllablePeak = 0.85;
+  const probeRig = (vrm) => {
+    const names = [];
+    const em = vrm && vrm.expressionManager;
+    if (em) {
+      try {
+        if (em.expressionMap) names.push(...Object.keys(em.expressionMap));
+        else if (Array.isArray(em.expressions)) {
+          em.expressions.forEach((e) => { if (e && e.expressionName) names.push(e.expressionName); });
+        }
+      } catch (_e) {}
+    }
+    const set = new Set(names);
+    const hasBlinkLR = set.has("blinkLeft") && set.has("blinkRight");
+    const hasEyes = Boolean(vrm && vrm.humanoid && vrm.humanoid.getNormalizedBoneNode("leftEye"));
+    rig = { expressions: set, hasBlinkLR, hasEyes };
+    if (typeof post === "function") {
+      post("log", {
+        level: "warn",
+        message: "[AvatarRig] expressions=[" + names.slice(0, 24).join(",") + "] blinkLR=" + hasBlinkLR + " eyes=" + hasEyes,
+      });
+    }
+    return rig;
+  };
 
-  const setCueListener = (cb) => { onCueCallback = cb; };
+  const decodeAudioEnvelope = async (audioBase64, token) => {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC || !audioBase64) return;
+      if (!audioCtx) audioCtx = new AC();
+      const bin = atob(audioBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      const decoded = await audioCtx.decodeAudioData(bytes.buffer.slice(0));
+      if (token !== decodeToken) return;
+      const ch = decoded.getChannelData(0);
+      const sr = decoded.sampleRate || 24000;
+      const hop = Math.max(1, Math.round(sr / ENV_HZ));
+      const frames = Math.max(1, Math.floor(ch.length / hop));
+      const env = new Float32Array(frames);
+      let peak = 0.001;
+      for (let f = 0; f < frames; f += 1) {
+        const start = f * hop;
+        const end = Math.min(ch.length, start + hop);
+        let sum = 0;
+        for (let s = start; s < end; s += 1) sum += ch[s] * ch[s];
+        const rms = Math.sqrt(sum / Math.max(1, end - start));
+        env[f] = rms;
+        if (rms > peak) peak = rms;
+      }
+      // Normalize softly with slight floor suppression so silence stays closed
+      for (let f = 0; f < frames; f += 1) {
+        const norm = env[f] / peak;
+        env[f] = norm < 0.08 ? 0 : Math.min(1, Math.pow(norm, 0.72));
+      }
+      energyEnv = env;
+    } catch (_e) {
+      // Never block playback; falls back cleanly to viseme word stress weights
+    }
+  };
 
-  const setTimeline = (frames) => {
-    if (Array.isArray(frames) && frames.length > 0) {
-      timeline = frames;
-      timelineElapsedMs = 0;
+  const prepare = (payload = {}) => {
+    decodeToken += 1;
+    const token = decodeToken;
+    timeline = Array.isArray(payload.timeline) && payload.timeline.length > 0 ? payload.timeline : null;
+    metaDurationMs = Number(payload.durationMs) || 0;
+    metaSource = String(payload.source || (timeline ? "tts_meta" : "fallback"));
+    metaMood = String(payload.mood || "calm");
+    energyEnv = Array.isArray(payload.energyEnv) && payload.energyEnv.length > 0
+      ? new Float32Array(payload.energyEnv)
+      : null;
+    playbackMs = 0;
+    anchorMs = null;
+    timelineIdx = 0;
+    lastCueIdx = -1;
+    if (!energyEnv && payload.audioBase64) decodeAudioEnvelope(payload.audioBase64, token);
+  };
+
+  const start = (payload = {}) => {
+    if (Array.isArray(payload.timeline) && payload.timeline.length > 0 && !timeline) {
+      timeline = payload.timeline;
+    }
+    playbackMs = Math.max(0, Number(payload.positionMs) || 0);
+    anchorMs = playbackMs;
+    startDriftMs = Math.round(playbackMs);
+    timelineIdx = 0;
+    lastCueIdx = -1;
+    isSpeaking = true;
+  };
+
+  const anchor = (positionMs) => {
+    const pos = Number(positionMs);
+    if (!Number.isFinite(pos) || pos < 0 || !isSpeaking) return;
+    anchorMs = pos;
+    const drift = pos - playbackMs;
+    if (Math.abs(drift) > DRIFT_SNAP_MS) {
+      playbackMs = pos;
       timelineIdx = 0;
-      lastCueTriggered = -1;
-    } else {
-      timeline = null;
     }
   };
 
-  const setSpeaking = (speaking, amplitude) => {
-    const next = Boolean(speaking);
-    if (next && !isSpeaking) {
-      syllableTimer = 0;
-      syllableDuration = 0.15 + Math.random() * 0.08;
-      pauseTimer = 0;
-      syllablesInWord = 2 + Math.floor(Math.random() * 3);
+  const stop = (isBargeIn = false) => {
+    const endDrift = metaDurationMs > 0 ? Math.round(playbackMs - metaDurationMs) : 0;
+    if (isSpeaking && typeof post === "function") {
+      post("log", {
+        level: "warn",
+        message: "[lipSync] duration_ms=" + metaDurationMs + " words=" + (timeline ? timeline.length : 0) +
+          " env_pts=" + (energyEnv ? energyEnv.length : 0) + " source=" + metaSource +
+          " start_drift_ms=" + startDriftMs + " end_drift_ms=" + endDrift +
+          " mood=" + metaMood + (isBargeIn ? " barge_in=true" : ""),
+      });
     }
-    isSpeaking = next;
-    if (typeof amplitude === "number" && Number.isFinite(amplitude) && amplitude > 0) {
-      baseAmplitude = Math.max(0.35, Math.min(0.85, amplitude));
-    } else if (isSpeaking) {
-      baseAmplitude = 0.55;
-    }
-    if (!isSpeaking) {
-      timeline = null;
-      mouthKeys.forEach((k) => { exprTarget[k] = 0; });
-    }
-  };
-
-  const setAmplitude = (amplitude) => {
-    const val = Number(amplitude);
-    if (Number.isFinite(val) && val > 0) baseAmplitude = Math.max(0.35, Math.min(0.85, val));
+    isSpeaking = false;
+    playbackMs = 0;
+    anchorMs = null;
+    mouthKeys.forEach((k) => {
+      exprTarget[k] = 0;
+      if (isBargeIn) exprCurrent[k] *= 0.2;
+    });
   };
 
   const setEmotion = (name, weight = 0.45) => {
     const entry = EMOTION_MAP[String(name || "neutral").toLowerCase()] || EMOTION_MAP.neutral;
     const rawW = Math.max(0, Math.min(1, Number(weight) || 0));
-    const safeW = entry.cap > 0 ? Math.min(rawW, isSpeaking && (entry.key === "happy" || entry.key === "joy" || entry.key === "fun") ? 0.14 : entry.cap) : 0;
+    const cap = isSpeaking && (entry.key === "happy" || entry.key === "joy" || entry.key === "fun") ? 0.14 : entry.cap;
+    const safeW = cap > 0 ? Math.min(rawW, cap) : 0;
     emotionKeys.forEach((k) => {
       exprTarget[k] = k === entry.key && entry.key !== "neutral" ? safeW : 0;
     });
   };
 
   const setExpression = (name, value) => {
-    const key = String(name || "").toLowerCase();
-    const mapped = SHORT_TO_CANON[key] || key;
-    if (Object.prototype.hasOwnProperty.call(exprTarget, mapped)) {
-      let clamped = Math.max(0, Math.min(1, Number(value) || 0));
-      if (MOUTH_CAPS[mapped]) clamped = Math.min(clamped, MOUTH_CAPS[mapped]);
-      if (mapped === "joy" || mapped === "fun" || mapped === "happy") clamped = Math.min(clamped, isSpeaking ? 0.14 : 0.15);
-      exprTarget[mapped] = clamped;
-    }
+    const mapped = SHORT_TO_CANON[String(name || "").toLowerCase()] || String(name || "").toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(exprTarget, mapped)) return;
+    let clamped = Math.max(0, Math.min(1, Number(value) || 0));
+    if (MOUTH_CAPS[mapped]) clamped = Math.min(clamped, MOUTH_CAPS[mapped]);
+    exprTarget[mapped] = clamped;
   };
 
   const applySafe = (em, name, value) => {
@@ -124,10 +205,7 @@ const createLipSyncEngine = () => {
     for (let i = 0; i < candidates.length; i += 1) {
       const key = candidates[i];
       try {
-        if (typeof em.getExpression === "function" && em.getExpression(key)) {
-          em.setValue(key, clamped);
-          return;
-        }
+        if (rig.expressions.size > 0 && !rig.expressions.has(key)) continue;
         em.setValue(key, clamped);
         return;
       } catch (_e) {}
@@ -135,50 +213,47 @@ const createLipSyncEngine = () => {
   };
 
   const update = ({ vrm, dt }) => {
-    // Hard guard against joy/fun overriding eyelids while talking
     if (isSpeaking) {
       exprTarget.happy = Math.min(exprTarget.happy || 0, 0.14);
       exprTarget.joy = Math.min(exprTarget.joy || 0, 0.14);
       exprTarget.fun = Math.min(exprTarget.fun || 0, 0.12);
-    }
 
-    if (isSpeaking && timeline && timeline.length > 0) {
-      timelineElapsedMs += dt * 1000;
-      while (timelineIdx + 1 < timeline.length && timeline[timelineIdx + 1].t <= timelineElapsedMs) {
-        timelineIdx += 1;
+      playbackMs += dt * 1000;
+      if (anchorMs !== null) {
+        const drift = anchorMs - playbackMs;
+        if (Math.abs(drift) > DRIFT_SNAP_MS) playbackMs = anchorMs;
+        else playbackMs += drift * Math.min(1, dt * DRIFT_SLEW);
+        anchorMs += dt * 1000;
       }
-      const frame = timeline[timelineIdx];
-      if (frame && frame.cue && lastCueTriggered !== timelineIdx) {
-        lastCueTriggered = timelineIdx;
-        if (typeof onCueCallback === "function") onCueCallback(frame.cue);
+
+      let envGain = 1.0;
+      if (energyEnv && energyEnv.length > 0) {
+        const idx = Math.min(energyEnv.length - 1, Math.max(0, Math.floor((playbackMs / 1000) * ENV_HZ)));
+        const e = energyEnv[idx];
+        envGain = e < 0.04 ? 0.12 : 0.48 + e * 0.72;
+        if (e - lastPeakVal > 0.22 && typeof onPeakCallback === "function") onPeakCallback(e);
+        lastPeakVal = e * 0.65 + lastPeakVal * 0.35;
       }
-      const canon = SHORT_TO_CANON[frame?.v] || "aa";
-      const cap = MOUTH_CAPS[canon] || 0.38;
-      const weight = Math.min(cap, Math.max(0, Number(frame?.w) || 0));
-      mouthKeys.forEach((k) => { exprTarget[k] = k === canon ? weight : 0; });
-    } else if (isSpeaking) {
-      if (pauseTimer > 0) {
-        pauseTimer -= dt;
-        mouthKeys.forEach((k) => { exprTarget[k] = 0; });
-      } else {
-        syllableTimer += dt;
-        if (syllableTimer >= syllableDuration) {
-          syllableTimer = 0;
-          syllableDuration = 0.14 + Math.random() * 0.10;
-          vowelIdx = (vowelIdx + 1 + (Math.random() > 0.72 ? 1 : 0)) % VOWEL_SEQ.length;
-          activeVowel = VOWEL_SEQ[vowelIdx];
-          syllablePeak = 0.65 + Math.random() * 0.35;
-          syllablesInWord -= 1;
-          if (syllablesInWord <= 0) {
-            pauseTimer = 0.12 + Math.random() * 0.14;
-            syllablesInWord = 2 + Math.floor(Math.random() * 3);
-          }
+
+      if (timeline && timeline.length > 0) {
+        while (timelineIdx + 1 < timeline.length && timeline[timelineIdx + 1].t <= playbackMs) {
+          timelineIdx += 1;
         }
-        const p = Math.min(1, syllableTimer / Math.max(0.05, syllableDuration));
-        const envelope = Math.pow(Math.sin(p * Math.PI), 1.35) * syllablePeak;
-        const cap = MOUTH_CAPS[activeVowel] || 0.38;
-        const openWeight = Math.min(cap, cap * envelope * (baseAmplitude / 0.55));
-        mouthKeys.forEach((k) => { exprTarget[k] = k === activeVowel ? openWeight : 0; });
+        const frame = timeline[timelineIdx];
+        if (frame && frame.cue && lastCueIdx !== timelineIdx) {
+          lastCueIdx = timelineIdx;
+          if (typeof onCueCallback === "function") onCueCallback(frame.cue);
+        }
+        const canon = SHORT_TO_CANON[frame && frame.v] || "aa";
+        const cap = MOUTH_CAPS[canon] || 0.7;
+        const rawW = Number(frame && frame.w) || 0;
+        const w = rawW === 0 ? 0 : Math.min(cap, rawW * envGain);
+        mouthKeys.forEach((k) => { exprTarget[k] = k === canon ? w : 0; });
+      } else if (energyEnv && energyEnv.length > 0) {
+        const open = Math.min(MOUTH_CAPS.aa * 0.8, envGain * 0.52);
+        mouthKeys.forEach((k) => { exprTarget[k] = k === "aa" ? open : 0; });
+      } else {
+        mouthKeys.forEach((k) => { exprTarget[k] = 0; });
       }
     } else {
       mouthKeys.forEach((k) => { exprTarget[k] = 0; });
@@ -187,8 +262,9 @@ const createLipSyncEngine = () => {
     const em = vrm && vrm.expressionManager;
     if (em) {
       Object.keys(exprTarget).forEach((k) => {
+        if ((k === "blinkLeft" || k === "blinkRight") && !rig.hasBlinkLR) return;
         const isMouth = Boolean(MOUTH_CAPS[k]);
-        const rate = Math.min(1, dt * (isMouth ? 22 : 12));
+        const rate = Math.min(1, dt * (isMouth ? 26 : 12));
         exprCurrent[k] += (exprTarget[k] - exprCurrent[k]) * rate;
         applySafe(em, k, exprCurrent[k]);
       });
@@ -197,13 +273,18 @@ const createLipSyncEngine = () => {
 
   return {
     exprTarget,
-    setCueListener,
-    setTimeline,
-    setSpeaking,
-    setAmplitude,
+    probeRig,
+    prepare,
+    start,
+    anchor,
+    stop,
     setEmotion,
     setExpression,
+    setCueListener: (cb) => { onCueCallback = cb; },
+    setPeakListener: (cb) => { onPeakCallback = cb; },
     getIsSpeaking: () => isSpeaking,
+    getHasBlinkLR: () => rig.hasBlinkLR,
+    getHasEyes: () => rig.hasEyes,
     update,
   };
 };

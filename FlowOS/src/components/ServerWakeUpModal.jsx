@@ -12,7 +12,8 @@ import Animated, {
 } from "react-native-reanimated";
 import { Cloud, RefreshCw, WifiOff } from "lucide-react-native";
 
-import { API_BASE_URL } from "../services/ai/apiClient";
+import { API_BASE_URL, HEALTH_URL } from "../config/apiConfig";
+import { isOfflineOnlySync } from "../services/offline/offlineModeStore";
 
 const SHOW_DELAY_MS = 1500;
 const REQUEST_TIMEOUT_MS = 35000;
@@ -27,9 +28,7 @@ const SUBTITLES = [
 ];
 
 const getHealthUrls = () => {
-  const raw = API_BASE_URL || process.env.EXPO_PUBLIC_API_URL || "";
-  const base = raw.replace(/\/+$/, "");
-  return base ? [`${base}/health`, `${base}/`] : [];
+  return API_BASE_URL ? [HEALTH_URL, `${API_BASE_URL}/`] : [];
 };
 
 function RippleRing({ delayMs }) {
@@ -55,7 +54,7 @@ function RippleRing({ delayMs }) {
 }
 
 export default function ServerWakeUpModal({ forceShow = false }) {
-  const shouldRun = Boolean(forceShow) || !__DEV__;
+  const shouldRun = Boolean(forceShow) || (!__DEV__ && !isOfflineOnlySync());
 
   const [visible, setVisible] = useState(Boolean(forceShow));
   const [dismissed, setDismissed] = useState(false);

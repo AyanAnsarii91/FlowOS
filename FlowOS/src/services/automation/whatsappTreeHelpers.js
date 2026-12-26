@@ -75,10 +75,21 @@ const isPreviewOrDraftText = (rawText) => {
   return false;
 };
 
+const phonNorm = (s) =>
+  norm(s)
+    .replace(/ph/g, "f")
+    .replace(/ee/g, "i")
+    .replace(/oo/g, "u")
+    .replace(/ou|au/g, "o")
+    .replace(/ch/g, "c")
+    .replace(/^r/, "p");
+
 /** Matches a contact/chat row while strictly skipping ImageView / avatar nodes, banners & previews. */
 export const findContactRow = (nodes, contactName) => {
   const q = norm(contactName);
+  const qPhon = phonNorm(contactName);
   const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const lastTok = tokens.length > 1 ? tokens[tokens.length - 1] : "";
   if (!q) return null;
 
   const eligible = nodes.filter((n) => {
@@ -101,11 +112,15 @@ export const findContactRow = (nodes, contactName) => {
     const isPrefix = t.startsWith(q) || d.startsWith(q);
     const isPartial = lbl.includes(q);
     const tokenHits = tokens.filter((tk) => lbl.includes(tk)).length;
+    const isPhonetic =
+      (qPhon.length >= 4 && phonNorm(t).includes(qPhon)) ||
+      (lastTok.length >= 4 && lbl.includes(lastTok));
     const isFuzzy =
       tokenHits === tokens.length ||
-      (tokens.length > 1 && tokenHits >= 1 && tokens.some((tk) => tk.length >= 4 && lbl.includes(tk)));
+      (tokens.length > 1 && tokenHits >= 1 && tokens.some((tk) => tk.length >= 4 && lbl.includes(tk))) ||
+      isPhonetic;
     if (!isExact && !isPrefix && !isPartial && !isFuzzy) return 0;
-    let score = isExact ? 120 : isPrefix ? 95 : isPartial ? 70 : 40;
+    let score = isExact ? 120 : isPrefix ? 95 : isPartial ? 70 : isPhonetic ? 55 : 40;
     if (isTextNode(n)) score += 20;
     if (nodeText(n).length > 0) score += 10;
     // Prefer concise contact titles over longer snippets

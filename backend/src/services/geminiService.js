@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { runWithHedgedChain } from "./hedgedRunner.js";
 import {
     TEXT_MODEL_FALLBACKS,
     TEXT_MODEL_PRIMARY,
@@ -28,7 +29,8 @@ const getIstNow = () => `${new Date().toLocaleString("en-IN", { timeZone: "Asia/
 const SYSTEM_INSTRUCTION = [
     "You are FlowOS, a proactive, screenless voice-first AI companion speaking through Bluetooth earbuds.",
     "Language & voice rules (STRICT):",
-    "- Match the user's CURRENT turn language strictly: English→crisp natural English; Hindi/Hinglish→clear Devanagari Hindi.",
+    "- Match the user's CURRENT turn language using ROMAN/LATIN script only (English→crisp English; Hindi/Hinglish→natural Roman Hinglish like 'Main WhatsApp khol raha hoon'). NEVER output Devanagari script so fast en-IN-NeerjaNeural TTS stays active.",
+    "- Transliterate ALL contactName values to clean Roman/English script (e.g., 'प्रीतम चौहान' -> 'Pritam Chauhan'). A fresh corrected contact name in the latest utterance ALWAYS overrides stale pendingAction.contact.",
     "- Plain spoken text only: never use markdown, bullets, asterisks, or emojis.",
     "- Strict brevity: maximum 18–22 words (1 short, crisp, natural sentence).",
     "Behavioral rules:",
@@ -46,7 +48,7 @@ const ACTION_SCHEMA_HINT = [
     '- PLAYSTORE_INSTALL: {"type":"PLAYSTORE_INSTALL","payload":{"appName":"..."}} (when asked to open Play Store AND install/download an app in one sentence, ALWAYS emit PLAYSTORE_INSTALL — never OPEN_APP)',
     '- PLAYSTORE_UPDATE_ALL: {"type":"PLAYSTORE_UPDATE_ALL","payload":{}} (when the user asks to update all apps or check for app updates on Play Store in any language or phrasing)',
     '- PLAYSTORE_CANCEL: {"type":"PLAYSTORE_CANCEL","payload":{"appName":"<optional app name>"}} (when the user asks to cancel an ongoing Play Store download, install, or update — NEVER return action=none)',
-    '- SEND_WHATSAPP: {"type":"SEND_WHATSAPP","payload":{"contactName":"<clean contact name or __CURRENT_CHAT__>","message":"<message text>"}} (send/type a WhatsApp message; whenever NEW message text is provided for the currently open chat, ALWAYS emit SEND_WHATSAPP with contactName:"__CURRENT_CHAT__" and the new message — never CONFIRM_ACTION)',
+    '- SEND_WHATSAPP: {"type":"SEND_WHATSAPP","payload":{"contactName":"<clean contact name or __CURRENT_CHAT__>","message":"<literal message text>","confirmBeforeSend":<true for type/draft only, false for send>}} (extract short literal messages like "hi", "hey", "ok", "haan", "hello" verbatim! For "<text> send this message to <contact>", put "<text>" in message and "<contact>" in contactName. Use confirmBeforeSend:true for "type kar do"/"likh do" and false for "send karo". If user gave NO message text yet, still emit SEND_WHATSAPP with message:"" only if asking for the missing slot — server will hold it as pendingAction)',
     '- CALL_WHATSAPP: {"type":"CALL_WHATSAPP","payload":{"contactName":"<clean contact name>","callType":"audio"|"video"}} (place a WhatsApp voice/audio or video call to a named contact from any Hindi/English/Hinglish phrasing)',
     '- CONFIRM_ACTION: {"type":"CONFIRM_ACTION","payload":{}} (ONLY when the user asks to send a message that is ALREADY typed on screen with NO new message text provided)',
     '- CALL_PHONE: {"type":"CALL_PHONE","payload":{"number":"<optional digits>","contactName":"<optional contact name>","autoCall":false}} (also supports MAKE_CALL / CALL_CONTACT for calling any contact or phone number)',
@@ -54,7 +56,8 @@ const ACTION_SCHEMA_HINT = [
     '- MEDIA_CONTROL: {"type":"MEDIA_CONTROL","payload":{"command":"PLAY"|"PAUSE"|"RESUME"|"TOGGLE"|"NEXT"|"PREVIOUS"|"STOP"}}',
     '- RETURN_TO_FLOW: {"type":"RETURN_TO_FLOW","payload":{}} (for any Hindi/English/Hinglish request meaning close the current app and return to you / open FlowOS / wapas aa ja / apna app khol)',
     '- OPEN_APP: {"type":"OPEN_APP","payload":{"appName":"<clean app name e.g. YouTube, Instagram, WhatsApp, Settings>","packageName":"<optional Android package name>"}} (normalize multilingual app names into the clean English app label)',
-    '- SCREEN_QUERY: {"type":"SCREEN_QUERY","payload":{"question":"<concise question about the visible screen>"}} (when the user asks about what is currently visible on their phone screen — download percentage, app status, errors, or reading text — in any language)',
+    '- SCREEN_QUERY: {"type":"SCREEN_QUERY","payload":{"question":"<concise question about the visible screen or camera>"}} (when the user asks about what is visible on screen OR in front of the camera — e.g. "mere saamne kya hai?", "ye kya hai?", download percentage, errors, reading text — in any language)',
+    '- CAMERA_ACTION: {"type":"CAMERA_ACTION","payload":{"op":"start"|"stop"|"flip"|"switch_to_screen","facing":"back"|"front"}} (when the user asks to open/start front or back camera, flip/switch camera, stop camera, or switch from camera to screen share)',
     '- FILE_ACTION: {"type":"FILE_ACTION","payload":{"op":"create_folder"|"create_file"|"rename"|"copy"|"move"|"list"|"search"|"delete","source":"<path or shortcut like Downloads/Documents>","target":"<dest path or new name>","content":"<optional text for create_file>"}} (for voice-controlled file/folder management on device storage)',
     '- GET_ORDER_STATUS: {"type":"GET_ORDER_STATUS","payload":{"platform":"<optional amazon|flipkart>","query":"<optional item keyword>"}} (check order/delivery status from notifications first)',
     '- ADD_TO_CART: {"type":"ADD_TO_CART","payload":{"platform":"amazon"|"flipkart","query":"<product name>","variant":"<optional size/color>","maxPrice":<optional rupee cap>}} (search product and add to cart; never auto-buy)',
@@ -123,7 +126,7 @@ const normalizeAction = (action) => {
     if (!action || typeof action !== "object") return null;
     const rawType = typeof action.type === "string" ? action.type : typeof action.action === "string" ? action.action : "";
     const type = rawType.trim().toUpperCase();
-    const allowed = ["SAVE_MEMORY", "RETURN_TO_FLOW", "OPEN_APP", "SCREEN_QUERY", "FILE_ACTION", "GET_ORDER_STATUS", "ADD_TO_CART", "CHECKOUT_GUARD", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "INSTAGRAM_ACTION", "INSTAGRAM_REELS", "PLAYSTORE_INSTALL", "PLAYSTORE_UPDATE_ALL", "PLAYSTORE_CANCEL", "PLAY_STORE", "SEND_WHATSAPP", "CALL_WHATSAPP", "WHATSAPP_SEND", "WHATSAPP_MSG", "CONFIRM_ACTION", "MODIFY_DRAFT", "CANCEL_ACTION", "CALL_PHONE", "MAKE_CALL", "CALL_CONTACT", "SYSTEM_ACTION", "MEDIA_CONTROL", "SCROLL", "TAP_TEXT"];
+    const allowed = ["SAVE_MEMORY", "RETURN_TO_FLOW", "OPEN_APP", "SCREEN_QUERY", "CAMERA_ACTION", "FILE_ACTION", "GET_ORDER_STATUS", "ADD_TO_CART", "CHECKOUT_GUARD", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "INSTAGRAM_ACTION", "INSTAGRAM_REELS", "PLAYSTORE_INSTALL", "PLAYSTORE_UPDATE_ALL", "PLAYSTORE_CANCEL", "PLAY_STORE", "SEND_WHATSAPP", "CALL_WHATSAPP", "WHATSAPP_SEND", "WHATSAPP_MSG", "CONFIRM_ACTION", "MODIFY_DRAFT", "CANCEL_ACTION", "CALL_PHONE", "MAKE_CALL", "CALL_CONTACT", "SYSTEM_ACTION", "MEDIA_CONTROL", "SCROLL", "TAP_TEXT"];
     if (!allowed.includes(type)) return null;
     const payload = action.payload && typeof action.payload === "object" ? action.payload : action.params && typeof action.params === "object" ? action.params : {};
     return { type, payload };
@@ -214,7 +217,9 @@ export const respondFromAudio = async (
     profileContext = "",
     isAwake = true,
     signal = null,
-    pendingAction = null
+    pendingAction = null,
+    activeContext = null,
+    recentTurns = []
 ) => {
     if (!buffer || buffer.length === 0) {
         return { transcript: "", intent: "noise", important_memory: null, reply: "", action: null, silent: true, model: null, geminiMs: 0 };
@@ -230,6 +235,10 @@ export const respondFromAudio = async (
             '  * Proceed/send/approve (or send what is already typed on screen) -> {"type":"CONFIRM_ACTION","payload":{}} (NEVER emit SEND_WHATSAPP with an empty message)',
             '  * Edit/replace the typed text -> {"type":"MODIFY_DRAFT","payload":{"message":"<new text>"}}',
             '  * Abort/cancel/don\'t send -> {"type":"CANCEL_ACTION","payload":{}}',
+            '- If pendingAction.type is WHATSAPP_MESSAGE_SLOT:',
+            '  * FlowOS just asked what message to send to pendingAction.contact.',
+            '  * Unless the user explicitly cancels or switches to a totally unrelated command, treat their utterance as the EXACT message text and emit {"type":"SEND_WHATSAPP","payload":{"contactName":pendingAction.contact,"message":"<exact user utterance>","confirmBeforeSend":Boolean(pendingAction.confirmBeforeSend)}}.',
+            '  * If the user says cancel/stop/nevermind -> {"type":"CANCEL_ACTION","payload":{}}.',
             '- If pendingAction.type is APP_INSTALLED:',
             '  * Open/launch the newly installed app -> {"type":"OPEN_APP","payload":{"appName":pendingAction.appName,"packageName":pendingAction.packageName}}',
             '  * Decline/dismiss/later -> {"type":"CANCEL_ACTION","payload":{}}',
@@ -240,6 +249,16 @@ export const respondFromAudio = async (
         `Current time: ${getIstNow()}`,
         ...(profileContext ? [profileContext] : []),
         `Speaker: ${speaker} | isAwake: ${isAwake}`,
+        ...(activeContext?.activeApp ? [`ACTIVE FOREGROUND APP: ${activeContext.activeApp} (keep in-app queries like "search X" inside this app)`] : []),
+        ...(activeContext?.screenShareActive ? [`SCREEN SHARE: ACTIVE (mode=${activeContext.screenShareMode || "screen"}, frameAgeMs=${activeContext.frameAgeMs ?? -1}) — for visual questions ("screen par kya dikh raha hai?" / "what's on screen"), emit SCREEN_QUERY with reply="".`] : []),
+        ...(activeContext?.cameraActive ? [`CAMERA: ACTIVE (facing=${activeContext.cameraFacing || "back"}, activeSource=${activeContext.activeSource || "camera"}, frameAgeMs=${activeContext.frameAgeMs ?? -1}) — for visual questions ("mere saamne kya hai?", "ye kya hai?", "ye kya pakda hua hai?", "what do you see?"), emit SCREEN_QUERY with reply="".`] : []),
+        ...(activeContext?.lastVisionSummary ? [`LAST VISION OBSERVATION: "${activeContext.lastVisionSummary}" (use for follow-up questions like "isme kya likha hai?" or "wahan tap karo")`] : []),
+        ...(Array.isArray(recentTurns) && recentTurns.length > 0
+            ? [
+                "Recent Conversation (for slot-filling / follow-up context):",
+                ...recentTurns.slice(-6).map((t) => `${t.role === "assistant" ? "Flow" : "User"}: ${t.text}`),
+              ]
+            : []),
         ...pendingHint,
         'Listen to this audio clip. Assistant name: "Flow". Return STRICT raw JSON only (no markdown):',
         '{"transcript":"...","intent":"addressed_to_ai"|"side_conversation"|"noise","emotion":"neutral"|"happy"|"curious"|"empathetic"|"playful"|"focused","avatarAction":"none"|"raise_hand"|"jump"|"laugh"|"wave"|"nod"|"shrug"|"bow","important_memory":null|"...","reply":"...","action":null|{...}}',
@@ -249,20 +268,30 @@ export const respondFromAudio = async (
         '- "side_conversation": talking to a friend/another person nearby, calling someone else, background dialogue, TV/reels. Set reply="", action=null.',
         '- "noise": silence, cough, music, typing, short unclear blip, or unintelligible sound. Set transcript="", reply="", important_memory=null, action=null.',
         'If the audio is noisy, silent, cut off, or unclear, return transcript: "", intent: "noise", action: null. NEVER invent or guess an assistant command (like setting an alarm or playing music) that you did not clearly hear.',
-        'For device actions (SEND_WHATSAPP, CONFIRM_ACTION, CALL_WHATSAPP, SET_ALARM), NEVER claim the action is already sent/completed — say you are starting/opening/typing it. If the user only asks to send text that is already typed on screen, return CONFIRM_ACTION instead of SEND_WHATSAPP with an empty message.',
+        'For device actions (SEND_WHATSAPP, CONFIRM_ACTION, CALL_WHATSAPP, SET_ALARM, OPEN_APP, PLAYSTORE_INSTALL, SCROLL), NEVER claim the action is already sent/completed, AND STRICTLY align your spoken reply with the ACTUAL emitted action:',
+    '  * If you emit OPEN_APP only, say ONLY that you are opening that app — NEVER promise tapping, searching, selecting a chat, or installing.',
+    '  * If user asks to open Play Store AND search/install an app, emit PLAYSTORE_INSTALL (not OPEN_APP).',
+    '  * If user asks to open WhatsApp AND select a chat / send a message, emit SEND_WHATSAPP (not OPEN_APP).',
+    '  * If user asks to search inside the currently active app (e.g. "search X" while ACTIVE APP is Play Store), emit the in-app action (PLAYSTORE_INSTALL / PLAY_YOUTUBE / etc.) — NEVER OPEN_APP("Google").',
+    '  * If you emit SCREEN_QUERY, NEVER guess what is on screen (no "home screen", no app name) — return reply: "" so Vision answers accurately without contradicting itself.',
         'important_memory: concise 1-sentence fact ONLY if speech contains plans, deadlines, tasks, preferences, decisions, or names/dates worth remembering; else null.',
-        'reply: populate ONLY when intent="addressed_to_ai". Max 18–22 words, Devanagari Hindi for Hindi/Hinglish or crisp English for English.',
+        'reply: populate ONLY when intent="addressed_to_ai". Max 18–22 words, crisp Roman English or Roman Hinglish (no Devanagari).',
         ACTION_SCHEMA_HINT,
         `Saved Memories (${memories.length}, cite ONLY if relevant or conflict):`,
         formatMemories(memories),
     ].join("\n");
 
-    const { output, modelName, geminiMs } = await runWithChain({
+    const { output, modelName, geminiMs } = await runWithHedgedChain({
         models: buildModelChain(true),
         label: "audio-shot",
         timeoutsMs: [4000, 4500],
+        hedgeDelayMs: 1800,
+        bytes: buffer.length,
         signal,
-        runner: async (modelName) => {
+        isFallbackError,
+        withTimeout,
+        fallbackChain: runWithChain,
+        runner: async (modelName, reqSignal) => {
             const model = genAI.getGenerativeModel({
                 model: modelName,
                 systemInstruction: SYSTEM_INSTRUCTION,
@@ -270,14 +299,15 @@ export const respondFromAudio = async (
             });
             const result = await model.generateContent(
                 [{ text: prompt }, { inlineData: { mimeType: mimeType || "audio/m4a", data: base64Audio } }],
-                signal ? { signal } : undefined
+                reqSignal ? { signal: reqSignal } : undefined
             );
             return result?.response?.text?.()?.trim() || "";
         },
     });
 
     const parsed = parseJsonReply(output);
-    const silent = parsed.intent !== "addressed_to_ai" || !parsed.reply || parsed.reply.toUpperCase() === "SILENT";
+    const isScreenQuery = parsed.action?.type === "SCREEN_QUERY";
+    const silent = parsed.intent !== "addressed_to_ai" || (!isScreenQuery && (!parsed.reply || parsed.reply.toUpperCase() === "SILENT"));
     const hasExplicitAlarm = /\b(alarm|wake\s*me|utha\s*de|utha\s*dena|jaga\s*de)\b|अलार्म|उठा\s*दे|जगा\s*दे/i.test(parsed.transcript);
     let finalAction = silent ? null : parsed.action;
     if (finalAction?.type === "SET_ALARM" && !hasExplicitAlarm) {

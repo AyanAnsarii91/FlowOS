@@ -3,6 +3,7 @@ package com.ayan.flowos.flownative.screenstream
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -19,6 +20,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.util.Base64
+import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.ayan.flowos.flownative.camera.FlowFrameDelta
 import java.io.ByteArrayOutputStream
@@ -84,11 +86,16 @@ class FlowScreenStreamService : Service() {
       }
       nm.createNotificationChannel(ch)
     }
+    val stopIntent = Intent(this, FlowScreenStreamService::class.java).apply { action = ACTION_STOP }
+    val stopPending = PendingIntent.getService(
+      this, NOTIF_ID, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
     val notif = NotificationCompat.Builder(this, CHANNEL_ID)
       .setContentTitle("FlowOS Live Screen Share")
       .setContentText("Sharing low-FPS screen preview")
       .setSmallIcon(android.R.drawable.ic_menu_view)
       .setOngoing(true)
+      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending)
       .build()
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -109,9 +116,14 @@ class FlowScreenStreamService : Service() {
       }
       projection = mp
 
+      val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
       val dm = resources.displayMetrics
-      val srcW = dm.widthPixels.coerceAtLeast(1)
-      val srcH = dm.heightPixels.coerceAtLeast(1)
+      val (srcW, srcH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val bounds = wm.maximumWindowMetrics.bounds
+        bounds.width().coerceAtLeast(1) to bounds.height().coerceAtLeast(1)
+      } else {
+        dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
+      }
       val capW = maxWidth.coerceAtMost(srcW)
       val capH = ((srcH.toFloat() / srcW.toFloat()) * capW).roundToInt().coerceAtLeast(1)
 
@@ -143,14 +155,15 @@ class FlowScreenStreamService : Service() {
           fullBitmap.copyPixelsFromBuffer(buf)
           croppedBitmap = Bitmap.createBitmap(fullBitmap, 0, 0, capW, capH)
 
+          val isBlank = isFrameBlankOrBlack(croppedBitmap)
           val hash = FlowFrameDelta.computeLumaHash(croppedBitmap)
-          if (hash != 0L && hash == lastLumaHash) return@setOnImageAvailableListener
+          if (hash != 0L && hash == lastLumaHash && !isBlank) return@setOnImageAvailableListener
           lastLumaHash = hash
 
           val out = ByteArrayOutputStream()
           croppedBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
           val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-          frameCallback?.invoke(b64, capW, capH, now)
+          frameCallback?.invoke(b64, capW, capH, now, isBlank)
         } catch (_: Throwable) {
           // Drop malformed frame cleanly
         } finally {
@@ -177,6 +190,29 @@ class FlowScreenStreamService : Service() {
       stateCallback?.invoke(false, err.message ?: "capture_start_failed")
       stopSelf()
     }
+  }
+
+  private fun isFrameBlankOrBlack(bmp: Bitmap): Boolean {
+    val w = bmp.width
+    val h = bmp.height
+    if (w <= 0 || h <= 0) return true
+    var minL = 255
+    var maxL = 0
+    val stepX = (w / 8).coerceAtLeast(1)
+    val stepY = (h / 8).coerceAtLeast(1)
+    var y = stepY / 2
+    while (y < h) {
+      var x = stepX / 2
+      while (x < w) {
+        val px = bmp.getPixel(x, y)
+        val luma = (((px shr 16) and 0xff) * 30 + ((px shr 8) and 0xff) * 59 + (px and 0xff) * 11) / 100
+        if (luma < minL) minL = luma
+        if (luma > maxL) maxL = luma
+        x += stepX
+      }
+      y += stepY
+    }
+    return maxL < 8 && (maxL - minL) < 5
   }
 
   private fun stopStream() {
@@ -215,7 +251,7 @@ class FlowScreenStreamService : Service() {
     @Volatile var isStreaming: Boolean = false
     @Volatile var isPaused: Boolean = false
     @Volatile var lastLumaHash: Long = 0L
-    @Volatile var frameCallback: ((String, Int, Int, Long) -> Unit)? = null
+    @Volatile var frameCallback: ((String, Int, Int, Long, Boolean) -> Unit)? = null
     @Volatile var stateCallback: ((Boolean, String?) -> Unit)? = null
   }
 }

@@ -9,6 +9,7 @@ import {
 } from "../../../native/system/accessibilityService";
 import { locateAndTap } from "../../../ai/visionClient";
 import { isSafeScreen, openUrlWithFallback } from "../../recipeUtils";
+import { createStepTimer } from "../../../../utils/stepTimer";
 
 export const IG_PACKAGE = "com.instagram.android";
 
@@ -80,11 +81,31 @@ export const tapNode = async (n) => {
   return c ? tapAt(c.cx, c.cy) : false;
 };
 
-export const fetchTree = async () => {
+export const fetchTree = async (timeoutMs = 2400, meta = {}) => {
+  const timer = meta.timer || createStepTimer("ig:tree");
+  const attempt = meta.attempt ?? 1;
+  const remaining = meta.budget ? Math.max(0, meta.budget.limitMs - meta.budget.usedMs) : timeoutMs;
+  const effectiveTimeout = Math.max(250, Math.min(timeoutMs, remaining || 250));
+  if (meta.budget && remaining <= 0) {
+    console.warn(`[ig:tree] attempt=${attempt} skipped budget_exhausted used=${meta.budget.usedMs}ms`);
+    return [];
+  }
+  const t0 = Date.now();
+  let timedOut = false;
   try {
-    const raw = await getScreenTree();
-    return Array.isArray(raw) ? raw.filter(isVisible) : [];
+    const raw = await Promise.race([
+      getScreenTree(),
+      new Promise((resolve) => setTimeout(() => { timedOut = true; resolve([]); }, effectiveTimeout)),
+    ]);
+    const list = Array.isArray(raw) ? raw.filter(isVisible) : [];
+    const dt = Date.now() - t0;
+    if (meta.budget) meta.budget.usedMs += dt;
+    console.log(`[ig:tree] attempt=${attempt} node_count=${list.length} timed_out=${timedOut} dt=${dt}ms total=${timer.elapsed()}ms`);
+    return list;
   } catch {
+    const dt = Date.now() - t0;
+    if (meta.budget) meta.budget.usedMs += dt;
+    console.log(`[ig:tree] attempt=${attempt} node_count=0 timed_out=err dt=${dt}ms total=${timer.elapsed()}ms`);
     return [];
   }
 };
@@ -93,7 +114,11 @@ export const isInInstagram = (nodes) =>
   nodes.some((n) => String(n?.packageName || "").toLowerCase().startsWith(IG_PACKAGE));
 
 export const ensureInstagramReady = async () => {
-  const accessOn = await isAccessibilityEnabled();
+  let accessOn = await isAccessibilityEnabled();
+  if (!accessOn) {
+    await nativeDelay(200);
+    accessOn = await isAccessibilityEnabled();
+  }
   if (accessOn) {
     const existing = await fetchTree();
     if (isInInstagram(existing)) {
@@ -113,12 +138,12 @@ export const ensureInstagramReady = async () => {
   if (!accessOn) {
     return { ok: true, accessibilityOff: true, nodes: [] };
   }
-  await nativeDelay(800);
+  await nativeDelay(600);
   let nodes = [];
-  for (let i = 0; i < 6; i += 1) {
-    nodes = await fetchTree();
+  for (let i = 0; i < 3; i += 1) {
+    nodes = await fetchTree(2800);
     if (isInInstagram(nodes)) break;
-    await nativeDelay(400);
+    await nativeDelay(300);
   }
   if (!isSafeScreen(nodes)) {
     return { ok: false, skipped: true, code: "PAUSED_SENSITIVE_SCREEN", context: { app: "Instagram" } };
@@ -162,7 +187,11 @@ export const findByLabels = (
 export const tapByLabelsOrVision = async (nodes, labels, visionInstruction, opts = {}) => {
   const hit = findByLabels(nodes, labels, opts);
   if (hit && (await tapNode(hit))) {
-    return { ok: true, via: "tree", label: nodeLabel(hit) };
+    const b = hit?.bounds || {};
+    console.log(
+      `[recipe:instagram] findMatch text="${nodeText(hit)}" contentDesc="${nodeDesc(hit)}" viewId="${hit?.viewIdResourceName || ""}" bounds=${JSON.stringify(b)}`
+    );
+    return { ok: true, via: "tree", label: nodeLabel(hit), node: hit };
   }
   if (visionInstruction) {
     const vRes = await locateAndTap(visionInstruction);

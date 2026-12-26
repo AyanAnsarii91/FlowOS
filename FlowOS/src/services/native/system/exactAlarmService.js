@@ -28,3 +28,31 @@ export const openExactAlarmSettings = () =>
   ExactAlarmNative?.openExactAlarmSettings
     ? safeCall(() => ExactAlarmNative.openExactAlarmSettings(), false)
     : Promise.resolve(false);
+
+export const scheduleExactTrigger = ({ id, epochMs, payload = {} } = {}) =>
+  ExactAlarmNative?.scheduleExactTrigger
+    ? safeCall(
+        () =>
+          ExactAlarmNative.scheduleExactTrigger(
+            String(id),
+            Number(epochMs),
+            typeof payload === "string" ? payload : JSON.stringify(payload || {})
+          ),
+        { ok: false, reason: "error" }
+      )
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+export const cancelTrigger = (id) =>
+  ExactAlarmNative?.cancelTrigger
+    ? safeCall(() => ExactAlarmNative.cancelTrigger(String(id)), { ok: false, reason: "error" })
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+export const listTriggers = async () => {
+  if (!ExactAlarmNative?.listTriggers) return [];
+  const raw = await safeCall(() => ExactAlarmNative.listTriggers(), "[]");
+  try {
+    return typeof raw === "string" ? JSON.parse(raw) : Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+};

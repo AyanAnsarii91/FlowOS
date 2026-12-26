@@ -24,6 +24,7 @@ const IN_PROGRESS_LABELS = ["cancel all", "updating apps", "सभी को र
 const CHECKING_LABELS = ["checking for updates", "अपडेट देखे जा रहे हैं"];
 const UPDATES_ROW_LABELS = [
   "updates available",
+  "check for updates",
   "see details",
   "see recent updates",
   "updates",
@@ -134,16 +135,24 @@ export const runPlayStoreUpdateAll = async () => {
       return { ok: false, code: "ACCESSIBILITY_DISABLED", context: { app: "Play Store" } };
     }
 
-    logStep(0, "launch", `pkg=${PLAY_STORE_PKG}`);
-    if (!(await launchAppByPackage(PLAY_STORE_PKG))) {
-      return { ok: false, code: "APP_NOT_INSTALLED", context: { app: "Play Store" } };
+    let nodes = await fetchTree();
+    // Do NOT re-launch if already inside Play Store (preserves open account sheet / Manage apps screen)
+    if (!isInPlayStore(nodes) && !findByLabels(nodes, [...MANAGE_LABELS, ...UPDATE_ALL_LABELS, ...UPDATES_ROW_LABELS])) {
+      logStep(0, "launch", `pkg=${PLAY_STORE_PKG}`);
+      if (!(await launchAppByPackage(PLAY_STORE_PKG))) {
+        return { ok: false, narrate: true, code: "APP_NOT_INSTALLED", context: { app: "Play Store" } };
+      }
+      await nativeDelay(900);
+      nodes = await waitForPlayStore();
+    } else {
+      logStep(0, "resume_in_playstore", `nodes=${nodes.length}`);
     }
 
-    await nativeDelay(900);
-    let nodes = await waitForPlayStore();
     let tappedProfile = false;
     let tappedManage = false;
     let tappedUpdatesRow = false;
+    let emptyAfterProfile = 0;
+    let visionTriedManage = false;
 
     for (let step = 1; step <= MAX_STEPS; step += 1) {
       if (!nodes.length) nodes = await fetchTree();
@@ -151,30 +160,30 @@ export const runPlayStoreUpdateAll = async () => {
         return { ok: false, skipped: true, code: "PAUSED_SENSITIVE_SCREEN", context: { app: "Play Store" } };
       }
 
-      // Already updating? Exit cleanly.
+      // Already updating? Exit cleanly with narration.
       const inProgress = findByLabels(nodes, IN_PROGRESS_LABELS);
       if (inProgress) {
         logStep(step, "already_updating", `"${nodeLabel(inProgress).slice(0, 40)}"`);
-        return { ok: true, code: "UPDATES_IN_PROGRESS", context: { app: "Play Store" } };
+        return { ok: true, narrate: true, code: "UPDATES_IN_PROGRESS", context: { app: "Play Store" } };
       }
 
       // Step 4: Downloads screen — "All apps up to date" or "Update all"
-      const upToDate = findByLabels(nodes, UP_TO_DATE_LABELS);
-      if (upToDate) {
-        logStep(step, "up_to_date", `"${nodeLabel(upToDate).slice(0, 40)}"`);
-        return { ok: true, code: "ALREADY_UP_TO_DATE", context: { app: "Play Store" } };
-      }
-
       const updateAll = findByLabels(nodes, UPDATE_ALL_LABELS);
       if (updateAll) {
         logStep(step, "tap_update_all", `"${nodeLabel(updateAll).slice(0, 40)}"`);
         if (await tapNode(updateAll)) {
-          return { ok: true, code: "STARTED_UPDATING", context: { app: "Play Store" } };
+          return { ok: true, narrate: true, code: "STARTED_UPDATING", context: { app: "Play Store" } };
         }
       }
 
+      const upToDate = findByLabels(nodes, UP_TO_DATE_LABELS);
+      if (upToDate && (tappedUpdatesRow || step >= 4)) {
+        logStep(step, "up_to_date", `"${nodeLabel(upToDate).slice(0, 40)}"`);
+        return { ok: true, narrate: true, code: "ALREADY_UP_TO_DATE", context: { app: "Play Store" } };
+      }
+
       // Step 3: Manage apps & device (Overview) — wait patiently if checking
-      if (!tappedUpdatesRow && (tappedManage || findByLabels(nodes, ["see details", "updates available", "checking for updates"]))) {
+      if (!tappedUpdatesRow && (tappedManage || findByLabels(nodes, ["see details", "updates available", "checking for updates", "check for updates"]))) {
         tappedManage = true;
         tappedProfile = true;
         const checking = findByLabels(nodes, CHECKING_LABELS);
@@ -196,7 +205,7 @@ export const runPlayStoreUpdateAll = async () => {
         }
       }
 
-      // Step 2: Account sheet — "Manage apps & device"
+      // Step 2: Account sheet — "Manage apps & device" (cap empty-tree polls at 3 before vision fallback)
       if (!tappedManage) {
         const manage = findByLabels(nodes, MANAGE_LABELS);
         if (manage) {
@@ -207,6 +216,21 @@ export const runPlayStoreUpdateAll = async () => {
             await nativeDelay(1100);
             nodes = await fetchTree();
             continue;
+          }
+        }
+        if (tappedProfile && nodes.length === 0) {
+          emptyAfterProfile += 1;
+          if (emptyAfterProfile >= 3 && !visionTriedManage) {
+            visionTriedManage = true;
+            const vManage = await locateAndTap("Manage apps & device");
+            console.log(`[recipe:playstore:update] vision_fallback instruction="Manage apps & device" ok=${Boolean(vManage?.ok)} (continuing)`);
+            if (vManage?.ok) {
+              tappedManage = true;
+              await nativeDelay(1200);
+              nodes = await fetchTree();
+              continue; // Continue into Overview -> Updates -> Update all!
+            }
+            return { ok: false, narrate: true, code: "NEEDS_USER_TAP_MANAGE", context: { app: "Play Store", target: "Manage apps & device" } };
           }
         }
       }
@@ -240,16 +264,16 @@ export const runPlayStoreUpdateAll = async () => {
     }
 
     // Hybrid Vision fallback if polling didn't find Manage apps & device / Update all
-    if (!tappedManage) {
+    if (!tappedManage && !visionTriedManage) {
       const vManage = await locateAndTap("Manage apps & device");
       console.log(`[recipe:playstore:update] vision_fallback instruction="Manage apps & device" ok=${Boolean(vManage?.ok)}`);
-      if (vManage?.ok) return { ok: true, code: "OPENED_MANAGE_APPS", context: { app: "Play Store", target: "Manage apps & device" } };
-      return { ok: false, code: "NEEDS_USER_TAP_MANAGE", context: { app: "Play Store", target: "Manage apps & device" } };
+      if (vManage?.ok) return { ok: true, narrate: true, code: "OPENED_MANAGE_APPS", context: { app: "Play Store", target: "Manage apps & device" } };
+      return { ok: false, narrate: true, code: "NEEDS_USER_TAP_MANAGE", context: { app: "Play Store", target: "Manage apps & device" } };
     } else {
       const vUpdate = await locateAndTap("Update all button");
       console.log(`[recipe:playstore:update] vision_fallback instruction="Update all button" ok=${Boolean(vUpdate?.ok)}`);
-      if (vUpdate?.ok) return { ok: true, code: "STARTED_UPDATING", context: { app: "Play Store" } };
-      return { ok: false, code: "UPDATE_ALL_NOT_FOUND", context: { app: "Play Store", target: "Update all" } };
+      if (vUpdate?.ok) return { ok: true, narrate: true, code: "STARTED_UPDATING", context: { app: "Play Store" } };
+      return { ok: false, narrate: true, code: "UPDATE_ALL_NOT_FOUND", context: { app: "Play Store", target: "Update all" } };
     }
   } catch (err) {
     console.warn("[recipe:playstore:update] error:", err?.message || String(err));

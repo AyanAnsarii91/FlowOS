@@ -5,6 +5,7 @@
       "com.ayan.flowos.flownative.accessibility.FlowAccessibilityModule",
       "com.ayan.flowos.flownative.accessibility.FlowGlobalActionsModule",
       "com.ayan.flowos.flownative.voice.FlowVoiceModule",
+      "com.ayan.flowos.flownative.voice.FlowOfflineSttModule",
       "com.ayan.flowos.flownative.voice.FlowBluetoothScoModule",
       "com.ayan.flowos.flownative.voice.FlowTtsFallbackModule",
       "com.ayan.flowos.flownative.notifications.FlowNotificationModule",

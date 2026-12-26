@@ -20,6 +20,7 @@ import { stopSpeaking } from "../services/audio/speechService";
 import OrbVisualizer from "../components/orb/OrbVisualizer";
 import SessionOverlayBadges from "../components/orb/SessionOverlayBadges";
 import LiveStreamControls from "../components/orb/LiveStreamControls";
+import LocalEnginePill from "../components/orb/LocalEnginePill";
 import GeminiLiveOverlay from "../components/orb/GeminiLiveOverlay";
 import StatusPill from "../components/common/StatusPill";
 import { clearPendingAction, executeDeviceAction, getPendingAction } from "../services/actions/actionExecutor";
@@ -127,6 +128,7 @@ export default function FlowScreen() {
     appState,
     orbState: isSpeaking ? "speaking" : isThinking ? "thinking" : orbState,
     actionLabel: ephemeralAction,
+    screenActive: live.screenActive,
     onStopSession: handleOverlayStop,
   });
 
@@ -258,6 +260,7 @@ export default function FlowScreen() {
                 {statusPillMeta ? (
                   <StatusPill icon={statusPillMeta.icon} label={statusPillMeta.label} tone={statusPillMeta.tone} />
                 ) : null}
+                <LocalEnginePill />
               </View>
 
               <Text style={[styles.timerText, { color: theme.text, fontSize: isCompact ? 36 : 44 }]}>
@@ -344,6 +347,7 @@ export default function FlowScreen() {
         screenActive={live.screenActive}
         camActive={live.camActive}
         facing={live.facing}
+        camError={live.camError}
         orbState={activeVisualState}
         captionText={ephemeralAction || ""}
         isMuted={micMuted}

@@ -11,9 +11,9 @@ import {
   MicOff,
   MonitorUp,
   MoreVertical,
-  Plus,
   RefreshCw,
   ScanEye,
+  ShieldAlert,
   Square,
   Volume2,
   VolumeX,
@@ -21,12 +21,14 @@ import {
 } from "lucide-react-native";
 
 import OrbVisualizer from "./OrbVisualizer";
+import LiveCameraCanvas from "./LiveCameraCanvas";
 import { askAboutScreen } from "../../services/ai/visionClient";
 import { getLatestLiveFrame, subscribeLiveFrame } from "../../services/ai/liveFrameCache";
+import { triggerPanicStop } from "../../services/native/system/skydiveControlService";
 import { stopNativeSpeech } from "../../services/native/voice/voiceService";
 
-/** Isolated preview layer so JPEG frame ticks never re-render HUD controls or orb. */
-const LivePreviewCanvas = memo(function LivePreviewCanvas({ active, preferredSource }) {
+/** Isolated preview layer strictly for live Screen Share (FlowScreenStream frames). */
+const LivePreviewCanvas = memo(function LivePreviewCanvas({ active, screenActive }) {
   const [frameUri, setFrameUri] = useState(null);
 
   useEffect(() => {
@@ -34,7 +36,7 @@ const LivePreviewCanvas = memo(function LivePreviewCanvas({ active, preferredSou
       setFrameUri(null);
       return undefined;
     }
-    const initial = getLatestLiveFrame(preferredSource);
+    const initial = getLatestLiveFrame("screen");
     if (initial?.base64) {
       setFrameUri(`data:image/jpeg;base64,${initial.base64}`);
     }
@@ -43,21 +45,29 @@ const LivePreviewCanvas = memo(function LivePreviewCanvas({ active, preferredSou
         setFrameUri(null);
         return;
       }
-      if (preferredSource && entry.source !== preferredSource) return;
+      if (entry.source !== "screen") return;
       setFrameUri(`data:image/jpeg;base64,${entry.base64}`);
     });
     return () => {
       unsub();
       setFrameUri(null);
     };
-  }, [active, preferredSource]);
+  }, [active]);
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       {frameUri ? (
         <Image source={{ uri: frameUri }} style={StyleSheet.absoluteFill} resizeMode="cover" fadeDuration={0} />
       ) : (
-        <LinearGradient colors={["#071826", "#0b2436", "#040d15"]} style={StyleSheet.absoluteFill} />
+        <LinearGradient colors={["#071826", "#0b2436", "#040d15"]} style={[StyleSheet.absoluteFill, styles.waitCardWrap]}>
+          {screenActive ? (
+            <View style={styles.waitCard}>
+              <MonitorUp size={22} color="#22d3ee" />
+              <Text style={styles.waitTitle}>Screen share active</Text>
+              <Text style={styles.waitSub}>Switch to any app to let Flow see it</Text>
+            </View>
+          ) : null}
+        </LinearGradient>
       )}
     </View>
   );
@@ -72,6 +82,7 @@ export default function GeminiLiveOverlay({
   screenActive,
   camActive,
   facing = "back",
+  camError = "",
   orbState = "idle",
   captionText = "",
   isMuted = false,
@@ -103,7 +114,8 @@ export default function GeminiLiveOverlay({
 
   const preferredSource = camActive ? "camera" : "screen";
   const activeCaption = scanCaption || captionText;
-  const activeStatus = screenActive ? "Screen live" : "Camera live";
+  const facingLabel = facing === "front" ? "Front" : "Back";
+  const activeStatus = screenActive ? "Screen live" : `Camera · ${facingLabel}`;
 
   const handleScan = async () => {
     if (scanning) return;
@@ -142,8 +154,12 @@ export default function GeminiLiveOverlay({
       onRequestClose={onStopAll}
     >
       <View style={styles.root}>
-        {/* Full-bleed non-interactive preview canvas */}
-        <LivePreviewCanvas active={visible} preferredSource={preferredSource} />
+        {/* Strict single-pipeline canvas: memoized GPU CameraView for camera, LivePreviewCanvas for screen share */}
+        {camActive && !screenActive ? (
+          <LiveCameraCanvas facing={facing} camError={camError} />
+        ) : (
+          <LivePreviewCanvas active={visible && screenActive} screenActive={screenActive} />
+        )}
 
         {/* Subtle non-interactive scrims */}
         <LinearGradient
@@ -162,16 +178,14 @@ export default function GeminiLiveOverlay({
           <Pressable style={styles.menuBackdrop} onPress={() => setMenuOpen(false)} />
         ) : null}
 
-        {/* Top floating bar */}
+        {/* Slim single-pill top bar (secondary controls live cleanly inside ⋮ menu) */}
         <View pointerEvents="box-none" style={[styles.topBar, { paddingTop: insets.top + 10 }]}>
+          <View style={styles.statusPill}>
+            <View style={[styles.liveDot, { backgroundColor: screenActive ? "#22d3ee" : "#34d399" }]} />
+            <Text style={styles.statusText} numberOfLines={1}>{activeStatus}</Text>
+          </View>
+
           <View style={styles.cluster}>
-            <Pressable
-              hitSlop={8}
-              onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onStopAll?.(); }}
-              style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
-            >
-              <X size={18} color="#f1f5f9" />
-            </Pressable>
             <Pressable
               hitSlop={8}
               onPress={handleScan}
@@ -179,30 +193,12 @@ export default function GeminiLiveOverlay({
             >
               {scanning ? <ActivityIndicator size="small" color="#22d3ee" /> : <ScanEye size={17} color="#22d3ee" />}
             </Pressable>
-          </View>
-
-          <View style={styles.statusPill}>
-            <View style={[styles.liveDot, { backgroundColor: screenActive ? "#22d3ee" : "#34d399" }]} />
-            <Text style={styles.statusText} numberOfLines={1}>{activeStatus}</Text>
             <Pressable
               hitSlop={8}
-              onPress={() => { Haptics.selectionAsync(); onStopAll?.(); }}
-              style={({ pressed }) => [styles.stopChip, pressed && styles.pressed]}
+              onPress={() => { Haptics.selectionAsync(); setMenuOpen((v) => !v); }}
+              style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
             >
-              <Square size={8} color="#fff" fill="#fff" />
-              <Text style={styles.stopChipText}>Stop</Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.rightPill}>
-            <Pressable hitSlop={6} onPress={() => { Haptics.selectionAsync(); setShowCaptions((v) => !v); }} style={styles.miniBtn}>
-              {showCaptions ? <Captions size={16} color="#e2e8f0" /> : <CaptionsOff size={16} color="#94a3b8" />}
-            </Pressable>
-            <Pressable hitSlop={6} onPress={handleAudioToggle} style={styles.miniBtn}>
-              {audioMuted ? <VolumeX size={16} color="#f87171" /> : <Volume2 size={16} color="#e2e8f0" />}
-            </Pressable>
-            <Pressable hitSlop={6} onPress={() => { Haptics.selectionAsync(); setMenuOpen((v) => !v); }} style={styles.miniBtn}>
-              <MoreVertical size={16} color="#e2e8f0" />
+              <MoreVertical size={17} color="#e2e8f0" />
             </Pressable>
           </View>
         </View>
@@ -210,6 +206,14 @@ export default function GeminiLiveOverlay({
         {/* Overflow menu */}
         {menuOpen ? (
           <View style={[styles.overflowMenu, { top: insets.top + 58 }]}>
+            <Pressable style={styles.menuItem} onPress={() => closeMenuAnd(() => setShowCaptions((v) => !v))}>
+              {showCaptions ? <Captions size={14} color="#22d3ee" /> : <CaptionsOff size={14} color="#94a3b8" />}
+              <Text style={styles.menuText}>{showCaptions ? "Hide captions" : "Show captions"}</Text>
+            </Pressable>
+            <Pressable style={styles.menuItem} onPress={() => closeMenuAnd(handleAudioToggle)}>
+              {audioMuted ? <VolumeX size={14} color="#f87171" /> : <Volume2 size={14} color="#22d3ee" />}
+              <Text style={styles.menuText}>{audioMuted ? "Unmute reply audio" : "Mute reply audio"}</Text>
+            </Pressable>
             {camActive ? (
               <Pressable style={styles.menuItem} onPress={() => closeMenuAnd(onFlipCamera)}>
                 <RefreshCw size={14} color="#22d3ee" />
@@ -223,6 +227,17 @@ export default function GeminiLiveOverlay({
             <Pressable style={styles.menuItem} onPress={() => closeMenuAnd(onToggleCamera)}>
               <Camera size={14} color="#22d3ee" />
               <Text style={styles.menuText}>{camActive ? "Stop Camera" : "Switch to Camera"}</Text>
+            </Pressable>
+            <Pressable
+              style={styles.menuItem}
+              onPress={() => closeMenuAnd(() => {
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+                triggerPanicStop().catch(() => {});
+                onStopAll?.();
+              })}
+            >
+              <ShieldAlert size={14} color="#f87171" />
+              <Text style={[styles.menuText, { color: "#fca5a5" }]}>Panic Stop</Text>
             </Pressable>
             <Pressable style={styles.menuItem} onPress={() => closeMenuAnd(onSimulateAlert)}>
               <Text style={styles.menuText}>Simulate Alert</Text>
@@ -246,16 +261,28 @@ export default function GeminiLiveOverlay({
           <OrbVisualizer orbState={orbState} size={84} isDark onPress={() => { Haptics.selectionAsync(); onWake?.(); }} />
 
           <View style={styles.dock}>
-            <Pressable hitSlop={8} onPress={() => { Haptics.selectionAsync(); setMenuOpen((v) => !v); }} style={({ pressed }) => [styles.dockBtn, pressed && styles.pressed]}>
-              <Plus size={18} color="#e2e8f0" />
-            </Pressable>
             <Pressable
               hitSlop={8}
               onPress={() => { Haptics.selectionAsync(); onToggleCamera?.(); }}
-              onLongPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onFlipCamera?.(); }}
               style={({ pressed }) => [styles.dockBtn, camActive && styles.dockBtnActive, pressed && styles.pressed]}
             >
               <Camera size={17} color={camActive ? "#041018" : "#e2e8f0"} />
+            </Pressable>
+            {camActive ? (
+              <Pressable
+                hitSlop={8}
+                onPress={() => { Haptics.selectionAsync(); onFlipCamera?.(); }}
+                style={({ pressed }) => [styles.dockBtn, pressed && styles.pressed]}
+              >
+                <RefreshCw size={16} color="#22d3ee" />
+              </Pressable>
+            ) : null}
+            <Pressable
+              hitSlop={8}
+              onPress={() => { Haptics.selectionAsync(); onToggleScreen?.(); }}
+              style={({ pressed }) => [styles.dockBtn, screenActive && styles.dockBtnActive, pressed && styles.pressed]}
+            >
+              <MonitorUp size={16} color={screenActive ? "#041018" : "#e2e8f0"} />
             </Pressable>
             <Pressable hitSlop={8} onPress={() => { Haptics.selectionAsync(); onWake?.(); }} style={({ pressed }) => [styles.askTrigger, pressed && styles.pressed]}>
               <Text style={styles.askText}>Ask Flow</Text>
@@ -281,6 +308,7 @@ const styles = StyleSheet.create({
   topBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, gap: 8, zIndex: 20, elevation: 20 },
   cluster: { flexDirection: "row", alignItems: "center", gap: 8 },
   circleBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: "rgba(10,16,28,0.72)", borderWidth: 1, borderColor: "rgba(34,211,238,0.34)", alignItems: "center", justifyContent: "center" },
+  panicBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: "rgba(153,27,27,0.72)", borderWidth: 1, borderColor: "rgba(248,113,113,0.48)", alignItems: "center", justifyContent: "center" },
   scanningBtn: { borderColor: "#22d3ee" },
   statusPill: { flexShrink: 1, maxWidth: 162, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(10,16,28,0.78)", borderWidth: 1, borderColor: "rgba(34,211,238,0.3)", borderRadius: 999, paddingLeft: 10, paddingRight: 5, paddingVertical: 5 },
   liveDot: { width: 7, height: 7, borderRadius: 3.5 },
@@ -303,4 +331,8 @@ const styles = StyleSheet.create({
   askTrigger: { paddingHorizontal: 16, paddingVertical: 9 },
   askText: { color: "#e0f7fa", fontSize: 14, fontWeight: "700", letterSpacing: 0.3 },
   pressed: { opacity: 0.8, transform: [{ scale: 0.95 }] },
+  waitCardWrap: { alignItems: "center", justifyContent: "center", paddingHorizontal: 28 },
+  waitCard: { alignItems: "center", gap: 8, paddingHorizontal: 22, paddingVertical: 18, borderRadius: 20, backgroundColor: "rgba(10,22,38,0.78)", borderWidth: 1, borderColor: "rgba(34,211,238,0.32)" },
+  waitTitle: { color: "#e0f7fa", fontSize: 15, fontWeight: "700" },
+  waitSub: { color: "#94a3b8", fontSize: 12, fontWeight: "500", textAlign: "center" },
 });

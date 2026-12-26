@@ -113,7 +113,14 @@ export const queryMedia = (opts = {}) =>
     ? safeCall(() => MediaStoreNative.queryMedia(opts), { ok: false, items: [], reason: "error" })
     : Promise.resolve({ ok: false, items: [], reason: "native_unavailable" });
 
+export const hasStreamingSave = Boolean(MediaStoreNative?.saveFileUriToDownloads);
+
 export const saveMediaToGallery = (opts = {}) =>
   MediaStoreNative?.saveMediaToGallery
     ? safeCall(() => MediaStoreNative.saveMediaToGallery(opts), { ok: false, reason: "error" })
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+export const saveFileUriToDownloads = (opts = {}) =>
+  MediaStoreNative?.saveFileUriToDownloads
+    ? safeCall(() => MediaStoreNative.saveFileUriToDownloads(opts), { ok: false, reason: "error" })
     : Promise.resolve({ ok: false, reason: "native_unavailable" });

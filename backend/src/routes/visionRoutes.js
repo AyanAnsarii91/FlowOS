@@ -44,7 +44,9 @@ router.post("/ask", async (req, res) => {
         });
     }
 
-    const result = await describeScreenStatus(imageBase64, question);
+    const includeTts = Boolean(req.body?.includeTts);
+    const visionMode = typeof req.body?.visionMode === "string" ? req.body.visionMode.trim().slice(0, 32) : "screen";
+    const result = await describeScreenStatus(imageBase64, question, { includeTts, visionMode });
     return res.status(200).json(result);
 });
 

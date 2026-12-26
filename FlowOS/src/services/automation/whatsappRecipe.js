@@ -6,7 +6,9 @@ import {
   tapAt,
   typeText,
 } from "../native/system/accessibilityService";
+import { searchContacts } from "../native/comms/commsService";
 import { isSafeScreen } from "../actions/recipeUtils";
+import { createStepTimer } from "../../utils/stepTimer";
 import {
   WHATSAPP_PKG,
   findByLabels,
@@ -26,6 +28,7 @@ import {
 export { isCurrentChatAlias };
 
 const MAX_DYNAMIC_STEPS = 6;
+const WAIT_BUDGET_MS = 5500;
 
 const notify = (onProgress, text) => {
   console.log(`[recipe:whatsapp] ${text}`);
@@ -53,13 +56,22 @@ const tapNode = async (n) => {
   return c ? tapAt(c.cx, c.cy) : false;
 };
 
-const fetchTree = async () => {
+const fetchTree = async (timeoutMs = 2800) => {
   try {
-    const raw = await getScreenTree();
+    const raw = await Promise.race([
+      getScreenTree(),
+      new Promise((resolve) => setTimeout(() => resolve([]), timeoutMs)),
+    ]);
     return Array.isArray(raw) ? raw.filter(isVisible) : [];
   } catch {
     return [];
   }
+};
+
+const checkAccessibilityStable = async () => {
+  if (await isAccessibilityEnabled()) return true;
+  await nativeDelay(180);
+  return isAccessibilityEnabled();
 };
 
 const waitForWhatsapp = async () => {
@@ -82,7 +94,7 @@ const hasEnteredText = (nodes, expected) => {
 export const sendDraftOnly = async (options = {}) => {
   try {
     const onProgress = options?.onProgress || null;
-    if (!(await isAccessibilityEnabled())) {
+    if (!(await checkAccessibilityStable())) {
       return fail("accessibility_check", "WHATSAPP_NEEDS_PERMISSION", { permission: "accessibility" });
     }
     const nodes = await fetchTree();
@@ -116,7 +128,7 @@ export const runSendWhatsapp = async (params = {}, options = {}) => {
       `[recipe:whatsapp] START SEND_WHATSAPP contact="${contactName}" len=${message.length} confirmBeforeSend=${confirmBeforeSend}`
     );
 
-    if (!(await isAccessibilityEnabled())) {
+    if (!(await checkAccessibilityStable())) {
       return fail("accessibility_check", "WHATSAPP_NEEDS_PERMISSION", { permission: "accessibility", contact: contactName });
     }
 
@@ -137,16 +149,24 @@ export const runSendWhatsapp = async (params = {}, options = {}) => {
     let chatOpened = false;
     let typedContact = false;
     let typedMessage = false;
+    let emptyMatchPolls = 0;
+    let activeContact = contactName;
 
     if (isCurrentChatAlias(contactName)) {
       const currentNodes = await fetchTree();
       if (!isSafeScreen(currentNodes)) {
         return fail("safety_check", "PAUSED_SENSITIVE_SCREEN", { app: "WhatsApp", contact: contactName });
       }
-      if (findEditable(currentNodes)) {
+      const edit = findEditable(currentNodes);
+      if (edit) {
         console.log("[recipe:whatsapp] in_chat_fast_path=true");
         nodes = currentNodes;
         chatOpened = true;
+        // Skip re-typing if the exact draft message is already in the compose box
+        if (!confirmBeforeSend && norm(nodeText(edit)) === norm(message)) {
+          console.log("[recipe:whatsapp] draft_already_typed=true skipping_retype");
+          typedMessage = true;
+        }
       }
     }
 
@@ -194,7 +214,7 @@ export const runSendWhatsapp = async (params = {}, options = {}) => {
       if (chatOpened && !typedMessage) {
         const edit = findEditable(nodes);
         if (edit) {
-          logStep(step, "type_message", nodeLabel(edit) || "message_input");
+          logStep(step, "type_message", `field=${nodeLabel(edit) || "message_input"} len=${message.length}`);
           await tapNode(edit);
           await nativeDelay(200);
           const ok = await typeText(message);
@@ -210,7 +230,7 @@ export const runSendWhatsapp = async (params = {}, options = {}) => {
         continue;
       }
 
-      const contactNode = findContactRow(nodes, contactName);
+      const contactNode = findContactRow(nodes, activeContact);
       if (contactNode) {
         logStep(step, "tap_contact", nodeLabel(contactNode));
         if (await tapNode(contactNode)) {
@@ -220,25 +240,51 @@ export const runSendWhatsapp = async (params = {}, options = {}) => {
         }
       }
 
-      const searchEdit = findEditable(nodes);
-      if (searchEdit && !typedContact) {
-        logStep(step, "type_contact", contactName);
-        await tapNode(searchEdit);
-        await nativeDelay(200);
-        await typeText(contactName);
-        typedContact = true;
-        await nativeDelay(700);
-        nodes = await fetchTree();
-        continue;
-      }
-
+      // Always tap search trigger BEFORE typing if we are not already on a focused search bar
       const searchTrigger = findSearchTrigger(nodes);
-      if (searchTrigger && !typedContact) {
+      const searchEdit = findEditable(nodes);
+      if (searchTrigger && !typedContact && !searchEdit) {
         logStep(step, "tap_search", nodeLabel(searchTrigger));
         await tapNode(searchTrigger);
         await nativeDelay(450);
         nodes = await fetchTree();
         continue;
+      }
+
+      if (searchEdit && !typedContact) {
+        logStep(step, "type_contact", activeContact);
+        await tapNode(searchEdit);
+        await nativeDelay(200);
+        await typeText(activeContact);
+        typedContact = true;
+        emptyMatchPolls = 0;
+        await nativeDelay(800);
+        nodes = await fetchTree();
+        continue;
+      }
+
+      if (typedContact && !chatOpened) {
+        emptyMatchPolls += 1;
+        if (emptyMatchPolls === 1) {
+          // Try resolving phonetic/STT typo (e.g., "Reetam" -> "Pritam") via local Contacts once
+          try {
+            const cRes = await searchContacts(activeContact.split(/\s+/).slice(-1)[0] || activeContact, 5);
+            const firstMatch = cRes?.ok && Array.isArray(cRes.contacts) ? cRes.contacts[0]?.name : "";
+            if (firstMatch && norm(firstMatch) !== norm(activeContact)) {
+              console.log(`[recipe:whatsapp] contact_fallback "${activeContact}" -> "${firstMatch}"`);
+              activeContact = firstMatch;
+              const fallbackRow = findContactRow(nodes, activeContact);
+              if (fallbackRow && (await tapNode(fallbackRow))) {
+                await nativeDelay(600);
+                nodes = await fetchTree();
+                if (findEditable(nodes)) { chatOpened = true; continue; }
+              }
+            }
+          } catch { /* safe ignore */ }
+        } else if (emptyMatchPolls >= 2) {
+          console.warn(`[recipe:whatsapp] fail-fast after ${emptyMatchPolls} empty contact polls`);
+          break;
+        }
       }
 
       logStep(step, "wait", "refreshing_screen_tree");
@@ -261,7 +307,7 @@ export const runCallWhatsapp = async (params = {}, options = {}) => {
     console.log(`[recipe:whatsapp] START CALL_WHATSAPP contact="${contactName}" type=${callType}`);
 
     if (!contactName) return fail("validate", "WHATSAPP_CONTACT_NOT_FOUND", { contact: "" });
-    if (!(await isAccessibilityEnabled())) {
+    if (!(await checkAccessibilityStable())) {
       return fail("accessibility_check", "WHATSAPP_NEEDS_PERMISSION", { permission: "accessibility", contact: contactName });
     }
 
@@ -274,14 +320,21 @@ export const runCallWhatsapp = async (params = {}, options = {}) => {
     let nodes = await waitForWhatsapp();
     let chatOpened = false;
     let typedContact = false;
+    let emptyMatchPolls = 0;
+    let activeContact = contactName;
+    const callTimer = createStepTimer("wa:call");
     const callLabels = callType === "video"
       ? ["video call", "वीडियो कॉल"]
       : ["voice call", "audio call", "वॉइस कॉल"];
 
     for (let step = 1; step <= MAX_DYNAMIC_STEPS; step += 1) {
-      if (nodes.length === 0) nodes = await fetchTree();
+      if (callTimer.elapsed() > WAIT_BUDGET_MS && !chatOpened) {
+        console.warn(`[recipe:whatsapp] CALL wait_budget_exceeded total=${callTimer.elapsed()}ms`);
+        break;
+      }
+      if (nodes.length === 0) nodes = await fetchTree(1800);
       if (!isSafeScreen(nodes)) {
-        return fail("safety_check", "PAUSED_SENSITIVE_SCREEN", { app: "WhatsApp", contact: contactName });
+        return fail("safety_check", "PAUSED_SENSITIVE_SCREEN", { app: "WhatsApp", contact: activeContact });
       }
 
       if (chatOpened) {
@@ -289,53 +342,73 @@ export const runCallWhatsapp = async (params = {}, options = {}) => {
           findByLabels(nodes, callLabels, { requireClickable: true }) ||
           findByLabels(nodes, callLabels);
         if (callBtn) {
-          logStep(step, `tap_${callType}_call`, nodeLabel(callBtn));
+          logStep(step, `tap_${callType}_call`, `${nodeLabel(callBtn)} ${callTimer.mark().fmt}`);
           if (await tapNode(callBtn)) {
-            return succeed("calling", "WHATSAPP_CALL_STARTED", { contact: contactName, callType });
+            return succeed("calling", "WHATSAPP_CALL_STARTED", { contact: activeContact, callType });
           }
         }
         await nativeDelay(350);
-        nodes = await fetchTree();
+        nodes = await fetchTree(1800);
         continue;
       }
 
-      const contactNode = findContactRow(nodes, contactName);
+      const contactNode = findContactRow(nodes, activeContact);
       if (contactNode) {
-        logStep(step, "tap_contact", nodeLabel(contactNode));
+        logStep(step, "tap_contact", `${nodeLabel(contactNode)} ${callTimer.mark().fmt}`);
         if (await tapNode(contactNode)) {
-          await nativeDelay(600);
-          nodes = await fetchTree();
+          await nativeDelay(550);
+          nodes = await fetchTree(1800);
           if (findEditable(nodes)) { chatOpened = true; continue; }
         }
       }
 
+      // Always tap search trigger BEFORE typing if we are not already on a focused search bar
+      const search = findSearchTrigger(nodes);
       const edit = findEditable(nodes);
+      if (search && !typedContact && !edit) {
+        logStep(step, "tap_search", `${nodeLabel(search)} ${callTimer.mark().fmt}`);
+        await tapNode(search);
+        await nativeDelay(400);
+        nodes = await fetchTree(1800);
+        continue;
+      }
+
       if (edit && !typedContact) {
-        logStep(step, "type_contact", contactName);
+        logStep(step, "type_contact", `${activeContact} ${callTimer.mark().fmt}`);
         await tapNode(edit);
         await nativeDelay(200);
-        await typeText(contactName);
+        await typeText(activeContact);
         typedContact = true;
+        emptyMatchPolls = 0;
         await nativeDelay(700);
-        nodes = await fetchTree();
+        nodes = await fetchTree(1800);
         continue;
       }
 
-      const search = findSearchTrigger(nodes);
-      if (search && !typedContact) {
-        logStep(step, "tap_search", nodeLabel(search));
-        await tapNode(search);
-        await nativeDelay(450);
-        nodes = await fetchTree();
-        continue;
+      if (typedContact && !chatOpened) {
+        emptyMatchPolls += 1;
+        if (emptyMatchPolls === 1) {
+          try {
+            const cRes = await searchContacts(activeContact.split(/\s+/).slice(-1)[0] || activeContact, 5);
+            const firstMatch = cRes?.ok && Array.isArray(cRes.contacts) ? cRes.contacts[0]?.name : "";
+            if (firstMatch && norm(firstMatch) !== norm(activeContact)) {
+              console.log(`[recipe:whatsapp] call contact_fallback "${activeContact}" -> "${firstMatch}"`);
+              activeContact = firstMatch;
+            }
+          } catch { /* ignore */ }
+        } else if (emptyMatchPolls >= 2) {
+          console.warn(`[recipe:whatsapp] CALL fail-fast after ${emptyMatchPolls} empty polls ${callTimer.mark().fmt}`);
+          break;
+        }
       }
 
-      logStep(step, "wait", "refreshing_screen_tree");
-      await nativeDelay(450);
-      nodes = await fetchTree();
+      const wStart = Date.now();
+      await nativeDelay(350);
+      nodes = await fetchTree(1800);
+      logStep(step, "wait", `refreshing_screen_tree attempt=${step} node_count=${nodes.length} tree_ms=${Date.now() - wStart} ${callTimer.mark().fmt}`);
     }
 
-    return fail("dynamic_loop", "WHATSAPP_CONTACT_NOT_FOUND", { contact: contactName, callType });
+    return fail("dynamic_loop", "WHATSAPP_CONTACT_NOT_FOUND", { contact: activeContact, callType });
   } catch (err) {
     return fail("unhandled_error", "WHATSAPP_ERROR", { contact: params?.contactName || "", reason: err?.message || "unknown_error" });
   }

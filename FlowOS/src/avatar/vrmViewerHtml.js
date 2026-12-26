@@ -1,10 +1,13 @@
+import { AVATAR_CONFIG_JS } from "./engine/avatarConfig";
+import { AVATAR_STAGE_JS } from "./engine/avatarStage";
 import { IDLE_MOTION_ENGINE_JS } from "./engine/idleMotionEngine";
 import { GESTURE_ENGINE_JS } from "./engine/gestureEngine";
 import { LIP_SYNC_ENGINE_JS } from "./engine/lipSyncEngine";
 
 /**
  * Generates self-contained HTML/CSS/JS for the 3D VRM avatar WebView.
- * Integrates modular idleMotionEngine, gestureEngine, and lipSyncEngine.
+ * Wires avatarConfig, grounded avatarStage + contact shadow, confident idleMotionEngine,
+ * dynamic prosody-driven gestureEngine, and rig-probing single-clock lipSyncEngine.
  */
 export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
 <html lang="en">
@@ -14,13 +17,9 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: ${bgColor};
-      touch-action: none;
-      -webkit-user-select: none;
-      user-select: none;
+      width: 100%; height: 100%; overflow: hidden;
+      background: ${bgColor}; touch-action: none;
+      -webkit-user-select: none; user-select: none;
     }
     canvas { display: block; width: 100%; height: 100%; }
   </style>
@@ -40,7 +39,6 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
       } catch (_err) {}
     };
 
-    // Forward WebView warnings/errors to Metro so nothing fails silently
     ["warn", "error"].forEach((level) => {
       const orig = console[level];
       console[level] = (...args) => {
@@ -58,7 +56,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     scene.background = new THREE.Color("${bgColor}");
 
     const camera = new THREE.PerspectiveCamera(34, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 25);
-    const DEFAULT_CAM_POS = new THREE.Vector3(0, 0.85, 3.6);
+    const DEFAULT_CAM_POS = new THREE.Vector3(0, 0.90, 3.5);
     const DEFAULT_TARGET = new THREE.Vector3(0, 0.72, 0);
     camera.position.copy(DEFAULT_CAM_POS);
 
@@ -76,16 +74,16 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     controls.minDistance = 0.9;
     controls.maxDistance = 6.0;
     controls.minPolarAngle = Math.PI * 0.25;
-    controls.maxPolarAngle = Math.PI * 0.68;
+    controls.maxPolarAngle = Math.PI * 0.56;
     controls.update();
 
-    const hemiLight = new THREE.HemisphereLight(0xf1f5f9, 0x1e293b, 1.45);
+    const hemiLight = new THREE.HemisphereLight(0xf1f5f9, 0x1e293b, 1.38);
     scene.add(hemiLight);
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
-    keyLight.position.set(1.4, 2.4, 2.6);
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.55);
+    keyLight.position.set(1.5, 2.5, 2.7);
     scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.75);
-    rimLight.position.set(-1.6, 1.7, -2.0);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
+    rimLight.position.set(-1.6, 1.8, -2.0);
     scene.add(rimLight);
 
     const getBone = (vrm, name) => {
@@ -96,17 +94,22 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
       }
     };
 
+    ${AVATAR_CONFIG_JS}
+    ${AVATAR_STAGE_JS}
     ${IDLE_MOTION_ENGINE_JS}
     ${GESTURE_ENGINE_JS}
     ${LIP_SYNC_ENGINE_JS}
 
-    const idleEngine = createIdleMotionEngine({ THREE, getBone });
-    const gestureEngine = createGestureEngine();
-    const lipSyncEngine = createLipSyncEngine();
+    const avatarStage = createAvatarStage({ THREE, scene, cfg: AVATAR_CONFIG });
+    const idleEngine = createIdleMotionEngine({ THREE, getBone, cfg: AVATAR_CONFIG });
+    const gestureEngine = createGestureEngine({ cfg: AVATAR_CONFIG });
+    const lipSyncEngine = createLipSyncEngine({ cfg: AVATAR_CONFIG, post });
+
     lipSyncEngine.setCueListener((cue) => {
       if (cue === "tilt") gestureEngine.trigger("tilt");
       else if (cue === "boost") gestureEngine.trigger("boost");
     });
+    lipSyncEngine.setPeakListener((level) => gestureEngine.onEnergyPeak(level));
 
     let currentVrm = null;
     let avatarMode = "idle";
@@ -114,6 +117,11 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     let baseTarget = DEFAULT_TARGET.clone();
     let b64Chunks = [];
     let expectedChunks = 0;
+
+    const VALID_MODES = [
+      "idle", "listening", "thinking", "speaking",
+      "action_running", "success", "error", "vision_looking", "urgent",
+    ];
 
     const frameCameraFullBody = (vrm) => {
       try {
@@ -125,20 +133,19 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
         box.getCenter(center);
         if (!isFinite(size.y) || size.y < 0.2) throw new Error("Invalid VRM bounds");
 
-        const fovDeg = 34;
-        camera.fov = fovDeg;
+        camera.fov = 34;
         camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
         camera.updateProjectionMatrix();
 
-        const fovRad = THREE.MathUtils.degToRad(fovDeg);
+        const fovRad = THREE.MathUtils.degToRad(34);
         const distH = (size.y * 0.5) / Math.tan(fovRad * 0.5) * 1.44;
         const distW = (size.x * 0.5) / (Math.tan(fovRad * 0.5) * Math.max(0.35, camera.aspect)) * 1.35;
         const distance = Math.max(distH, distW);
 
-        // Shift target slightly lower so full body clears both top badge & bottom controls
-        const targetY = center.y - size.y * 0.055;
+        // Slight elevated hero horizon so the grounded floor & contact shadow read cleanly
+        const targetY = center.y - size.y * 0.065;
         baseTarget.set(center.x, targetY, center.z);
-        baseCamPos.set(center.x, targetY + size.y * 0.04, center.z + distance);
+        baseCamPos.set(center.x, targetY + size.y * 0.09, center.z + distance);
 
         controls.maxDistance = Math.max(4.8, distance * 1.8);
         camera.position.copy(baseCamPos);
@@ -192,8 +199,10 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
             scene.add(vrm.scene);
             currentVrm = vrm;
             idleEngine.init(vrm);
+            lipSyncEngine.probeRig(vrm);
+            avatarStage.groundToVrm(vrm);
             frameCameraFullBody(vrm);
-            gestureEngine.trigger("wave");
+            gestureEngine.trigger("wave", 0.9);
             post("loaded", { message: "Avatar ready", progress: 100 });
           } catch (err) {
             post("error", { message: "Setup error: " + (err && err.message ? err.message : String(err)) });
@@ -210,25 +219,33 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
       switch (msg.type) {
         case "state": {
           const next = String(msg.mode || "idle").toLowerCase();
-          if (["idle", "listening", "thinking", "speaking"].includes(next)) {
-            avatarMode = next;
-          }
+          if (VALID_MODES.includes(next)) avatarMode = next;
           break;
         }
-        case "speech": {
-          lipSyncEngine.setSpeaking(Boolean(msg.speaking), msg.amplitude);
-          if (msg.cues && typeof msg.cues.energy === "number") {
-            gestureEngine.setEnergy(msg.cues.energy);
-          }
-          if (msg.speaking) avatarMode = "speaking";
-          else if (avatarMode === "speaking") avatarMode = "listening";
+        case "prepare": {
+          lipSyncEngine.prepare(msg);
+          if (msg.energy) gestureEngine.setEnergy(msg.energy);
           break;
         }
-        case "viseme": {
-          lipSyncEngine.setTimeline(msg.timeline || []);
-          if (msg.cues && typeof msg.cues.energy === "number") {
-            gestureEngine.setEnergy(msg.cues.energy);
-          }
+        case "start": {
+          lipSyncEngine.start(msg);
+          if (msg.energy) gestureEngine.setEnergy(msg.energy);
+          avatarMode = "speaking";
+          break;
+        }
+        case "anchor": {
+          lipSyncEngine.anchor(msg.positionMs);
+          break;
+        }
+        case "stop": {
+          lipSyncEngine.stop(false);
+          if (avatarMode === "speaking") avatarMode = "listening";
+          break;
+        }
+        case "barge_in": {
+          lipSyncEngine.stop(true);
+          avatarMode = "urgent";
+          setTimeout(() => { if (avatarMode === "urgent") avatarMode = "listening"; }, 550);
           break;
         }
         case "emotion": {
@@ -236,7 +253,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           break;
         }
         case "gesture": {
-          gestureEngine.trigger(msg.name);
+          gestureEngine.trigger(msg.name, msg.intensity || 1.0);
           break;
         }
         default:
@@ -274,8 +291,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
         }
       },
       setExpression: (name, value) => lipSyncEngine.setExpression(name, value),
-      setLipSyncAmplitude: (amp) => lipSyncEngine.setAmplitude(amp),
-      setTalkingState: (talking) => dispatch({ type: "speech", speaking: talking }),
+      setTalkingState: (talking) => dispatch({ type: talking ? "start" : "stop" }),
       setEmotion: (emotion, weight) => dispatch({ type: "emotion", name: emotion, weight }),
       resetCamera() {
         if (currentVrm) frameCameraFullBody(currentVrm);
@@ -300,8 +316,9 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           t,
           mode: avatarMode,
           exprTarget: lipSyncEngine.exprTarget,
+          hasBlinkLR: lipSyncEngine.getHasBlinkLR(),
         });
-        gestureEngine.update({
+        const gRes = gestureEngine.update({
           dt,
           t,
           mode: avatarMode,
@@ -310,6 +327,10 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           exprTarget: lipSyncEngine.exprTarget,
         });
         lipSyncEngine.update({ vrm: currentVrm, dt, t });
+        avatarStage.update({
+          hipsOffsetX: idle.hipsOffsetX || 0,
+          heightOffset: (gRes && gRes.hipsYOffset) || 0,
+        });
         currentVrm.update(dt);
       }
 

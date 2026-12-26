@@ -1,42 +1,19 @@
 import axios from "axios";
-import Constants from "expo-constants";
+import {
+  API_BASE_URL,
+  ENV_MODE,
+  HEALTH_URL,
+  LIVE_VOICE_WS_URL,
+  WS_BASE_URL,
+  buildWsUrl,
+} from "../../config/apiConfig";
+import { createStepTimer } from "../../utils/stepTimer";
+import { isAiCloudEndpoint, isOfflineOnlySync } from "../offline/offlineModeStore";
+import { recordBlockedCloudCall } from "../offline/localTelemetry";
 
-const DEV_BACKEND_PORT = 5000;
+export { API_BASE_URL, WS_BASE_URL, LIVE_VOICE_WS_URL, HEALTH_URL };
 
-/**
- * Resolves the backend base URL:
- * - In __DEV__: extracts the dev machine IP from Expo's hostUri / debuggerHost
- *   so USB tethering or Wi-Fi IP changes never require editing .env.
- * - Fallback & production: uses EXPO_PUBLIC_API_URL.
- */
-const resolveApiBaseUrl = () => {
-  const envUrl = (process.env.EXPO_PUBLIC_API_URL || "").trim().replace(/\/+$/, "");
-
-  if (typeof __DEV__ !== "undefined" && __DEV__) {
-    const rawHost =
-      Constants.expoConfig?.hostUri ||
-      Constants.manifest2?.extra?.expoGo?.debuggerHost ||
-      "";
-    const ip = String(rawHost).split(":")[0].trim();
-    if (ip) {
-      return `http://${ip}:${DEV_BACKEND_PORT}`;
-    }
-  }
-
-  return envUrl || `http://localhost:${DEV_BACKEND_PORT}`;
-};
-
-export const API_BASE_URL = resolveApiBaseUrl();
-
-export const WS_BASE_URL = API_BASE_URL.replace(/^https:\/\//i, "wss://").replace(
-  /^http:\/\//i,
-  "ws://"
-);
-
-export const getWebSocketUrl = (path = "/ws/live-voice") => {
-  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  return `${WS_BASE_URL}${normalizedPath}`;
-};
+export const getWebSocketUrl = (path = "/ws/live-voice") => buildWsUrl(path);
 
 const client = axios.create({
   baseURL: API_BASE_URL,
@@ -51,6 +28,13 @@ export const setAuthToken = (token) => {
 };
 
 client.interceptors.request.use((config) => {
+  const reqUrl = String(config?.url || "");
+  if (isOfflineOnlySync() && isAiCloudEndpoint(reqUrl)) {
+    recordBlockedCloudCall(reqUrl);
+    const err = new Error("Local AI Companion mode active — cloud AI call blocked (login & app features stay active).");
+    err.code = "OFFLINE_ONLY_BLOCKED";
+    return Promise.reject(err);
+  }
   if (currentAuthToken) {
     config.headers = config.headers || {};
     config.headers.Authorization = `Bearer ${currentAuthToken}`;
@@ -58,10 +42,19 @@ client.interceptors.request.use((config) => {
   return config;
 });
 
-const extractErrorMessage = (error) =>
-  error?.response?.data?.error ||
-  error?.message ||
-  "Network request failed. Please try again.";
+const extractErrorMessage = (error) => {
+  if (error?.response?.data?.error) return error.response.data.error;
+  if (error?.code === "OFFLINE_ONLY_BLOCKED") return error.message;
+  if (error?.code === "ECONNABORTED" || /timeout/i.test(error?.message || "")) {
+    return ENV_MODE === "development"
+      ? `Local backend timeout (${API_BASE_URL}). Check that your PC server is running on port 5000.`
+      : "FlowOS server is waking up — please try again in a few seconds.";
+  }
+  if (/network error/i.test(error?.message || "") || error?.code === "ERR_NETWORK") {
+    return `Cannot reach ${API_BASE_URL}. Check Wi-Fi, firewall, or restart Expo with -c after changing .env.`;
+  }
+  return error?.message || "Network request failed. Please try again.";
+};
 
 // --- Auth & Profile API ---
 export const authSignup = async ({ name, email, password }) => {
@@ -224,21 +217,34 @@ export const clearChatMemories = async () => {
 };
 
 export const narrateActionOutcome = async ({ code, ok, context = {}, userTranscript = "" }) => {
+  const timer = createStepTimer("narrate-client");
   try {
-    const { data } = await client.post(
+    const resp = await client.post(
       "/api/assistant/narrate",
       { code, ok, context, userTranscript },
       { timeout: 10000 }
     );
+    const httpFetchMs = timer.mark().dt;
+    const data = resp?.data || {};
     const message = data?.message || data?.text || "";
+    const jsonParseMs = timer.mark().dt;
+    const resBytes = data?.audioBase64 ? Math.round((data.audioBase64.length * 3) / 4) : 0;
+    console.log(
+      `[narrate:client] code=${code} http_fetch_ms=${httpFetchMs} json_parse_ms=${jsonParseMs} res_bytes=${resBytes} ${timer.mark().fmt}`
+    );
     return {
       ok: Boolean(data?.ok),
       message,
       text: message,
       audioBase64: data?.audioBase64 || null,
       mimeType: data?.mimeType || (data?.audioBase64 ? "audio/mpeg" : null),
+      lipSync: data?.lipSync || null,
+      httpFetchMs,
+      jsonParseMs,
+      resBytes,
     };
-  } catch {
+  } catch (err) {
+    console.warn(`[narrate:client] fail code=${code} err=${err?.message} ${timer.mark().fmt}`);
     return { ok: false, message: "", text: "", audioBase64: null, mimeType: null, reason: "network_error" };
   }
 };

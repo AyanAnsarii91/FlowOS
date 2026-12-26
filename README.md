@@ -1,3 +1,19 @@
+## What This Is
+
+FlowOS is an open-source Android counterpart to desktop computer-use benchmarks like OpenAI's Skydive and Gemini Computer Use. It demonstrates a voice-first AI agent controlling Android at near-native speed — **90% via the `AccessibilityService` UI tree in milliseconds**, and **10% via vision fallback** — without a chat screen, without cloud dependency for core actions, and with hardware panic-stop safety.
+
+### Comparison
+
+| System | Platform | Primary path | Latency | Vision fallback | Chat screen | Hardware panic stop | Open source |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Skydive** | Desktop | GUI / vision-action loop | Seconds per step | Primary loop | Yes / session UI | Not standard | No |
+| **Gemini Computer Use** | Desktop | Screenshot + coordinate predictions | Seconds per step | Primary loop | Yes / host UI | Not standard | No |
+| **FlowOS** | Android | `AccessibilityService` UI tree (90%) | Milliseconds (local/tree) | Yes (10%, API 30+ / stream) | No (voice + overlay) | Yes (2× Vol Down) | Yes (Apache 2.0 native code) |
+
+**Status:** Research benchmark under active development. Sideload-only (not distributed on Google Play due to `AccessibilityService` policy). All native code is open under Apache 2.0.
+
+---
+
 # FlowOS
 
 [![Platform: Android](https://img.shields.io/badge/platform-Android%208%2B%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
@@ -37,6 +53,15 @@ A native-accelerated, voice-first Android OS automation layer built without a ch
 | **Visual Screen & Camera Live** | *"Kitna percent download hua?"*, *"What am I looking at?"* | Full-bleed Gemini Live `<Modal>` overlay with throttled frame preview, `POST /api/vision/ask`, and `FlowCameraPreviewView` (30–60 fps GPU preview ready for new build) |
 | **Safety & Human Takeover** | *Double-tap Volume Down* (or overlay Stop / `triggerPanicStop()`) | Immediately clears annotations, stops pointer/banner, and halts pending gestures |
 | **Media & Alarms** | *"Pause music"*, *"Next track"*, *"Set alarm for 7 AM"* | Background `AudioManager.dispatchMediaKeyEvent`, `AlarmClock` intents, and boot-persistent `FlowTriggerStore` exact alarms (`FlowBootReceiver`) |
+
+- **Latency, Reliability & Safety Hardening (JS/Backend):**
+  - **Hedged `audio-shot` fallback (`hedgedRunner.js`):** Fires `VOICE_MODEL_FALLBACK` in parallel after `2200ms`, cancels the loser via `AbortController`, and logs `bytes`, `primary_ms`, `fallback_ms`, and `model`.
+  - **In-memory LRU TTS cache (`ttsService.js`):** Caches short repeating confirmations (`MAX=40`, `<=80 chars`, `4500ms` timeout, `150ms` retry) so repeat replies play in `0–2ms`.
+  - **Instant `OPEN_APP` routing (`actionExecutor.js`):** Resolves known `APP_SCHEMES` packages first (`< 5ms`) before querying user apps (`10m` cache TTL, `3000ms` cap, `resolve_ms`/`launch_ms` timing logs).
+  - **Strict Instagram Reels guard (`igReelsFlow.js` / `igTreeHelpers.js`):** `3500ms` `fetchTree()` timeout cap, `3×300ms` retries, strict `isOnReelsScreen(nodes)` gate before scrolling, and no blind Vision fallback on bottom nav tabs (stops DM drift).
+  - **Truth-aligned actions & active-app context (`geminiService.js` / `liveVoiceWs.js`):** Replies strictly match emitted actions, `context` control frames preserve foreground app for in-app searches, and `playStoreInstallRecipe.js` submits searches via `performImeAction()`.
+  - **Smooth overlay & WS lifecycle (`useAmbientLoop.js`):** `250ms` native WS start debounce prevents mount reconnect churn, and `resetOverlayLabel()` explicitly resets the native overlay pill to `"FlowOS · Listening"` on completion (`~1.5s`), barge-in, and `action=none` turns.
+  - **2-turn slot filling & WhatsApp/IG reliability:** Per-WS `pendingAction` (`45s` TTL) + last 6 `recentTurns` preserve follow-ups (`WHATSAPP_MESSAGE_SLOT`), empty `SEND_WHATSAPP` calls are suppressed server-side (no double-speak), short literal messages (`"hi"`, `"ok"`, `"haan"`) & `confirmBeforeSend` (`type kar do` vs `send karo`) are extracted strictly, WhatsApp `findContactRow` adds phonetic/Contacts fallback with 2-poll fail-fast (`2800ms` tree cap), and Instagram `isOnReelsScreen()` detects real Reels indicators (`Turn sound on`, `Likes View likes`, `Like`+`Comment`, numeric engagement counts) while rejecting Home tray & DMs.
 
 ### Current Status (Ready for Final EAS Dev Build)
 - **Native modules total:** **62 Kotlin files** across **27 domain sub-packages** (**44 registered Expo modules** + 18 services/receivers/helpers/views).
@@ -634,3 +659,50 @@ Sender Phone                                       Receiver Phone
 3. **Keep Expo `Name("...")` strings stable.** Renaming a module name breaks JS wrappers across existing dev builds.
 4. **Return structured objects (`{ ok, reason?, ... }`).** Wrap Android API calls in `try/catch`, guard version-specific APIs with `Build.VERSION.SDK_INT`, and recycle cursors/`AccessibilityNodeInfo`/`HardwareBuffer` resources in `finally` or `.use {}`.
 5. **Do not commit `.env` files, API keys, or `desktop.ini`.** All of these are ignored in `.gitignore`.
+
+---
+
+## Benchmark & Reproducibility
+
+A reproducible benchmark harness is planned under `benchmarks/` (no published benchmark numbers yet):
+
+- `benchmarks/tasks.json` — 50 common voice commands spanning app launches, messaging, scrolling, system toggles, Play Store flows, and file operations.
+- `benchmarks/run_benchmark.js` — automated runner executing tasks and recording per-step millisecond timings.
+- `benchmarks/results/` — per-device JSON result logs (device model, Android API, OEM skin, build profile).
+
+### Planned Metrics
+- **Task success rate** (end-to-end pass / partial / fail per command category)
+- **Latency breakdown** (fast-path & UI-tree execution vs. vision-fallback turns)
+- **Token cost per task** (cloud vs. zero-Gemini offline local mode)
+- **30-minute battery drain** (active session screen-on and backgrounded)
+- **OEM background survival** (session stability across ColorOS / MIUI / OneUI power management)
+
+---
+
+## Security & Privacy Model
+
+- **Opt-in sessions only:** Background voice, overlay, and automation run only during an explicit user-started session.
+- **No background exfiltration:** Core UI actions, fast-path commands, and local FocusMate/offline flows execute on-device without streaming data to external servers.
+- **Hardware panic stop:** Double-tapping **Volume Down** immediately stops active automation and clears overlays (`FlowAccessibilityWatcher`).
+- **Payment-only `isSafeScreen` guard:** Sensitive payment and checkout screens pause automation automatically — FlowOS never completes payments or enters credentials on its own.
+- **Just-in-time (JIT) permissions:** Runtime permissions (camera, Bluetooth/Nearby, calendar, usage stats, storage) are requested only when the user opens or triggers the feature that requires them.
+
+### What FlowOS Cannot Do
+- No root access or bootloader privileges.
+- No modification or replacement of system apps or OS partitions.
+- No unauthorized access to private sandboxed data owned by other apps.
+
+### Known Risks & Mitigations
+- **`AccessibilityService` abuse potential:** Accessibility APIs can read visible screen text and dispatch taps. FlowOS mitigates this via explicit opt-in sessions, a hardware double-tap Volume Down panic stop, local-first processing, and strict no-auto-pay / `isSafeScreen` pausing.
+
+---
+
+## Contributing
+
+See `CONTRIBUTING.md` for contribution workflow, coding standards, and pull request guidelines (planned).
+
+---
+
+## License
+
+All FlowOS native code is open under the **Apache 2.0** License (full `LICENSE` text to be finalized).

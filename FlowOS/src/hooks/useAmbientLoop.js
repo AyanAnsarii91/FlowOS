@@ -2,19 +2,20 @@ import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import { useSessionStore } from "../store/useSessionStore";
 import { useAuthStore } from "../store/useAuthStore";
-import { API_BASE_URL, narrateActionOutcome } from "../services/ai/apiClient";
+import { API_BASE_URL } from "../config/apiConfig";
 import { executeDeviceAction, setPendingAction } from "../services/actions/actionExecutor";
 import { matchLocalFastPath } from "../services/actions/localFastPath";
 import { clearPendingInstall, getPendingInstall } from "../services/actions/recipes/playstore";
 import { addPackageInstalledListener } from "../services/native/system/accessibilityService";
 import { abandonDuckFocus, requestDuckFocus } from "../services/native/voice/audioFocusService";
+import { emitHudUpdate } from "../services/hudBridge";
+import { handleVisionAnswerAudio, speakActionOutcome } from "./ambientOutcomeAudio";
 import { useSessionSensors } from "./useSessionSensors";
+import { useDeviceContextSync } from "./useDeviceContextSync";
 import {
   addVoiceListener,
   isNativeVoiceAvailable,
-  speakFallback,
   startVoiceService,
-  stopNativeSpeech,
   stopVoiceService,
 } from "../services/native/voice/voiceService";
 import {
@@ -24,8 +25,11 @@ import {
   startChunkRecording,
   stopChunkRecording,
 } from "../services/audio/audioService";
-import { emitExternalSpeechState, speakReply } from "../services/audio/speechService";
-import { buildVisemeTimeline, inferGestureAndEmotion } from "../avatar/engine/visemeScheduler";
+import { emitExternalSpeechState } from "../services/audio/speechService";
+import { buildAccurateVisemeTimeline } from "../avatar/engine/visemeEngine";
+import { inferGestureAndEmotion } from "../avatar/engine/visemeScheduler";
+import { isOfflineOnlySync } from "../services/offline/offlineModeStore";
+import { recordBlockedCloudCall } from "../services/offline/localTelemetry";
 
 const POLL_MS = 100;
 const SPEECH_ONSET_DB = -34;
@@ -36,48 +40,6 @@ const MIN_PEAK_DB = -24;
 const MAX_CHUNK_MS = 8000;
 const IDLE_RECYCLE_MS = 10000;
 const POST_TTS_GUARD_MS = 300;
-
-const speakActionOutcome = async (outcomeOrText, userTranscript = "") => {
-  let spoken = "";
-  let audioBase64 = null;
-  if (outcomeOrText && typeof outcomeOrText === "object" && outcomeOrText.code) {
-    const narrated = await narrateActionOutcome({
-      code: outcomeOrText.code,
-      ok: Boolean(outcomeOrText.ok),
-      context: outcomeOrText.context || {},
-      userTranscript,
-    });
-    spoken = narrated?.message || narrated?.text || outcomeOrText.message || outcomeOrText.code;
-    audioBase64 = narrated?.audioBase64 || null;
-  } else if (typeof outcomeOrText === "string") {
-    spoken = outcomeOrText;
-  }
-  if (!spoken) return;
-
-  if (audioBase64) {
-    try {
-      try { await stopNativeSpeech(); } catch { /* safe ignore */ }
-      try { await requestDuckFocus(); } catch { /* safe ignore */ }
-      await speakReply(spoken, {
-        audioBase64,
-        onStart: () => useSessionStore.setState({ isSpeaking: true, orbState: "speaking" }),
-        onDone: () => {
-          const activeNow = useSessionStore.getState().isActive;
-          useSessionStore.setState({ isSpeaking: false, orbState: activeNow ? "listening" : "idle" });
-        },
-      });
-      console.log(`[FlowVoice] action outcome (TTS played): ${spoken}`);
-      return;
-    } catch (err) {
-      console.warn("[FlowVoice] action outcome TTS playback error:", err?.message || String(err));
-    } finally {
-      try { await abandonDuckFocus(); } catch { /* safe ignore */ }
-    }
-  }
-
-  console.warn("[FlowVoice] action outcome (neural TTS unavailable, local TTS paused):", spoken);
-  // TODO: re-enable local TTS later (speakFallback)
-};
 
 /**
  * Unified ambient voice loop:
@@ -103,18 +65,21 @@ export const useAmbientLoop = ({
   const appStateRef = useRef(AppState.currentState);
   const peakDbRef = useRef(-Infinity);
   const isRecordingRef = useRef(false);
+  const nativeRunningRef = useRef(false);
   onChunkRef.current = onChunkReady;
   isAwakeRef.current = isAwake;
 
   const useNative = isNativeVoiceAvailable();
   useSessionSensors(isActive);
+  useDeviceContextSync(isActive);
 
   // Monitor AppState + 3s heartbeat while active
   useEffect(() => {
     const sub = AppState.addEventListener("change", (nextState) => {
       const prev = appStateRef.current;
       appStateRef.current = nextState;
-      console.log(`[ambient] AppState: ${prev} → ${nextState} | active=${isActive} | native=${useNative}`);
+      const micState = useNative ? (nativeRunningRef.current ? "listening" : "stopped") : (isRecordingRef.current ? "recording" : "idle");
+      console.log(`[mic] state=${micState} reason=app_state_${prev}_to_${nextState} active=${isActive} native=${useNative}`);
     });
     if (!isActive || useNative) return () => sub.remove();
 
@@ -130,6 +95,12 @@ export const useAmbientLoop = ({
   // Native Foreground Service path (survives backgrounding & lock screen)
   useEffect(() => {
     if (!useNative || !isActive) return undefined;
+    if (isOfflineOnlySync()) {
+      recordBlockedCloudCall("FlowVoiceService_WS");
+      setRecordingState(false);
+      emitHudUpdate({ ephemeralAction: "OFFLINE · Zero Gemini" });
+      return undefined;
+    }
 
     const token = useAuthStore.getState().token || "";
     const durationSec = useSessionStore.getState().sessionDuration || 1800;
@@ -143,7 +114,14 @@ export const useAmbientLoop = ({
     let lastActionAt = 0;
     let lastActionRequestId = null;
 
-    const stopNativeSpeaking = () => {
+    const resetOverlayLabel = () => {
+      if (useSessionStore.getState().ephemeralAction) {
+        useSessionStore.setState({ ephemeralAction: null });
+      }
+      emitHudUpdate({ ephemeralAction: null, orbState: useSessionStore.getState().isActive ? "listening" : "idle" });
+    };
+
+    const stopNativeSpeaking = (isBargeIn = false) => {
       if (replySpeakTimer) {
         clearTimeout(replySpeakTimer);
         replySpeakTimer = null;
@@ -151,40 +129,64 @@ export const useAmbientLoop = ({
       pendingReplyMeta = null;
       const activeNow = useSessionStore.getState().isActive;
       useSessionStore.setState({ isSpeaking: false, orbState: activeNow ? "listening" : "idle" });
-      emitExternalSpeechState({ isSpeaking: false, amplitude: 0 });
+      emitExternalSpeechState(
+        isBargeIn
+          ? { phase: "barge_in", isSpeaking: false, amplitude: 0 }
+          : { isSpeaking: false, amplitude: 0 }
+      );
       try { abandonDuckFocus().catch(() => {}); } catch { /* safe ignore */ }
     };
 
     const startNativeSpeaking = (meta, overrideDurationMs = 0) => {
       if (replySpeakTimer) clearTimeout(replySpeakTimer);
       try { requestDuckFocus().catch(() => {}); } catch { /* safe ignore */ }
-      const { timeline, durationMs, cues } = buildVisemeTimeline(meta?.text || "");
+      const built = buildAccurateVisemeTimeline({
+        text: meta?.text || "",
+        durationMs: overrideDurationMs > 0 ? overrideDurationMs : 0,
+      });
       const { gesture, emotion } = inferGestureAndEmotion({
         text: meta?.text || "",
         action: meta?.action || null,
         emotion: meta?.emotion || "neutral",
         avatarAction: meta?.avatarAction || "none",
       });
-      const finalMs = overrideDurationMs > 0 ? overrideDurationMs + 300 : durationMs;
+      const finalMs = overrideDurationMs > 0 ? overrideDurationMs + 250 : built.durationMs;
       useSessionStore.setState({ isSpeaking: true, orbState: "speaking" });
       emitExternalSpeechState({
-        isSpeaking: true,
-        amplitude: 0.55,
-        timeline,
-        cues,
+        phase: "prepare",
+        timeline: built.timeline,
+        durationMs: finalMs,
+        source: built.source,
+        mood: emotion,
+        energy: built.cues?.hasExclamation ? 1.18 : 1.0,
         gesture,
         emotion,
+      });
+      emitExternalSpeechState({
+        isSpeaking: true,
+        positionMs: 0,
+        timeline: built.timeline,
         durationMs: finalMs,
+        source: built.source,
+        mood: emotion,
+        energy: built.cues?.hasExclamation ? 1.18 : 1.0,
+        gesture,
+        emotion,
       });
       replySpeakTimer = setTimeout(() => {
         replySpeakTimer = null;
-        stopNativeSpeaking();
+        stopNativeSpeaking(false);
       }, finalMs);
     };
 
+    let startTimer = null;
+    let started = false;
     enableSessionMicRouting();
-    startVoiceService({ serverUrl: API_BASE_URL, token, sessionDurationMs: durationSec * 1000 });
-    setRecordingState(true);
+    startTimer = setTimeout(() => {
+      started = true;
+      startVoiceService({ serverUrl: API_BASE_URL, token, sessionDurationMs: durationSec * 1000 });
+      setRecordingState(true);
+    }, 250);
 
     const subs = [
       addVoiceListener("onTranscript", (e) => {
@@ -198,11 +200,12 @@ export const useAmbientLoop = ({
             lastFastPathType = fastAction.type;
             lastFastPathAt = t0;
             useSessionStore.setState({ ephemeralAction: `${fastAction.type} ${val}`.trim() });
+            emitHudUpdate({ ephemeralAction: `${fastAction.type} ${val}`.trim() });
             setTimeout(() => {
               if (useSessionStore.getState().ephemeralAction === `${fastAction.type} ${val}`.trim()) {
-                useSessionStore.setState({ ephemeralAction: null });
+                resetOverlayLabel();
               }
-            }, 2500);
+            }, 1800);
             executeDeviceAction(fastAction).then((res) => {
               console.log(`[fast-path] action=${fastAction.type} val=${val} ms=${Date.now() - t0}`);
               if (res?.ok === false && res?.code) {
@@ -246,13 +249,20 @@ export const useAmbientLoop = ({
       }),
       addVoiceListener("onBargeIn", () => {
         console.log("[FlowVoice] barge-in detected");
-        stopNativeSpeaking();
+        stopNativeSpeaking(true);
+        resetOverlayLabel();
       }),
-      addVoiceListener("onServiceState", (e) => setRecordingState(Boolean(e?.running))),
+      addVoiceListener("onServiceState", (e) => {
+        const running = Boolean(e?.running);
+        nativeRunningRef.current = running;
+        console.log(`[mic] state=${running ? "listening" : "stopped"} reason=native_service_state wsError=${e?.wsError || "none"}`);
+        setRecordingState(running);
+      }),
       addVoiceListener("onAction", async (e) => {
         const rawType = String(e?.type ?? "").trim();
         const lowerType = rawType.toLowerCase();
         if (!lowerType || lowerType === "none" || lowerType === "null" || lowerType === "undefined" || lowerType === "noop") {
+          resetOverlayLabel();
           return;
         }
         const upperType = rawType.toUpperCase();
@@ -274,31 +284,37 @@ export const useAmbientLoop = ({
         lastActionKey = actionKey;
         lastActionAt = nowTs;
         if (reqId != null) lastActionRequestId = reqId;
+        const actionLabel = rawType.replace(/_/g, " ");
         try {
           const actionStart = Date.now();
-          useSessionStore.setState({ ephemeralAction: rawType.replace(/_/g, " ") });
-          setTimeout(() => {
-            if (useSessionStore.getState().ephemeralAction === rawType.replace(/_/g, " ")) {
-              useSessionStore.setState({ ephemeralAction: null });
-            }
-          }, 3500);
+          useSessionStore.setState({ ephemeralAction: actionLabel });
+          emitHudUpdate({ ephemeralAction: actionLabel });
           const payload = typeof e?.payload === "string" ? JSON.parse(e.payload) : e?.payload || {};
           const execStart = Date.now();
           const res = await executeDeviceAction({ type: rawType, payload });
           const execMs = Date.now() - execStart;
           let narrateMs = "skip";
-          if (res?.ok === false || res?.waitingForConfirm === true) {
+          let visionExtra = "";
+          if (res?.isVisionAnswer) {
+            const vRes = await handleVisionAnswerAudio(res, lastUserTranscript);
+            narrateMs = vRes.narrateMs;
+            visionExtra = vRes.visionExtra;
+          } else if (res?.ok === false || res?.waitingForConfirm === true || res?.narrate === true) {
             const narrStart = Date.now();
             if (res?.code) await speakActionOutcome(res, lastUserTranscript);
             else if (res?.message) await speakActionOutcome(res.message, lastUserTranscript);
             narrateMs = Date.now() - narrStart;
           }
           console.log(
-            `[action:timing] type=${upperType} reqId=${reqId ?? "none"} exec_ms=${execMs} narrate_ms=${narrateMs} total_ms=${Date.now() - actionStart}`
+            `[action:timing] type=${upperType} reqId=${reqId ?? "none"} exec_ms=${execMs} narrate_ms=${narrateMs}${visionExtra} total_ms=${Date.now() - actionStart}`
           );
         } catch (err) {
           console.warn("[FlowVoice] action dispatch error:", err?.message);
           speakActionOutcome("Action complete nahi ho paya.");
+        } finally {
+          setTimeout(() => {
+            resetOverlayLabel();
+          }, 1500);
         }
       }),
     ];
@@ -314,10 +330,11 @@ export const useAmbientLoop = ({
     });
 
     return () => {
+      if (startTimer) clearTimeout(startTimer);
       stopNativeSpeaking();
       subs.forEach((s) => s?.remove?.());
       unsubInstall?.();
-      stopVoiceService();
+      if (started) stopVoiceService();
       disableSessionMicRouting();
       setRecordingState(false);
     };

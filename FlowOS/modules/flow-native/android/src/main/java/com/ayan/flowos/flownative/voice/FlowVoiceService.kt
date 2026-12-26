@@ -14,7 +14,9 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.audiofx.Visualizer
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Base64
 import androidx.core.app.NotificationCompat
@@ -41,8 +43,12 @@ class FlowVoiceService : Service() {
   private var webSocket: WebSocket? = null
   private var httpClient: OkHttpClient? = null
   private var recordingThread: Thread? = null
+  private val wsHandler = Handler(Looper.getMainLooper())
+  private var wsReconnectRunnable: Runnable? = null
+  private var wsReconnectDelayMs: Long = 2000L
 
   @Volatile private var running = false
+  @Volatile private var explicitStop = false
   @Volatile private var isPlayingReply = false
   private var serverUrl: String = ""
   private var authToken: String = ""
@@ -52,9 +58,12 @@ class FlowVoiceService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_PAUSE) {
+      explicitStop = true
       stopSelf()
       return START_NOT_STICKY
     }
+    explicitStop = false
+    wsReconnectDelayMs = 2000L
 
     serverUrl = intent?.getStringExtra(EXTRA_SERVER_URL).orEmpty()
     authToken = intent?.getStringExtra(EXTRA_TOKEN).orEmpty()
@@ -73,9 +82,12 @@ class FlowVoiceService : Service() {
   }
 
   override fun onDestroy() {
+    explicitStop = true
     running = false
     isRunning = false
     activeInstance = null
+    wsReconnectRunnable?.let { wsHandler.removeCallbacks(it) }
+    wsReconnectRunnable = null
     stopReplyPlayback()
     try { audioRecord?.stop() } catch (_: Throwable) {}
     try { audioRecord?.release() } catch (_: Throwable) {}
@@ -155,13 +167,40 @@ class FlowVoiceService : Service() {
     val request = Request.Builder().url(url).build()
 
     webSocket = httpClient?.newWebSocket(request, object : WebSocketListener() {
+      override fun onOpen(webSocket: WebSocket, response: Response) {
+        wsReconnectDelayMs = 2000L
+        eventCallback?.invoke("onServiceState", mapOf("running" to running, "wsConnected" to true))
+      }
       override fun onMessage(webSocket: WebSocket, text: String) {
         handleServerMessage(text)
       }
+      override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        if (!explicitStop && running && System.currentTimeMillis() < sessionEndAtMs) {
+          scheduleWsReconnect()
+        }
+      }
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
         eventCallback?.invoke("onServiceState", mapOf("running" to running, "wsError" to (t.message ?: "ws_error")))
+        if (!explicitStop && running && System.currentTimeMillis() < sessionEndAtMs) {
+          scheduleWsReconnect()
+        }
       }
     })
+  }
+
+  private fun scheduleWsReconnect() {
+    if (explicitStop || !running || System.currentTimeMillis() >= sessionEndAtMs) return
+    wsReconnectRunnable?.let { wsHandler.removeCallbacks(it) }
+    val delay = wsReconnectDelayMs
+    wsReconnectDelayMs = (wsReconnectDelayMs * 2L).coerceAtMost(15000L)
+    val task = Runnable {
+      if (!explicitStop && running && System.currentTimeMillis() < sessionEndAtMs) {
+        try { webSocket?.cancel() } catch (_: Throwable) {}
+        connectWebSocket()
+      }
+    }
+    wsReconnectRunnable = task
+    wsHandler.postDelayed(task, delay)
   }
 
   private fun handleServerMessage(raw: String) {

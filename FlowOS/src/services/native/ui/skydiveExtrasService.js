@@ -103,10 +103,20 @@ export const addOverlayStopListener = (callback) => {
 };
 
 // --- Live Screen Snapshot (Vision Fallback) ---
+export const hasScreenshotToFile = Boolean(ScreenshotNative?.captureScreenToFile);
+
 export const captureScreenBase64 = ({ quality = 60, maxWidth = 720 } = {}) =>
   ScreenshotNative?.captureScreenBase64
     ? safeCall(
         () => ScreenshotNative.captureScreenBase64(Number(quality), Number(maxWidth)),
+        { ok: false, reason: "error" }
+      )
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+export const captureScreenToFile = ({ quality = 82, maxWidth = 1080 } = {}) =>
+  ScreenshotNative?.captureScreenToFile
+    ? safeCall(
+        () => ScreenshotNative.captureScreenToFile(Number(quality), Number(maxWidth)),
         { ok: false, reason: "error" }
       )
     : Promise.resolve({ ok: false, reason: "native_unavailable" });

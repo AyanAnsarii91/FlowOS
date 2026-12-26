@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "main": "index.js",
   "dependencies": {
+    "@dr.pogodin/react-native-fs": "^2.42.0",
+    "@kesha-antonov/react-native-background-downloader": "^4.8.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-navigation/native": "^7.5.5",
     "@react-navigation/native-stack": "^7.22.0",
@@ -58,6 +60,7 @@
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
+    "react-native-sherpa-onnx": "^0.4.4",
     "react-native-svg": "15.16.0",
     "react-native-webview": "14.0.1",
     "react-native-worklets": "0.13.3",

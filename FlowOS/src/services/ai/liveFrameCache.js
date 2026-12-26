@@ -1,9 +1,15 @@
 const FRAME_TTL_MS = 5000;
 const PREVIEW_MIN_INTERVAL_MS = 900;
 const PROACTIVE_CUE_COOLDOWN_MS = 12000;
+const BLANK_FRAME_BYTES_HEURISTIC = 2500; // Calibrate via [vision] frame_bytes logs on device
 
 let latestScreenFrame = null;
 let latestCameraFrame = null;
+let screenShareActiveFlag = false;
+let screenShareModeFlag = "none";
+let cameraActiveFlag = false;
+let cameraFacingFlag = "back";
+let activeSourceFlag = "none";
 let lastCueSig = "";
 let lastCueAt = 0;
 let lastNotifyAt = 0;
@@ -17,6 +23,8 @@ const computeSimpleSig = (source, base64, width, height) => {
   return `${source}:${width}x${height}:${len}:${head}:${mid}`;
 };
 
+const estimateBytes = (base64) => (base64 ? Math.round((base64.length * 3) / 4) : 0);
+
 const notifyPreviewListeners = (entry) => {
   if (!frameListeners.size) return;
   frameListeners.forEach((cb) => {
@@ -24,24 +32,66 @@ const notifyPreviewListeners = (entry) => {
   });
 };
 
-export const setLiveFrame = ({ source, base64, width = 0, height = 0, facing = null }) => {
+const recomputeActiveSource = () => {
+  if (cameraActiveFlag) activeSourceFlag = "camera";
+  else if (screenShareActiveFlag) activeSourceFlag = "screen";
+  else activeSourceFlag = "none";
+};
+
+export const setCameraState = (active, facing = null) => {
+  const next = Boolean(active);
+  cameraActiveFlag = next;
+  if (facing === "front" || facing === "back") cameraFacingFlag = facing;
+  recomputeActiveSource();
+  if (!next) {
+    latestCameraFrame = null;
+    lastNotifiedSig = "";
+    lastNotifyAt = 0;
+    notifyPreviewListeners(getLatestLiveFrame());
+  }
+};
+
+export const getActiveSource = () => {
+  if (activeSourceFlag === "camera" || activeSourceFlag === "screen") return activeSourceFlag;
+  return null;
+};
+
+export const setScreenShareActive = (active, mode = "entire_screen") => {
+  const next = Boolean(active);
+  screenShareActiveFlag = next;
+  screenShareModeFlag = next ? mode : "none";
+  recomputeActiveSource();
+  if (!next) {
+    latestScreenFrame = null;
+    lastNotifiedSig = "";
+    lastNotifyAt = 0;
+    notifyPreviewListeners(getLatestLiveFrame());
+  }
+};
+
+export const setLiveFrame = ({ source, base64, width = 0, height = 0, facing = null, mode = null }) => {
   if (!base64 || (source !== "screen" && source !== "camera")) return;
   const now = Date.now();
   const prev = source === "screen" ? latestScreenFrame : latestCameraFrame;
   const sig = computeSimpleSig(source, base64, width, height);
 
-  // Skip identical overlapping frames to avoid redundant memory/UI churn.
-  if (prev && prev.sig === sig && now - prev.ts < FRAME_TTL_MS) {
+  // Skip identical overlapping frames without wiping lastGoodFrame or resetting capturedAt.
+  if (prev && prev.sig === sig) {
     prev.ts = now;
     return;
   }
 
+  const bytes = estimateBytes(base64);
   const entry = {
     source,
     base64,
     width: Number(width) || 0,
     height: Number(height) || 0,
     facing: facing || null,
+    mode: mode || (source === "screen" ? (screenShareModeFlag !== "none" ? screenShareModeFlag : "screen") : "camera"),
+    bytes,
+    isBlankOrBlack: bytes > 0 && bytes < BLANK_FRAME_BYTES_HEURISTIC,
+    capturedAt: now,
     ts: now,
     sig,
   };
@@ -64,13 +114,22 @@ export const subscribeLiveFrame = (cb) => {
   };
 };
 
-/** Returns the freshest cached live frame within TTL, or null if stale/empty. */
+/**
+ * Returns the freshest cached live frame.
+ * Retains lastGoodFrame indefinitely while screenShareActiveFlag === true (static screens won't expire!).
+ */
 export const getLatestLiveFrame = (preferredSource = null) => {
   const now = Date.now();
-  const isFresh = (f) => Boolean(f && f.base64 && now - f.ts <= FRAME_TTL_MS);
+  const isFresh = (f) => {
+    if (!f || !f.base64) return false;
+    if (f.source === "screen" && screenShareActiveFlag) return true;
+    if (f.source === "camera" && cameraActiveFlag) return true;
+    return now - f.ts <= FRAME_TTL_MS;
+  };
 
-  if (preferredSource === "camera" && isFresh(latestCameraFrame)) return latestCameraFrame;
-  if (preferredSource === "screen" && isFresh(latestScreenFrame)) return latestScreenFrame;
+  const target = preferredSource || (activeSourceFlag !== "none" ? activeSourceFlag : null);
+  if (target === "camera") return isFresh(latestCameraFrame) ? latestCameraFrame : null;
+  if (target === "screen") return isFresh(latestScreenFrame) ? latestScreenFrame : null;
 
   const screenOk = isFresh(latestScreenFrame);
   const camOk = isFresh(latestCameraFrame);
@@ -80,6 +139,37 @@ export const getLatestLiveFrame = (preferredSource = null) => {
   if (screenOk) return latestScreenFrame;
   if (camOk) return latestCameraFrame;
   return null;
+};
+
+export const getLiveFrameMeta = () => {
+  const target = activeSourceFlag !== "none" ? activeSourceFlag : null;
+  const f = getLatestLiveFrame(target);
+  if (!f) {
+    return {
+      screenShareActive: screenShareActiveFlag,
+      screenShareMode: screenShareModeFlag,
+      cameraActive: cameraActiveFlag,
+      cameraFacing: cameraFacingFlag,
+      activeSource: activeSourceFlag,
+      source: target || "none",
+      facing: cameraActiveFlag ? cameraFacingFlag : null,
+      frameAgeMs: -1,
+      frameBytes: 0,
+      isBlankOrBlack: false,
+    };
+  }
+  return {
+    screenShareActive: screenShareActiveFlag,
+    screenShareMode: screenShareModeFlag !== "none" ? screenShareModeFlag : f.mode,
+    cameraActive: cameraActiveFlag,
+    cameraFacing: cameraFacingFlag,
+    activeSource: activeSourceFlag,
+    source: f.source,
+    facing: f.facing || (f.source === "camera" ? cameraFacingFlag : null),
+    frameAgeMs: Math.max(0, Date.now() - (f.capturedAt || f.ts)),
+    frameBytes: f.bytes || 0,
+    isBlankOrBlack: Boolean(f.isBlankOrBlack),
+  };
 };
 
 export const clearLiveFrame = (source = null) => {

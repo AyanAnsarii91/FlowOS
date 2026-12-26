@@ -4,8 +4,10 @@ import {
   nativeDelay,
   tapAt,
 } from "../../../native/system/accessibilityService";
+import { performImeAction } from "../../../native/system/skydiveControlService";
 import { isSafeScreen, openUrlWithFallback } from "../../recipeUtils";
 import { locateAndTap } from "../../../ai/visionClient";
+import { createStepTimer } from "../../../../utils/stepTimer";
 
 const PLAY_STORE_PKG = "com.android.vending";
 const MAX_WAIT_POLLS = 8;
@@ -191,18 +193,36 @@ const handleActionButtons = async (nodes, appName, sponsoredBands = []) => {
  */
 export const runPlayStoreRecipe = async (params = {}) => {
   try {
+    const timer = createStepTimer("playstore");
     const appName = String(params.appName || params.query || "").trim();
     if (!appName) return { ok: false, code: "APP_NOT_FOUND", context: { app: "Play Store", appName: "" } };
 
+    // Fast path: if requested app + Install button are ALREADY visible on screen, tap directly (no re-search!)
+    const accessOn = await isAccessibilityEnabled();
+    if (accessOn) {
+      const curNodes = await fetchTree();
+      const checkMs = timer.mark().dt;
+      if (isInPlayStore(curNodes)) {
+        const curText = curNodes.map((n) => norm(nodeLabel(n))).join(" ");
+        const firstTok = norm(appName).split(/\s+/)[0];
+        if (firstTok && curText.includes(firstTok)) {
+          const directCur = await handleActionButtons(curNodes, appName, getSponsoredBands(curNodes));
+          console.log(`[recipe:playstore] check_current_screen_ms=${checkMs} direct_hit=${directCur.done} ${timer.mark().fmt}`);
+          if (directCur.done) return directCur.result;
+        }
+      }
+    }
+
     const encoded = encodeURIComponent(appName);
-    console.log(`[recipe:playstore] Searching "${appName}"`);
+    console.log(`[recipe:playstore] Searching "${appName}" ${timer.mark().fmt}`);
     const opened = await openUrlWithFallback(
       `market://search?q=${encoded}&c=apps`,
       `https://play.google.com/store/search?q=${encoded}&c=apps`
     );
+    console.log(`[recipe:playstore] search_intent_ms=${timer.mark().dt} ok=${opened} total=${timer.elapsed()}ms`);
     if (!opened) return { ok: false, code: "PLAYSTORE_ERROR", context: { app: "Play Store", appName, reason: "launch_failed" } };
 
-    if (!(await isAccessibilityEnabled())) {
+    if (!accessOn) {
       return { ok: false, code: "ACCESSIBILITY_DISABLED", context: { app: "Play Store", appName } };
     }
 
@@ -218,9 +238,16 @@ export const runPlayStoreRecipe = async (params = {}) => {
       console.log(`[recipe:playstore] Skipping ${sponsoredBands.length} sponsored band(s)`);
     }
     const appCard = findMatchingAppCard(nodes, appName, sponsoredBands);
-    if (appCard) {
-      console.log(`[recipe:playstore] Opening non-sponsored result "${nodeLabel(appCard).slice(0, 48)}"`);
-      await tapNode(appCard);
+    if (!appCard && nodes.some(isEditNode)) {
+      console.log("[recipe:playstore] Submitting search input via performImeAction()");
+      await performImeAction();
+      await nativeDelay(1100);
+      nodes = await fetchTree();
+    }
+    const resolvedCard = appCard || findMatchingAppCard(nodes, appName, getSponsoredBands(nodes));
+    if (resolvedCard) {
+      console.log(`[recipe:playstore] Opening non-sponsored result "${nodeLabel(resolvedCard).slice(0, 48)}"`);
+      await tapNode(resolvedCard);
       await nativeDelay(1300);
       for (let i = 0; i < 8; i += 1) {
         nodes = await fetchTree();

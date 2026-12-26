@@ -1,5 +1,7 @@
-import { nativeDelay, scroll } from "../../../native/system/accessibilityService";
+import { Dimensions, PixelRatio } from "react-native";
+import { globalAction, nativeDelay, swipe } from "../../../native/system/accessibilityService";
 import { isSafeScreen } from "../../recipeUtils";
+import { createStepTimer } from "../../../../utils/stepTimer";
 import {
   describeActiveHint,
   ensureInstagramReady,
@@ -18,30 +20,65 @@ let lastLikeAt = 0;
 let lastScrollAt = 0;
 const SCROLL_COOLDOWN_MS = 1200;
 
-const isOnReelsScreen = (nodes = []) =>
-  nodes.some((n) => {
-    const lbl = norm(nodeLabel(n));
-    return (lbl.includes("audio") && lbl.includes("reel")) || lbl.includes("remix this reel");
-  });
-
-const ensureReelsTab = async (nodes) => {
-  if (isOnReelsScreen(nodes)) return true;
-  if (isDmOrInboxScreen(nodes)) {
-    console.warn("[recipe:instagram] ensureReelsTab aborted — currently on DM/Inbox screen");
+const isOnReelsScreen = (nodes = []) => {
+  if (!nodes.length || isDmOrInboxScreen(nodes)) return false;
+  const labels = nodes.map((n) => norm(nodeLabel(n))).filter(Boolean);
+  // Strictly reject Home feed / Stories tray
+  if (labels.some((l) => l.includes("reels tray container") || l.includes("add to story") || l.includes("your story"))) {
     return false;
   }
+  const hasStrongReel = labels.some(
+    (l) =>
+      (l.includes("audio") && l.includes("reel")) ||
+      l.includes("remix this reel") ||
+      l.includes("turn sound on") ||
+      l.includes("turn sound off") ||
+      l.includes("likes view likes") ||
+      l.includes("use audio")
+  );
+  if (hasStrongReel) return true;
+  const hasLike = labels.some((l) => l === "like" || l.includes("unlike") || l.includes("double tap to like"));
+  const hasComment = labels.some((l) => l === "comment" || l.includes("comments"));
+  const hasEngagementCount = labels.some((l) => /^\d+(?:\.\d+)?[kmb]$/.test(l));
+  return hasLike && (hasComment || hasEngagementCount);
+};
+
+const ensureReelsTab = async (nodes, timer, budget) => {
+  if (isOnReelsScreen(nodes)) return { ok: true, nodes };
+  if (isDmOrInboxScreen(nodes)) {
+    // Bounded recovery: press BACK once out of DM/Inbox, re-check tree, then tap Reels tab
+    const recStart = timer.elapsed();
+    console.warn("[recipe:instagram] ensureReelsTab detected DM/Inbox — attempting 1x BACK recovery");
+    await globalAction("BACK");
+    await nativeDelay(500);
+    const recoveredNodes = await fetchTree(1800, { timer, budget, attempt: "back_recovery" });
+    console.log(`[ig:timing] back_recovery_ms=${timer.elapsed() - recStart} onReels=${isOnReelsScreen(recoveredNodes)} inDm=${isDmOrInboxScreen(recoveredNodes)} total=${timer.elapsed()}ms`);
+    if (isOnReelsScreen(recoveredNodes)) return { ok: true, nodes: recoveredNodes };
+    if (isDmOrInboxScreen(recoveredNodes)) return { ok: false, nodes: recoveredNodes, reason: "dm_stuck" };
+    nodes = recoveredNodes;
+  }
   setIgHud("Opening Reels…");
+  const tapStart = timer.elapsed();
   const tapped = await tapByLabelsOrVision(
     nodes,
     REELS_TAB_LABELS,
-    "the Reels tab icon in the bottom Instagram navigation bar",
-    { exactOnly: true, minYRatio: 0.8 }
+    null,
+    { exactOnly: true, minYRatio: 0.82 }
   );
+  console.log(`[ig:timing] tab_tap_ms=${timer.elapsed() - tapStart} ok=${tapped.ok} total=${timer.elapsed()}ms`);
   if (tapped.ok) {
-    await nativeDelay(850);
-    return true;
+    await nativeDelay(600);
+    const recheckStart = timer.elapsed();
+    let verifyNodes = await fetchTree(1800, { timer, budget, attempt: "post_tab" });
+    if (verifyNodes.length === 0) {
+      await nativeDelay(450);
+      verifyNodes = await fetchTree(1800, { timer, budget, attempt: "post_tab_retry" });
+    }
+    const ok = isOnReelsScreen(verifyNodes) && !isDmOrInboxScreen(verifyNodes);
+    console.log(`[ig:timing] post_tab_recheck_ms=${timer.elapsed() - recheckStart} onReels=${isOnReelsScreen(verifyNodes)} inDm=${isDmOrInboxScreen(verifyNodes)} ok=${ok} total=${timer.elapsed()}ms`);
+    return { ok, nodes: verifyNodes };
   }
-  return false;
+  return { ok: false, nodes, reason: "tab_not_found" };
 };
 
 /**
@@ -55,15 +92,16 @@ export const runIgReelsFlow = async (params = {}) => {
   const direction = op === "reels_prev" || rawDir === "up" ? "up" : "down";
 
   try {
-    const totalStart = Date.now();
+    const timer = createStepTimer("ig");
+    const treeBudget = { limitMs: 4500, usedMs: 0 };
     let treeMs = 0;
     let tabMs = 0;
     let gestureMs = 0;
 
     setIgHud("Opening Instagram…");
-    const readyStart = Date.now();
+    const readyStart = timer.elapsed();
     const ready = await ensureInstagramReady();
-    treeMs += Date.now() - readyStart;
+    treeMs += timer.elapsed() - readyStart;
     if (!ready.ok) {
       finishIgHud("Failed");
       return ready;
@@ -88,7 +126,7 @@ export const runIgReelsFlow = async (params = {}) => {
       gestureMs += Date.now() - gStart;
       finishIgHud(liked.ok ? "Liked" : "Not found");
       if (liked.ok) lastLikeAt = Date.now();
-      console.log(`[ig:timing] op=${op} tree_ms=${treeMs} tab_ms=${tabMs} gesture_ms=${gestureMs} total_ms=${Date.now() - totalStart}`);
+      console.log(`[ig:timing] op=${op} tree_ms=${treeMs} tab_ms=${tabMs} gesture_ms=${gestureMs} total=${timer.elapsed()}ms`);
       return liked.ok
         ? { ok: true, code: "INSTAGRAM_REEL_LIKED", context: { app: "Instagram", via: liked.via } }
         : { ok: false, code: "INSTAGRAM_CONTROL_NOT_FOUND", context: { app: "Instagram", target: "like" } };
@@ -98,7 +136,7 @@ export const runIgReelsFlow = async (params = {}) => {
     const beforeOnReels = isOnReelsScreen(nodes);
     const beforeInDm = isDmOrInboxScreen(nodes);
     console.log(
-      `[recipe:instagram] screen_guard phase=before onReels=${beforeOnReels} inDm=${beforeInDm} hint="${describeActiveHint(nodes)}"`
+      `[recipe:instagram] screen_guard phase=before onReels=${beforeOnReels} inDm=${beforeInDm} hint="${describeActiveHint(nodes)}" total=${timer.elapsed()}ms`
     );
 
     if (op === "reels_scroll" || op === "reels_next") {
@@ -106,58 +144,76 @@ export const runIgReelsFlow = async (params = {}) => {
         console.log("[recipe:instagram] scroll skipped (cooldown)");
         return { ok: true, skipped: true, code: "INSTAGRAM_ACTION_DONE", context: { app: "Instagram", op, skipped: true } };
       }
-      if (beforeInDm) {
-        console.warn("[recipe:instagram] screen_guard blocked scroll on DM/Inbox screen");
-        finishIgHud("In DMs");
-        return { ok: false, code: "INSTAGRAM_NOT_ON_REELS", context: { app: "Instagram", op, reason: "in_dm_screen" } };
-      }
     }
 
+    if (nodes.length === 0) {
+      // Cold-open screen still rendering — wait briefly before checking tab
+      await nativeDelay(450);
+      nodes = await fetchTree(1800, { timer, budget: treeBudget, attempt: "cold_open_retry" });
+    }
     if (op === "reels" || !beforeOnReels) {
-      const tabStart = Date.now();
-      const onReels = await ensureReelsTab(nodes);
-      tabMs += Date.now() - tabStart;
-      if (!onReels) {
-        finishIgHud("Not found");
-        return { ok: false, code: "INSTAGRAM_CONTROL_NOT_FOUND", context: { app: "Instagram", target: "Reels tab" } };
-      }
-      const postTabTree = Date.now();
-      nodes = await fetchTree();
-      treeMs += Date.now() - postTabTree;
+      const tabStart = timer.elapsed();
+      const tabRes = await ensureReelsTab(nodes, timer, treeBudget);
+      tabMs += timer.elapsed() - tabStart;
+      nodes = tabRes.nodes || nodes;
       if (!isSafeScreen(nodes)) {
         finishIgHud("Paused");
         return { ok: false, skipped: true, code: "PAUSED_SENSITIVE_SCREEN", context: { app: "Instagram" } };
       }
-      if (isDmOrInboxScreen(nodes)) {
-        console.warn("[recipe:instagram] screen_guard aborted — drifted into DM/Inbox after tab tap");
-        finishIgHud("Aborted");
-        return { ok: false, code: "INSTAGRAM_NOT_ON_REELS", context: { app: "Instagram", op, reason: "dm_drift" } };
+      if (!tabRes.ok || !isOnReelsScreen(nodes) || isDmOrInboxScreen(nodes)) {
+        const reason = isDmOrInboxScreen(nodes) ? "dm_drift" : tabRes.reason || "wrong_tab";
+        console.warn(`[recipe:instagram] screen_guard aborted — ${reason} budget_used=${treeBudget.usedMs}ms total=${timer.elapsed()}ms`);
+        finishIgHud(reason === "dm_drift" ? "In DMs" : "Wrong tab");
+        return {
+          ok: false,
+          code: reason === "dm_drift" ? "INSTAGRAM_NOT_ON_REELS" : "INSTAGRAM_WRONG_TAB",
+          context: { app: "Instagram", op, inInstagram: true, reason },
+        };
       }
     }
 
     if (op === "reels_open" && !params.scrollCount) {
-      console.log(`[ig:timing] op=${op} tree_ms=${treeMs} tab_ms=${tabMs} gesture_ms=${gestureMs} total_ms=${Date.now() - totalStart}`);
+      console.log(`[ig:timing] op=${op} tree_ms=${treeMs} tab_ms=${tabMs} gesture_ms=${gestureMs} total=${timer.elapsed()}ms`);
       finishIgHud("Reels ready");
       return { ok: true, code: "INSTAGRAM_REELS_OPENED", context: { app: "Instagram" } };
     }
 
+    // Strict post-tab guard: NEVER scroll unless confirmed on Reels
+    if (!isOnReelsScreen(nodes) || isDmOrInboxScreen(nodes)) {
+      finishIgHud("Wrong tab");
+      return { ok: false, code: "INSTAGRAM_WRONG_TAB", context: { app: "Instagram", op, inInstagram: true } };
+    }
+
     lastScrollAt = Date.now();
     setIgHud(direction === "up" ? "Previous reel…" : "Scrolling reels…");
-    const gStart = Date.now();
+    const dim = Dimensions.get("screen");
+    const base = dim?.width > 0 && dim?.height > 0 ? dim : Dimensions.get("window");
+    const scale = Number(PixelRatio.get?.() || base?.scale || 1) || 1;
+    const sw = Math.round((base?.width || 412) * scale);
+    const sh = Math.round((base?.height || 915) * scale);
+    const cx = Math.round(sw * 0.5);
+    const startY = Math.round(sh * (direction === "up" ? 0.28 : 0.72));
+    const endY = Math.round(sh * (direction === "up" ? 0.72 : 0.28));
+    const durMs = 260;
+
+    const gStart = timer.elapsed();
     for (let i = 0; i < scrollCount; i += 1) {
-      await scroll(direction);
-      console.log(`[recipe:instagram] scroll direction=${direction} (${i + 1}/${scrollCount})`);
+      // Strictly vertical swipe in physical px inside center viewport (never horizontal tab ViewPager)
+      await swipe(cx, startY, cx, endY, durMs);
+      console.log(
+        `[recipe:instagram] scroll scroll_mode=vertical_swipe screen=${sw}x${sh} scale=${scale.toFixed(2)} direction=${direction} coords=(${cx},${startY}->${cx},${endY},dur=${durMs}ms) (${i + 1}/${scrollCount}) dt=${timer.elapsed() - gStart}ms total=${timer.elapsed()}ms`
+      );
       if (i < scrollCount - 1) await nativeDelay(750);
     }
-    gestureMs += Date.now() - gStart;
+    gestureMs += timer.elapsed() - gStart;
 
-    const afterStart = Date.now();
-    const afterNodes = await fetchTree();
-    treeMs += Date.now() - afterStart;
+    const afterStart = timer.elapsed();
+    const afterNodes = await fetchTree(1800, { timer, budget: treeBudget, attempt: "post_scroll" });
+    treeMs += timer.elapsed() - afterStart;
     console.log(
-      `[recipe:instagram] screen_guard phase=after onReels=${isOnReelsScreen(afterNodes)} inDm=${isDmOrInboxScreen(afterNodes)} hint="${describeActiveHint(afterNodes)}"`
+      `[recipe:instagram] screen_guard phase=after onReels=${isOnReelsScreen(afterNodes)} inDm=${isDmOrInboxScreen(afterNodes)} hint="${describeActiveHint(afterNodes)}" post_scroll_guard_ms=${timer.elapsed() - afterStart} total=${timer.elapsed()}ms`
     );
-    console.log(`[ig:timing] op=${op} tree_ms=${treeMs} tab_ms=${tabMs} gesture_ms=${gestureMs} total_ms=${Date.now() - totalStart}`);
+    console.log(`[ig:timing] op=${op} tree_ms=${treeMs} tab_ms=${tabMs} gesture_ms=${gestureMs} budget_used=${treeBudget.usedMs}ms total=${timer.elapsed()}ms`);
 
     finishIgHud("Done");
     return {

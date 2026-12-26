@@ -30,8 +30,11 @@ class FlowScreenStreamModule : Module() {
     Events("onScreenFrame", "onScreenStreamState")
 
     OnCreate {
-      FlowScreenStreamService.frameCallback = { b64, w, h, ts ->
-        safeEmit("onScreenFrame", mapOf("base64" to b64, "width" to w, "height" to h, "timestamp" to ts))
+      FlowScreenStreamService.frameCallback = { b64, w, h, ts, isBlankOrBlack ->
+        safeEmit(
+          "onScreenFrame",
+          mapOf("base64" to b64, "width" to w, "height" to h, "timestamp" to ts, "isBlankOrBlack" to isBlankOrBlack)
+        )
       }
       FlowScreenStreamService.stateCallback = { active, reason ->
         val payload = mutableMapOf<String, Any?>("active" to active)

@@ -1,5 +1,11 @@
 import { useEffect, useRef } from "react";
 import {
+  cancelActiveTransfer,
+  isPalmShareTransferActive,
+} from "../services/palmshare/palmShareController";
+import { getGestureOverlayHint } from "../services/palmshare/palmShareGestureController";
+import { getFocusOverlayPill } from "../services/focus/focusMonitor";
+import {
   addOverlayStopListener,
   canDrawOverlays,
   clearHighlight,
@@ -27,6 +33,7 @@ export const useOverlaySync = ({
   appState,
   orbState = "idle",
   actionLabel = null,
+  screenActive = false,
   onStopSession,
 }) => {
   const showingRef = useRef(false);
@@ -42,6 +49,11 @@ export const useOverlaySync = ({
     try {
       if (typeof addOverlayStopListener === "function") {
         unsub = addOverlayStopListener(() => {
+          if (isPalmShareTransferActive()) {
+            console.log("[overlay] Stop button pressed — cancelling active PalmShare transfer");
+            cancelActiveTransfer();
+            return;
+          }
           console.log("[overlay] Stop button pressed — ending session");
           hideAllOverlays();
           showingRef.current = false;
@@ -77,11 +89,29 @@ export const useOverlaySync = ({
           orbState === "speaking" || orbState === "thinking" || orbState === "listening"
             ? orbState
             : "idle";
-        const pillText = actionLabel ? String(actionLabel).slice(0, 32) : "FlowOS · Listening";
-        console.log(`[overlay] canDrawOverlays=${allowed} state=${mappedState} label="${pillText}"`);
+        // Priority: Voice > PalmShare > FocusMate Nudge > FocusMate Timer
+        const gestureHint = getGestureOverlayHint();
+        const focusPill = getFocusOverlayPill();
+        const pillText = actionLabel
+          ? String(actionLabel).slice(0, 32)
+          : gestureHint
+            ? String(gestureHint).slice(0, 34)
+            : focusPill?.priority === "nudge"
+              ? focusPill.text
+              : screenActive
+                ? "● Live · Share"
+                : focusPill?.priority === "timer"
+                  ? focusPill.text
+                  : "FlowOS · Listening";
+        console.log(`[overlay] canDrawOverlays=${allowed} state=${mappedState} screenActive=${screenActive} label="${pillText}"`);
         if (cancelled || !allowed) return;
 
-        await showMascot({ x: 0.5, y: 0.88, sizeDp: 54, state: mappedState, normalized: true });
+        // Suppress duplicate floating orb during active background screen share (single clean pill only)
+        if (screenActive) {
+          try { hideMascot(); } catch { /* safe ignore */ }
+        } else {
+          await showMascot({ x: 0.86, y: 0.78, sizeDp: 48, state: mappedState, normalized: true });
+        }
         await showStatusPill(pillText);
         showingRef.current = true;
       } catch (err) {
@@ -91,7 +121,7 @@ export const useOverlaySync = ({
 
     syncOverlay();
     return () => { cancelled = true; };
-  }, [shouldShow, orbState, actionLabel]);
+  }, [shouldShow, orbState, actionLabel, screenActive]);
 
   // Always clean up on unmount
   useEffect(() => () => {

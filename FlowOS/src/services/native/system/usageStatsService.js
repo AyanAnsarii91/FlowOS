@@ -25,3 +25,23 @@ export const getUsageSummary = (hoursBack = 24) =>
   UsageStatsNative?.getUsageSummary
     ? safeCall(() => UsageStatsNative.getUsageSummary(Number(hoursBack) || 24), { ok: false, totalMinutes: 0, apps: [] })
     : Promise.resolve({ ok: false, totalMinutes: 0, apps: [], reason: "native_unavailable" });
+
+export const hasUsagePermission = () =>
+  UsageStatsNative?.hasUsagePermission
+    ? safeCall(() => UsageStatsNative.hasUsagePermission(), false)
+    : Promise.resolve(false);
+
+export const getForegroundAppFallback = () =>
+  UsageStatsNative?.getForegroundAppFallback
+    ? safeCall(() => UsageStatsNative.getForegroundAppFallback(), { ok: false, packageName: "" })
+    : Promise.resolve({ ok: false, packageName: "", reason: "native_unavailable" });
+
+export const getTodayUsageSummary = () =>
+  UsageStatsNative?.getTodayUsageSummary
+    ? safeCall(() => UsageStatsNative.getTodayUsageSummary(), { ok: false, totalMinutes: 0, apps: [] })
+    : Promise.resolve({ ok: false, totalMinutes: 0, apps: [], reason: "native_unavailable" });
+
+export const getRecentApps = (limit = 10) =>
+  UsageStatsNative?.getRecentApps
+    ? safeCall(() => UsageStatsNative.getRecentApps(Number(limit) || 10), { ok: false, apps: [] })
+    : Promise.resolve({ ok: false, apps: [], reason: "native_unavailable" });

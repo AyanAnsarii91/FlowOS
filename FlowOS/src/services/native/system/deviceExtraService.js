@@ -24,6 +24,16 @@ export const getInstalledApps = ({ includeSystem = false } = {}) =>
     ? safeCall(() => AppManagerNative.getInstalledApps(Boolean(includeSystem)), { ok: false, apps: [], reason: "error" })
     : Promise.resolve({ ok: false, apps: [], reason: "native_unavailable" });
 
+export const getInstalledLaunchableApps = () =>
+  AppManagerNative?.getInstalledLaunchableApps
+    ? safeCall(() => AppManagerNative.getInstalledLaunchableApps(), { ok: false, apps: [], reason: "error" })
+    : Promise.resolve({ ok: false, apps: [], reason: "native_unavailable" });
+
+export const launchAppByPackageOrName = (query = "") =>
+  query && AppManagerNative?.launchAppByPackageOrName
+    ? safeCall(() => AppManagerNative.launchAppByPackageOrName(String(query)), { ok: false, reason: "error" })
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
 export const openAppInfo = (packageName = "") =>
   packageName && AppManagerNative?.openAppInfo
     ? safeCall(() => AppManagerNative.openAppInfo(String(packageName)), false)

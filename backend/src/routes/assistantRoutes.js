@@ -8,7 +8,8 @@ import {
 } from "../controllers/assistantController.js";
 import { requireAuth } from "../middleware/authMiddleware.js";
 import { narrateOutcome } from "../services/outcomeNarrator.js";
-import { synthesizeSpeechBase64 } from "../services/ttsService.js";
+import { synthesizeSpeechWithMeta } from "../services/ttsService.js";
+import { createStepTimer } from "../utils/stepTimer.js";
 
 const router = Router();
 
@@ -22,34 +23,39 @@ router.post("/audio", upload.single("audio"), askAssistantAudio);
 router.post("/proactive", handleProactiveCheckIn);
 
 router.post("/narrate", requireAuth, async (req, res) => {
-    const reqStart = Date.now();
+    const timer = createStepTimer("narrate");
     const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+    const reqParseMs = timer.mark().dt;
     if (!code) {
         return res.status(400).json({ ok: false, reason: "code is required." });
     }
-    const llmStart = Date.now();
     const result = await narrateOutcome({
         code,
         ok: Boolean(req.body?.ok),
         context: req.body?.context && typeof req.body.context === "object" ? req.body.context : {},
         userTranscript: typeof req.body?.userTranscript === "string" ? req.body.userTranscript : "",
     });
-    const llmMs = Date.now() - llmStart;
+    const llmMs = timer.mark().dt;
     if (!result?.ok || !result?.text) {
-        console.log(`[narrate:timing] code=${code} llm_ms=${llmMs} tts_ms=skip total_ms=${Date.now() - reqStart}`);
+        console.log(`[narrate:timing] code=${code} req_parse_ms=${reqParseMs} llm_ms=${llmMs} tts_ms=0 encode_ms=0 res_bytes=0 dt=${llmMs}ms total=${timer.elapsed()}ms`);
         return res.status(200).json({ ok: false, message: "", audioBase64: null, mimeType: null, reason: result?.reason || "narrator_failed" });
     }
-    const ttsStart = Date.now();
-    const audioBase64 = await synthesizeSpeechBase64(result.text);
-    const ttsMs = Date.now() - ttsStart;
-    console.log(`[narrate:timing] code=${code} llm_ms=${llmMs} tts_ms=${ttsMs} total_ms=${Date.now() - reqStart}`);
-    return res.status(200).json({
+    const ttsRes = await synthesizeSpeechWithMeta(result.text, undefined, { ok: Boolean(req.body?.ok), code });
+    const ttsMs = timer.mark().dt;
+    const payload = {
         ok: true,
         message: result.text,
         text: result.text,
-        audioBase64: audioBase64 || null,
-        mimeType: audioBase64 ? "audio/mpeg" : null,
-    });
+        audioBase64: ttsRes?.audioBase64 || null,
+        mimeType: ttsRes?.audioBase64 ? "audio/mpeg" : null,
+        lipSync: ttsRes?.lipSync || null,
+    };
+    const bodyStr = JSON.stringify(payload);
+    const encodeMs = timer.mark().dt;
+    console.log(
+        `[narrate:timing] code=${code} req_parse_ms=${reqParseMs} llm_ms=${llmMs} tts_ms=${ttsMs} encode_ms=${encodeMs} res_bytes=${Buffer.byteLength(bodyStr)} dt=${encodeMs}ms total=${timer.elapsed()}ms`
+    );
+    return res.status(200).type("application/json").send(bodyStr);
 });
 
 export default router;

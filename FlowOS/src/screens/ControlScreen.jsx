@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-nat
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
-import { ArrowLeft, Bell, Bluetooth, Calendar, Check, ChevronRight, Database, Fingerprint, Mic, Moon, ShieldCheck, Sparkles, Sun, User, Volume2 } from "lucide-react-native";
+import { ArrowLeft, Bell, Bluetooth, Calendar, Check, ChevronRight, Database, Fingerprint, Mic, Moon, ShieldCheck, Sparkles, Sun, Target, User, Volume2, WifiOff } from "lucide-react-native";
 
 import { useSessionStore } from "../store/useSessionStore";
 import { useAuthStore } from "../store/useAuthStore";
@@ -16,6 +16,9 @@ import CapabilitiesChecklistCard from "../components/settings/CapabilitiesCheckl
 import PersonalizeFlowScreen from "./PersonalizeFlowScreen";
 import MemoryStorageScreen from "./MemoryStorageScreen";
 import OfflineModelCard from "../components/settings/OfflineModelCard";
+import LocalAiSettingsScreen from "../components/settings/localAi/LocalAiSettingsScreen";
+import PalmShareSettingsScreen from "../components/settings/palmshare/PalmShareSettingsScreen";
+import FocusMateScreen from "../components/settings/focusmate/FocusMateScreen";
 
 const DURATION_OPTIONS = [15, 30, 45];
 const formatBytes = (b = 0) => (b / 1024 >= 1024 ? `${(b / 1048576).toFixed(2)} MB` : `${(b / 1024).toFixed(1)} KB`);
@@ -54,6 +57,18 @@ export default function ControlScreen({ onOpenProfile }) {
 
   if (subScreen === "storage") {
     return <MemoryStorageScreen onBack={() => setSubScreen(null)} onEditPersonalization={() => setSubScreen("personalize")} />;
+  }
+
+  if (subScreen === "local_ai") {
+    return <LocalAiSettingsScreen onBack={() => setSubScreen(null)} />;
+  }
+
+  if (subScreen === "palmshare") {
+    return <PalmShareSettingsScreen onBack={() => setSubScreen(null)} />;
+  }
+
+  if (subScreen === "focusmate") {
+    return <FocusMateScreen onBack={() => setSubScreen(null)} />;
   }
 
   const renderBackHeader = (title) => (
@@ -120,6 +135,9 @@ export default function ControlScreen({ onOpenProfile }) {
   }
 
   const menuRows = [
+    { key: "local_ai", icon: Sparkles, color: "#10b981", title: "Offline Local AI", sub: "LiteRT-LM, local TTS, zero-Gemini & telemetry", onPress: () => setSubScreen("local_ai") },
+    { key: "palmshare", icon: WifiOff, color: "#38bdf8", title: "PalmShare", sub: "Offline P2P file share · No internet", onPress: () => setSubScreen("palmshare") },
+    { key: "focusmate", icon: Target, color: "#f59e0b", title: "FocusMate AI", sub: "Proactive focus coach · Hybrid RAG", onPress: () => setSubScreen("focusmate") },
     { key: "personalize", icon: Sparkles, color: theme.accent, title: "Personalize FlowOS", sub: "18-step quiz for tone, vibe & goals", onPress: () => setSubScreen("personalize") },
     { key: "storage", icon: Database, color: "#10b981", title: "Memory & Storage", sub: storageSubtitle, onPress: () => setSubScreen("storage") },
     { key: "voice", icon: Volume2, color: "#a78bfa", title: "Voice & Audio", sub: "Voiceprint, duration, ducking & theme", onPress: () => setSubScreen("voice") },

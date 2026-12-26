@@ -2,6 +2,7 @@ import { Linking, Platform } from "react-native";
 import Constants from "expo-constants";
 import {
   clickButtonByText,
+  getScreenTree,
   isEnabled as isAccessibilityEnabled,
   launchAppByPackage,
   nativeDelay,
@@ -12,6 +13,8 @@ import {
 } from "../native/system/accessibilityService";
 import { openUrlWithFallback } from "./recipeUtils";
 import { askAboutScreen } from "../ai/visionClient";
+import { getActiveSource } from "../ai/liveFrameCache";
+import { runCameraAction } from "../camera/cameraActionBridge";
 import { getInstalledApps } from "../native/system/deviceExtraService";
 import { deleteItem } from "../native/system/filesService";
 import { runFileActionRecipe } from "./recipes/files/fileActionRecipe";
@@ -24,6 +27,7 @@ import { runPhoneRecipe } from "./recipes/system/phoneRecipe";
 import { runSystemRecipe } from "./recipes/system/systemRecipe";
 import { runMediaRecipe } from "./recipes/media/mediaRecipe";
 import { runAddToCart, runCheckoutGuard, runGetOrderStatus } from "./recipes/commerce/commerceRecipe";
+import { createStepTimer } from "../../utils/stepTimer";
 
 const APP_SCHEMES = {
   youtube: { packageName: "com.google.android.youtube", url: "vnd.youtube://", fallback: "https://m.youtube.com" },
@@ -43,7 +47,13 @@ const APP_SCHEMES = {
 const normalizeAppToken = (raw = "") => String(raw).toLowerCase().replace(/[^a-z0-9]/g, "");
 
 let installedAppsCache = { ts: 0, apps: [] };
-const APPS_CACHE_TTL_MS = 60000;
+const APPS_CACHE_TTL_MS = 10 * 60 * 1000;
+
+const withTimeoutCap = (promise, ms) =>
+  Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve(null), ms)),
+  ]);
 
 const findInstalledAppByName = async (rawName) => {
   const token = normalizeAppToken(rawName);
@@ -51,7 +61,7 @@ const findInstalledAppByName = async (rawName) => {
   try {
     const now = Date.now();
     if (!installedAppsCache.apps.length || now - installedAppsCache.ts > APPS_CACHE_TTL_MS) {
-      const res = await getInstalledApps({ includeSystem: true });
+      const res = await withTimeoutCap(getInstalledApps({ includeSystem: false }), 3000);
       if (res?.ok && Array.isArray(res.apps)) {
         installedAppsCache = { ts: now, apps: res.apps };
       }
@@ -99,7 +109,7 @@ const returnToSelfApp = async () => {
 const RECIPE_ROUTES = {
   SET_ALARM: runAlarmRecipe,
   PLAY_YOUTUBE: runYoutubeRecipe,
-  INSTAGRAM_REELS: runIgReelsFlow,
+  INSTAGRAM_REELS: (params, opts) => runInstagramAction({ ...params, op: params?.op || "reels" }, opts),
   INSTAGRAM_ACTION: runInstagramAction,
   PLAYSTORE_INSTALL: runPlayStoreRecipe,
   PLAYSTORE_UPDATE_ALL: runPlayStoreUpdateAll,
@@ -274,13 +284,29 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
     }
 
     if (type === "SCREEN_QUERY") {
+      const qTimer = createStepTimer("screen_query");
       const question = String(params.question || params.query || "What is on the screen right now?").trim();
-      const res = await askAboutScreen(question);
+      const preferredSource = params.source || getActiveSource() || null;
+      const res = await askAboutScreen(question, { includeTts: true, preferredSource });
+      console.log(`[exec:timing] action=SCREEN_QUERY source=${res?.source || preferredSource || "none"} facing=${res?.facing || "none"} ok=${Boolean(res?.ok)} vision_tts_ms=${res?.ttsMs || 0} ${qTimer.mark().fmt}`);
       return {
         ok: Boolean(res?.ok),
+        isVisionAnswer: true,
         status: res?.ok ? "answered" : "vision_failed",
-        message: res?.answer || "I couldn't read the screen right now.",
+        message: res?.answer || (res?.reason === "blank_or_drm_screen" ? "Frame abhi black ya protected dikh raha hai." : "Main abhi visual frame read nahi kar pa raha hoon."),
+        answer: res?.answer || "",
+        audioBase64: res?.audioBase64 || null,
+        mimeType: res?.mimeType || null,
+        lipSync: res?.lipSync || null,
+        ttsMs: Number(res?.ttsMs) || 0,
       };
+    }
+
+    if (type === "CAMERA_ACTION") {
+      const cTimer = createStepTimer("camera_action");
+      const res = await runCameraAction(params || {});
+      console.log(`[exec:timing] action=CAMERA_ACTION op=${params?.op || "start"} ok=${Boolean(res?.ok)} code=${res?.code || res?.reason || "none"} ${cTimer.mark().fmt}`);
+      return res;
     }
 
     if (type === "RETURN_TO_FLOW") {
@@ -288,17 +314,21 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
     }
 
     if (type === "OPEN_APP") {
-      const openStart = Date.now();
+      const openTimer = createStepTimer("open_app");
+      let resolveMs = 0;
+      let launchMs = 0;
       const finishOpen = (res) => {
         console.log(
-          `[exec:timing] action=OPEN_APP ms=${Date.now() - openStart} ok=${Boolean(res?.ok)} code=${res?.code || "none"}`
+          `[exec:timing] action=OPEN_APP resolve_ms=${resolveMs} launch_ms=${launchMs} verify_ms=0 fg_poll_count=0 ${openTimer.mark().fmt} ok=${Boolean(res?.ok)} code=${res?.code || "none"}`
         );
         return res;
       };
       const explicitPkg = String(params.packageName || "").trim();
       const rawName = String(params.appName || explicitPkg || "").trim();
       if (explicitPkg) {
+        const l0 = Date.now();
         const launched = await launchAppByPackage(explicitPkg);
+        launchMs += Date.now() - l0;
         if (launched) {
           clearPendingAction();
           return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: rawName || explicitPkg } });
@@ -306,14 +336,40 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
       }
       const token = normalizeAppToken(rawName);
       if (token === "settings" || token === "setting") {
+        const l0 = Date.now();
         await Linking.openSettings();
+        launchMs += Date.now() - l0;
         return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: "Settings" } });
       }
 
-      // 1. Dynamic lookup across all installed device apps (zero hardcoded limits)
+      // 1. Instant fast-path dictionary FIRST (< 5ms, avoids cold 8-11s package scan)
+      const target = resolveAppEntry(rawName);
+      if (target) {
+        if (target.packageName) {
+          const l0 = Date.now();
+          const launched = await launchAppByPackage(target.packageName);
+          launchMs += Date.now() - l0;
+          if (launched) {
+            clearPendingAction();
+            return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: rawName } });
+          }
+        }
+        const l0 = Date.now();
+        const opened = await openUrlWithFallback(target.url, target.fallback);
+        launchMs += Date.now() - l0;
+        if (opened) {
+          return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: rawName } });
+        }
+      }
+
+      // 2. Dynamic lookup across cached user apps (3s cap, 10m TTL)
+      const r0 = Date.now();
       const installedMatch = await findInstalledAppByName(rawName);
+      resolveMs += Date.now() - r0;
       if (installedMatch?.packageName) {
+        const l0 = Date.now();
         const launched = await launchAppByPackage(installedMatch.packageName);
+        launchMs += Date.now() - l0;
         if (launched) {
           clearPendingAction();
           console.log(`[action:open_app] matched="${installedMatch.label}" pkg=${installedMatch.packageName}`);
@@ -321,27 +377,14 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
         }
       }
 
-      // 2. Fast-path dictionary & URL scheme fallback
-      const target = resolveAppEntry(rawName);
-      if (target) {
-        if (target.packageName) {
-          const launched = await launchAppByPackage(target.packageName);
-          if (launched) {
-            clearPendingAction();
-            return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: rawName } });
-          }
+      if (rawName.includes(".")) {
+        const l0 = Date.now();
+        const launched = await launchAppByPackage(rawName);
+        launchMs += Date.now() - l0;
+        if (launched) {
+          clearPendingAction();
+          return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: rawName } });
         }
-        const opened = await openUrlWithFallback(target.url, target.fallback);
-        return finishOpen(
-          opened
-            ? { ok: true, code: "APP_OPENED", context: { appName: rawName } }
-            : { ok: false, code: "APP_NOT_FOUND", context: { appName: rawName } }
-        );
-      }
-
-      if (rawName.includes(".") && (await launchAppByPackage(rawName))) {
-        clearPendingAction();
-        return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: rawName } });
       }
       return finishOpen({ ok: false, code: "APP_NOT_FOUND", context: { appName: rawName } });
     }
@@ -351,6 +394,7 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
     }
 
     if (type === "SCROLL") {
+      const sTimer = createStepTimer("scroll");
       const dir = String(params.direction || "down").trim().toLowerCase();
       if (dir === "top" || dir === "bottom") {
         const stepDir = dir === "top" ? "up" : "down";
@@ -359,17 +403,35 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
           if (await performScroll(stepDir)) anyOk = true;
           if (i < 3) await nativeDelay(140);
         }
+        console.log(`[exec:timing] action=SCROLL dir=${dir} ${sTimer.mark().fmt} ok=${anyOk}`);
         return { ok: anyOk, code: anyOk ? "SCROLLED" : "SCROLL_FAILED", context: { direction: dir } };
       }
       const safeDir = ["up", "down", "left", "right"].includes(dir) ? dir : "down";
       const ok = await performScroll(safeDir);
+      console.log(`[exec:timing] action=SCROLL dir=${safeDir} ${sTimer.mark().fmt} ok=${ok}`);
       return { ok, code: ok ? "SCROLLED" : "SCROLL_FAILED", context: { direction: safeDir } };
     }
 
     if (type === "TAP_TEXT") {
+      const tTimer = createStepTimer("tap_text");
       const text = String(params.text || "").trim();
       if (!text) return { ok: false, message: "Please tell me what to tap." };
-      const ok = await clickButtonByText([text], { skipEditable: true });
+      let ok = await clickButtonByText([text], { skipEditable: true });
+      if (!ok) {
+        // Fuzzy token fallback (e.g., "apps and devices" -> "Manage apps & device")
+        const tokens = text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((t) => t.length >= 3);
+        if (tokens.length > 0) {
+          const nodes = await getScreenTree();
+          const hit = (Array.isArray(nodes) ? nodes : []).find((n) => {
+            const lbl = `${n?.text || ""} ${n?.contentDescription || ""}`.toLowerCase();
+            return lbl && tokens.filter((tk) => lbl.includes(tk)).length >= Math.min(2, tokens.length);
+          });
+          const cx = Number(hit?.cx) || Math.round(((Number(hit?.bounds?.left) || 0) + (Number(hit?.bounds?.right) || 0)) / 2);
+          const cy = Number(hit?.cy) || Math.round(((Number(hit?.bounds?.top) || 0) + (Number(hit?.bounds?.bottom) || 0)) / 2);
+          if (cx > 0 && cy > 0) ok = await tapAt(cx, cy);
+        }
+      }
+      console.log(`[exec:timing] action=TAP_TEXT target="${text}" ${tTimer.mark().fmt} ok=${ok}`);
       return { ok, message: ok ? `Tapped ${text}.` : `Couldn't find "${text}".` };
     }
 

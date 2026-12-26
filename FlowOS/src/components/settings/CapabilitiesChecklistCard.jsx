@@ -25,6 +25,8 @@ import {
 import { canDrawOverlays, openOverlaySettings } from "../../services/native/ui/skydiveExtrasService";
 import { getUpcomingEvents } from "../../services/native/system/calendarService";
 import { isBluetoothHeadsetConnected } from "../../services/native/voice/bluetoothScoService";
+import { checkPermissionStatus, openPermissionScreen } from "../../services/native/system/intentBridgeService";
+import { openAutoStartSettings } from "../../services/native/system/deviceControlService";
 
 const openAppSettingsSafe = () => {
   try { Linking.openSettings().catch(() => {}); } catch { /* safe ignore */ }
@@ -43,12 +45,20 @@ export default function CapabilitiesChecklistCard({ accessEnabled }) {
   const [batteryOk, setBatteryOk] = useState(false);
   const [overlayOk, setOverlayOk] = useState(false);
   const [calendarOk, setCalendarOk] = useState(false);
+  const [notifListenerOk, setNotifListenerOk] = useState(false);
+  const [usageOk, setUsageOk] = useState(false);
+  const [allFilesOk, setAllFilesOk] = useState(false);
+  const [exactAlarmOk, setExactAlarmOk] = useState(false);
   const [btConnected, setBtConnected] = useState(false);
 
   useEffect(() => {
     isIgnoringBatteryOptimizations().then((r) => setBatteryOk(Boolean(r?.ignoring))).catch(() => {});
     canDrawOverlays().then((r) => setOverlayOk(Boolean(r?.granted ?? r))).catch(() => {});
     getUpcomingEvents(1).then((r) => setCalendarOk(Boolean(r?.ok))).catch(() => {});
+    checkPermissionStatus("NOTIFICATION_LISTENER").then((r) => setNotifListenerOk(Boolean(r?.granted))).catch(() => {});
+    checkPermissionStatus("USAGE_STATS").then((r) => setUsageOk(Boolean(r?.granted))).catch(() => {});
+    checkPermissionStatus("ALL_FILES").then((r) => setAllFilesOk(Boolean(r?.granted))).catch(() => {});
+    checkPermissionStatus("EXACT_ALARM").then((r) => setExactAlarmOk(Boolean(r?.granted))).catch(() => {});
     isBluetoothHeadsetConnected().then((r) => setBtConnected(Boolean(r?.connected ?? r))).catch(() => {});
   }, [accessEnabled]);
 
@@ -56,9 +66,13 @@ export default function CapabilitiesChecklistCard({ accessEnabled }) {
     { key: "access", label: "Accessibility Service", ok: accessEnabled, icon: ShieldCheck, onPress: () => openAccessibilitySettings() },
     { key: "shot", label: "Screenshot Capability", ok: accessEnabled, icon: Camera, onPress: () => openAccessibilitySettings() },
     { key: "battery", label: "Battery Exemption", ok: batteryOk, icon: BatteryCharging, onPress: () => requestIgnoreBatteryOptimizations() },
+    { key: "autostart", label: "Auto-Start (ColorOS/OEM)", ok: batteryOk, icon: Smartphone, onPress: () => openAutoStartSettings() },
+    { key: "notif_listener", label: "Notification Reader", ok: notifListenerOk, icon: Bell, onPress: () => openPermissionScreen("NOTIFICATION_LISTENER") },
+    { key: "overlay", label: "Display Over Other Apps", ok: overlayOk, icon: Bell, onPress: () => openOverlaySettings?.() || openPermissionScreen("OVERLAY") },
+    { key: "usage", label: "Usage Access", ok: usageOk, icon: Smartphone, onPress: () => openPermissionScreen("USAGE_STATS") },
+    { key: "files", label: "All Files Access", ok: allFilesOk, icon: ShieldCheck, onPress: () => openPermissionScreen("ALL_FILES") },
+    { key: "alarm", label: "Exact Alarms", ok: exactAlarmOk, icon: Bell, onPress: () => openPermissionScreen("EXACT_ALARM") },
     { key: "calendar", label: "Calendar Permission", ok: calendarOk, icon: Calendar, onPress: openAppSettingsSafe },
-    { key: "comms", label: "Contacts / SMS / Phone", ok: true, icon: Phone, onPress: openAppSettingsSafe },
-    { key: "notif", label: "Notifications & Overlay", ok: overlayOk, icon: Bell, onPress: () => (overlayOk ? openAppSettingsSafe() : openOverlaySettings?.() || openAppSettingsSafe()) },
   ];
 
   const toggleSensors = () => {

@@ -15,7 +15,7 @@ const startServer = async () => {
     const server = http.createServer(app);
     attachLiveVoiceWs(server);
 
-    server.listen(PORT, () => {
+    server.listen(PORT, "0.0.0.0", () => {
         printStartupBanner({
             port: PORT,
             env: ENV,

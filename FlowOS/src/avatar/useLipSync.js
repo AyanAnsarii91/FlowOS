@@ -2,22 +2,19 @@ import { useEffect, useRef } from "react";
 import { subscribeSpeechState } from "../services/audio/speechService";
 import { useSessionStore } from "../store/useSessionStore";
 
-const UPDATE_INTERVAL_MS = 40; // ~25 FPS smooth lip-sync dispatch
-
 /**
- * Drives real-time WebView avatar state, emotion, gestures, and lip-sync
- * via the unified window.FlowAvatar.dispatch(msg) JSON bridge.
+ * Single-clock event-driven lip-sync bridge for the WebView 3D avatar.
+ * ZERO 40ms setInterval sine spam! Sends only discrete lifecycle events:
+ * prepare (metadata + optional audioBase64 for async Web Audio PCM envelope),
+ * start (real playback start), anchor (periodic positionMs), stop / barge_in.
  */
 export const useLipSync = ({ webViewRef, isReady }) => {
   const isSpeakingStore = useSessionStore((s) => s.isSpeaking);
   const isThinkingStore = useSessionStore((s) => s.isThinking);
   const isActiveStore = useSessionStore((s) => s.isActive);
   const orbState = useSessionStore((s) => s.orbState);
-
-  const activeSpeakingRef = useRef(false);
-  const baseAmpRef = useRef(0);
-  const phaseRef = useRef(0);
-  const timerRef = useRef(null);
+  const ephemeralAction = useSessionStore((s) => s.ephemeralAction);
+  const startedRef = useRef(false);
 
   const dispatch = (msg) => {
     try {
@@ -29,80 +26,98 @@ export const useLipSync = ({ webViewRef, isReady }) => {
     }
   };
 
-  // Sync high-level avatar mode & emotion
+  // Sync high-level conversational / action state & eye-safe emotion
   useEffect(() => {
     if (!isReady) return;
-    const mode = isSpeakingStore
-      ? "speaking"
-      : isThinkingStore
-        ? "thinking"
-        : isActiveStore
-          ? "listening"
-          : "idle";
+    let mode = "idle";
+    if (isSpeakingStore) mode = "speaking";
+    else if (isThinkingStore) mode = "thinking";
+    else if (ephemeralAction && /SCREEN|CAMERA|VISION/i.test(ephemeralAction)) mode = "vision_looking";
+    else if (ephemeralAction) mode = "action_running";
+    else if (isActiveStore) mode = "listening";
     dispatch({ type: "state", mode });
 
     const emotion =
       orbState === "alert" ? "sad" : isSpeakingStore ? "happy" : mode === "listening" ? "fun" : "neutral";
-    // Keep joy/fun/happy light so megumi.vrm eyelids never squint or close while speaking
-    const weight = emotion === "fun" ? 0.06 : emotion === "happy" ? 0.10 : emotion === "neutral" ? 0 : 0.45;
+    const weight = emotion === "fun" ? 0.06 : emotion === "happy" ? 0.10 : emotion === "neutral" ? 0 : 0.35;
     dispatch({ type: "emotion", name: emotion, weight });
-  }, [isReady, isSpeakingStore, isThinkingStore, isActiveStore, orbState]);
+  }, [isReady, isSpeakingStore, isThinkingStore, isActiveStore, orbState, ephemeralAction]);
 
-  // Listen to real-time speech start/stop/amplitude (Path A: speechService + Path B: native workaround)
+  // Event-driven playback clock sync (single source of truth, zero bridge polling)
   useEffect(() => {
     if (!isReady) return undefined;
 
-    const startModulation = () => {
-      if (timerRef.current) return;
-      // Let lipSyncEngine own the crisp open/close syllable rhythm around a calm base amplitude
-      dispatch({ type: "speech", speaking: true, amplitude: 0.55 });
-      timerRef.current = setInterval(() => {
-        phaseRef.current += 0.38;
-        const base = baseAmpRef.current > 0.05 ? Math.min(0.68, baseAmpRef.current) : 0.55;
-        const drift = 0.85 + 0.15 * Math.sin(phaseRef.current * 1.4);
-        dispatch({ type: "speech", speaking: true, amplitude: Number((base * drift).toFixed(3)) });
-      }, UPDATE_INTERVAL_MS);
-    };
-
-    const stopModulation = () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
+    const unsubscribe = subscribeSpeechState((ev = {}) => {
+      if (ev.phase === "prepare") {
+        dispatch({
+          type: "prepare",
+          timeline: ev.timeline || [],
+          durationMs: ev.durationMs || 0,
+          source: ev.source || "fallback",
+          mood: ev.mood || "calm",
+          energy: ev.energy || 1.0,
+          energyEnv: ev.energyEnv || null,
+          audioBase64: ev.audioBase64 || null,
+        });
+        if (ev.emotion) {
+          const w = ev.emotion === "happy" || ev.emotion === "playful" || ev.emotion === "warm" ? 0.12 : 0.22;
+          dispatch({ type: "emotion", name: ev.emotion, weight: w });
+        }
+        if (ev.gesture) dispatch({ type: "gesture", name: ev.gesture });
+        return;
       }
-      phaseRef.current = 0;
-      baseAmpRef.current = 0;
-      dispatch({ type: "speech", speaking: false, amplitude: 0 });
-    };
 
-    const unsubscribe = subscribeSpeechState(({ isSpeaking, amplitude, timeline, cues, gesture, emotion }) => {
-      activeSpeakingRef.current = Boolean(isSpeaking);
-      baseAmpRef.current = typeof amplitude === "number" ? amplitude : isSpeaking ? 0.55 : 0;
-      if (isSpeaking) {
-        if (emotion) {
-          const w = emotion === "happy" || emotion === "playful" ? 0.12 : emotion === "neutral" ? 0 : 0.24;
-          dispatch({ type: "emotion", name: emotion, weight: w });
+      if (ev.phase === "anchor") {
+        if (startedRef.current && typeof ev.positionMs === "number") {
+          dispatch({ type: "anchor", positionMs: ev.positionMs });
         }
-        if (gesture) dispatch({ type: "gesture", name: gesture });
-        if (Array.isArray(timeline) && timeline.length > 0) {
-          dispatch({ type: "viseme", timeline, cues });
+        return;
+      }
+
+      if (ev.phase === "barge_in") {
+        startedRef.current = false;
+        dispatch({ type: "barge_in" });
+        return;
+      }
+
+      if (ev.isSpeaking) {
+        if (ev.emotion) {
+          const w = ev.emotion === "happy" || ev.emotion === "playful" || ev.emotion === "warm" ? 0.12 : 0.22;
+          dispatch({ type: "emotion", name: ev.emotion, weight: w });
         }
-        startModulation();
-      } else {
-        stopModulation();
+        if (ev.gesture) dispatch({ type: "gesture", name: ev.gesture });
+        if (Array.isArray(ev.timeline) && ev.timeline.length > 0 && !startedRef.current) {
+          dispatch({
+            type: "prepare",
+            timeline: ev.timeline,
+            durationMs: ev.durationMs || 0,
+            source: ev.source || "fallback",
+            mood: ev.mood || "calm",
+            energy: ev.energy || 1.0,
+            audioBase64: ev.audioBase64 || null,
+          });
+        }
+        if (!startedRef.current) {
+          startedRef.current = true;
+          dispatch({
+            type: "start",
+            positionMs: typeof ev.positionMs === "number" ? ev.positionMs : 0,
+            timeline: ev.timeline || undefined,
+            energy: ev.energy || 1.0,
+          });
+        }
+      } else if (startedRef.current) {
+        startedRef.current = false;
+        dispatch({ type: "stop" });
       }
     });
 
-    if (isSpeakingStore) {
-      activeSpeakingRef.current = true;
-      baseAmpRef.current = 0.74;
-      startModulation();
-    } else if (!activeSpeakingRef.current) {
-      stopModulation();
-    }
-
     return () => {
       unsubscribe();
-      stopModulation();
+      if (startedRef.current) {
+        startedRef.current = false;
+        dispatch({ type: "stop" });
+      }
     };
-  }, [isReady, isSpeakingStore]);
+  }, [isReady]);
 };
