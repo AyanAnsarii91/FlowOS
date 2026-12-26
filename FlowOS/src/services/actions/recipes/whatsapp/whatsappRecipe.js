@@ -1,5 +1,6 @@
-import { clickButtonByText, isEnabled as isAccessibilityEnabled, typeText } from "../../native/accessibilityService";
-import { openUrlWithFallback, sleep, waitForNode } from "../recipeUtils";
+import { clickButtonByText, isEnabled as isAccessibilityEnabled, typeText } from "../../../native/system/accessibilityService";
+import { openUrlWithFallback, sleep, waitForNode } from "../../recipeUtils";
+import { locateAndTap } from "../../../ai/visionClient";
 
 /**
  * WHATSAPP_SEND recipe: open WhatsApp chat/composer → wait for input box
@@ -9,7 +10,7 @@ export const runWhatsappRecipe = async (params = {}) => {
   const message = String(params.text || params.message || "").trim();
   const phone = String(params.phone || params.number || "").replace(/[^\d+]/g, "");
   if (!message && !phone) {
-    return { ok: false, message: "Please tell me what message to send on WhatsApp." };
+    return { ok: false, code: "WHATSAPP_ERROR", context: { contact: "", reason: "missing_message" } };
   }
 
   const encoded = encodeURIComponent(message);
@@ -22,10 +23,10 @@ export const runWhatsappRecipe = async (params = {}) => {
 
   console.log(`[recipe:whatsapp] Opening WhatsApp (hasPhone=${Boolean(phone)})`);
   const opened = await openUrlWithFallback(deepLink, webFallback);
-  if (!opened) return { ok: false, message: "Couldn't open WhatsApp." };
+  if (!opened) return { ok: false, code: "WHATSAPP_ERROR", context: { contact: phone, reason: "launch_failed" } };
 
   if (!(await isAccessibilityEnabled())) {
-    return { ok: true, message: "Opened WhatsApp with your message ready." };
+    return { ok: true, code: "WHATSAPP_DRAFT_READY", context: { contact: phone, messagePreview: message.slice(0, 40) } };
   }
 
   const inputResult = await waitForNode(
@@ -33,7 +34,7 @@ export const runWhatsappRecipe = async (params = {}) => {
     { timeoutMs: 4500, intervalMs: 450 }
   );
   if (inputResult.unsafe) {
-    return { ok: false, skipped: true, message: "Paused on sensitive screen." };
+    return { ok: false, skipped: true, code: "PAUSED_SENSITIVE_SCREEN", context: { contact: phone } };
   }
 
   if (inputResult.node && message && !phone) {
@@ -41,10 +42,16 @@ export const runWhatsappRecipe = async (params = {}) => {
     await sleep(400);
   }
 
-  const sent = await clickButtonByText(["Send", "भेजें"], { skipEditable: true });
+  let sent = await clickButtonByText(["Send", "भेजें"], { skipEditable: true });
+  if (!sent) {
+    const vRes = await locateAndTap("the green WhatsApp Send button on the bottom right");
+    console.log(`[recipe:whatsapp] vision_fallback instruction="green WhatsApp Send button" ok=${Boolean(vRes?.ok)}`);
+    sent = Boolean(vRes?.ok);
+  }
   console.log(`[recipe:whatsapp] Send button clicked=${sent}`);
   return {
     ok: true,
-    message: sent ? "Message sent on WhatsApp." : "Opened WhatsApp — tap Send when ready.",
+    code: sent ? "WHATSAPP_SENT" : "WHATSAPP_DRAFT_READY",
+    context: { contact: phone, messagePreview: message.slice(0, 40) },
   };
 };

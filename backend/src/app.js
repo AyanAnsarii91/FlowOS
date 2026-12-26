@@ -12,6 +12,7 @@ import authRoutes from "./routes/authRoutes.js";
 import profileRoutes from "./routes/profileRoutes.js";
 import memoryRoutes from "./routes/memoryRoutes.js";
 import assistantRoutes from "./routes/assistantRoutes.js";
+import visionRoutes from "./routes/visionRoutes.js";
 
 const app = express();
 
@@ -57,6 +58,9 @@ app.use("/api/profile", profileRoutes);
 // Core RAG & Memory API routes (strict per-user scoping via optionalAuth; devUser fallback when no token)
 app.use("/api/memory", optionalAuth, devUser, memoryRoutes);
 app.use("/api/assistant", optionalAuth, devUser, assistantRoutes);
+
+// JWT-protected Hybrid Vision endpoints (locate UI element & screen status Q&A)
+app.use("/api/vision", visionRoutes);
 
 // 404 & global error handling
 app.use(notFoundHandler);

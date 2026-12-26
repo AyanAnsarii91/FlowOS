@@ -6,7 +6,7 @@ import {
   setAudioModeAsync,
 } from "expo-audio";
 import { File } from "expo-file-system";
-import { startBluetoothSco, stopBluetoothSco } from "../native/bluetoothScoService";
+import { startBluetoothSco, stopBluetoothSco } from "../native/voice/bluetoothScoService";
 
 /**
  * Primary speech-tuned recording config (16kHz mono, 28kbps AAC/M4A) with live metering.

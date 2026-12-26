@@ -11,7 +11,8 @@ import { useAppTheme } from "../store/useThemeStore";
 import { useResponsive } from "../utils/responsive";
 import { CHARACTERS, DEFAULT_CHARACTER_ID } from "../avatar/characters";
 import { fetchMemoryStats } from "../services/ai/apiClient";
-import { isEnabled as isAccessibilityEnabled, openAccessibilitySettings } from "../services/native/accessibilityService";
+import { isEnabled as isAccessibilityEnabled, openAccessibilitySettings } from "../services/native/system/accessibilityService";
+import CapabilitiesChecklistCard from "../components/settings/CapabilitiesChecklistCard";
 import PersonalizeFlowScreen from "./PersonalizeFlowScreen";
 import MemoryStorageScreen from "./MemoryStorageScreen";
 import OfflineModelCard from "../components/settings/OfflineModelCard";
@@ -107,44 +108,12 @@ export default function ControlScreen({ onOpenProfile }) {
   }
 
   if (subScreen === "automation") {
-    const perms = [
-      { key: "mic", label: "Microphone", status: "Active", icon: Mic, ok: true },
-      { key: "bt", label: "Bluetooth Audio", status: "Ready", icon: Bluetooth, ok: true },
-      { key: "cal", label: "Calendar Access", status: "Ready", icon: Calendar, ok: true },
-      { key: "notif", label: "Notifications", status: "Active", icon: Bell, ok: true },
-    ];
     return (
       <View style={[styles.root, { backgroundColor: theme.bg }]}>
         <LinearGradient colors={theme.bgGradient} style={StyleSheet.absoluteFill} />
         <ScrollView contentContainerStyle={[styles.inner, { paddingTop: insets.top + 14, paddingBottom: Math.max(insets.bottom, 12) + 96, paddingHorizontal: horizontalPadding, maxWidth: contentMaxWidth }]}>
           {renderBackHeader("Automation & Permissions")}
-          <Pressable onPress={() => { Haptics.selectionAsync(); openAccessibilitySettings(); }} style={[styles.card, styles.voiceCard, { backgroundColor: theme.surface, borderColor: accessEnabled ? theme.success : theme.warningBorder }]}>
-            <View style={[styles.iconBadge, { backgroundColor: accessEnabled ? "rgba(16,185,129,0.14)" : theme.warningSoft }]}>
-              <ShieldCheck size={20} color={accessEnabled ? theme.success : theme.warning} />
-            </View>
-            <View style={styles.flexOne}>
-              <Text style={[styles.rowTitle, { color: theme.text }]}>Accessibility Service</Text>
-              <Text style={[styles.rowSub, { color: accessEnabled ? theme.success : theme.warning }]}>
-                {accessEnabled ? "Enabled — automation ready" : "Disabled — tap to enable"}
-              </Text>
-            </View>
-            <ChevronRight size={18} color={theme.textMuted} />
-          </Pressable>
-          <Text style={[styles.sectionLabel, { color: theme.textMuted }]}>SYSTEM PERMISSIONS</Text>
-          <View style={[styles.card, styles.groupedCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            {perms.map((p, idx) => {
-              const Icon = p.icon;
-              return (
-                <View key={p.key}>
-                  {idx > 0 ? <View style={[styles.divider, { backgroundColor: theme.border }]} /> : null}
-                  <View style={styles.settingRow}>
-                    <View style={styles.rowLeft}><Icon size={17} color={theme.textSecondary} /><Text style={[styles.rowTitle, { color: theme.text }]}>{p.label}</Text></View>
-                    <Text style={[styles.permBadge, { color: p.ok ? theme.success : theme.warning }]}>● {p.status}</Text>
-                  </View>
-                </View>
-              );
-            })}
-          </View>
+          <CapabilitiesChecklistCard accessEnabled={accessEnabled} />
         </ScrollView>
       </View>
     );

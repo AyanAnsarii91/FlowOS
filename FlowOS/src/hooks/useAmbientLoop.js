@@ -2,14 +2,21 @@ import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import { useSessionStore } from "../store/useSessionStore";
 import { useAuthStore } from "../store/useAuthStore";
-import { API_BASE_URL } from "../services/ai/apiClient";
-import { executeDeviceAction } from "../services/actions/actionExecutor";
+import { API_BASE_URL, narrateActionOutcome } from "../services/ai/apiClient";
+import { executeDeviceAction, setPendingAction } from "../services/actions/actionExecutor";
+import { matchLocalFastPath } from "../services/actions/localFastPath";
+import { clearPendingInstall, getPendingInstall } from "../services/actions/recipes/playstore";
+import { addPackageInstalledListener } from "../services/native/system/accessibilityService";
+import { abandonDuckFocus, requestDuckFocus } from "../services/native/voice/audioFocusService";
+import { useSessionSensors } from "./useSessionSensors";
 import {
   addVoiceListener,
   isNativeVoiceAvailable,
+  speakFallback,
   startVoiceService,
+  stopNativeSpeech,
   stopVoiceService,
-} from "../services/native/voiceService";
+} from "../services/native/voice/voiceService";
 import {
   disableSessionMicRouting,
   enableSessionMicRouting,
@@ -17,7 +24,7 @@ import {
   startChunkRecording,
   stopChunkRecording,
 } from "../services/audio/audioService";
-import { emitExternalSpeechState } from "../services/audio/speechService";
+import { emitExternalSpeechState, speakReply } from "../services/audio/speechService";
 import { buildVisemeTimeline, inferGestureAndEmotion } from "../avatar/engine/visemeScheduler";
 
 const POLL_MS = 100;
@@ -29,6 +36,48 @@ const MIN_PEAK_DB = -24;
 const MAX_CHUNK_MS = 8000;
 const IDLE_RECYCLE_MS = 10000;
 const POST_TTS_GUARD_MS = 300;
+
+const speakActionOutcome = async (outcomeOrText, userTranscript = "") => {
+  let spoken = "";
+  let audioBase64 = null;
+  if (outcomeOrText && typeof outcomeOrText === "object" && outcomeOrText.code) {
+    const narrated = await narrateActionOutcome({
+      code: outcomeOrText.code,
+      ok: Boolean(outcomeOrText.ok),
+      context: outcomeOrText.context || {},
+      userTranscript,
+    });
+    spoken = narrated?.message || narrated?.text || outcomeOrText.message || outcomeOrText.code;
+    audioBase64 = narrated?.audioBase64 || null;
+  } else if (typeof outcomeOrText === "string") {
+    spoken = outcomeOrText;
+  }
+  if (!spoken) return;
+
+  if (audioBase64) {
+    try {
+      try { await stopNativeSpeech(); } catch { /* safe ignore */ }
+      try { await requestDuckFocus(); } catch { /* safe ignore */ }
+      await speakReply(spoken, {
+        audioBase64,
+        onStart: () => useSessionStore.setState({ isSpeaking: true, orbState: "speaking" }),
+        onDone: () => {
+          const activeNow = useSessionStore.getState().isActive;
+          useSessionStore.setState({ isSpeaking: false, orbState: activeNow ? "listening" : "idle" });
+        },
+      });
+      console.log(`[FlowVoice] action outcome (TTS played): ${spoken}`);
+      return;
+    } catch (err) {
+      console.warn("[FlowVoice] action outcome TTS playback error:", err?.message || String(err));
+    } finally {
+      try { await abandonDuckFocus(); } catch { /* safe ignore */ }
+    }
+  }
+
+  console.warn("[FlowVoice] action outcome (neural TTS unavailable, local TTS paused):", spoken);
+  // TODO: re-enable local TTS later (speakFallback)
+};
 
 /**
  * Unified ambient voice loop:
@@ -58,6 +107,7 @@ export const useAmbientLoop = ({
   isAwakeRef.current = isAwake;
 
   const useNative = isNativeVoiceAvailable();
+  useSessionSensors(isActive);
 
   // Monitor AppState + 3s heartbeat while active
   useEffect(() => {
@@ -86,6 +136,12 @@ export const useAmbientLoop = ({
     let replySpeakTimer = null;
     let pendingReplyMeta = null;
     let nativePlaybackEventsSeen = false;
+    let lastUserTranscript = "";
+    let lastFastPathType = "";
+    let lastFastPathAt = 0;
+    let lastActionKey = "";
+    let lastActionAt = 0;
+    let lastActionRequestId = null;
 
     const stopNativeSpeaking = () => {
       if (replySpeakTimer) {
@@ -96,10 +152,12 @@ export const useAmbientLoop = ({
       const activeNow = useSessionStore.getState().isActive;
       useSessionStore.setState({ isSpeaking: false, orbState: activeNow ? "listening" : "idle" });
       emitExternalSpeechState({ isSpeaking: false, amplitude: 0 });
+      try { abandonDuckFocus().catch(() => {}); } catch { /* safe ignore */ }
     };
 
     const startNativeSpeaking = (meta, overrideDurationMs = 0) => {
       if (replySpeakTimer) clearTimeout(replySpeakTimer);
+      try { requestDuckFocus().catch(() => {}); } catch { /* safe ignore */ }
       const { timeline, durationMs, cues } = buildVisemeTimeline(meta?.text || "");
       const { gesture, emotion } = inferGestureAndEmotion({
         text: meta?.text || "",
@@ -131,6 +189,28 @@ export const useAmbientLoop = ({
     const subs = [
       addVoiceListener("onTranscript", (e) => {
         console.log("[FlowVoice] transcript:", e?.text, e?.isReply ? "(reply)" : "");
+        if (!e?.isReply && e?.text) {
+          lastUserTranscript = String(e.text);
+          const fastAction = matchLocalFastPath(lastUserTranscript);
+          if (fastAction) {
+            const val = fastAction.payload?.direction || fastAction.payload?.action || "";
+            const t0 = Date.now();
+            lastFastPathType = fastAction.type;
+            lastFastPathAt = t0;
+            useSessionStore.setState({ ephemeralAction: `${fastAction.type} ${val}`.trim() });
+            setTimeout(() => {
+              if (useSessionStore.getState().ephemeralAction === `${fastAction.type} ${val}`.trim()) {
+                useSessionStore.setState({ ephemeralAction: null });
+              }
+            }, 2500);
+            executeDeviceAction(fastAction).then((res) => {
+              console.log(`[fast-path] action=${fastAction.type} val=${val} ms=${Date.now() - t0}`);
+              if (res?.ok === false && res?.code) {
+                speakActionOutcome(res, lastUserTranscript);
+              }
+            }).catch(() => {});
+          }
+        }
         if (e?.isReply && e?.text) {
           pendingReplyMeta = {
             text: e.text,
@@ -170,18 +250,73 @@ export const useAmbientLoop = ({
       }),
       addVoiceListener("onServiceState", (e) => setRecordingState(Boolean(e?.running))),
       addVoiceListener("onAction", async (e) => {
+        const rawType = String(e?.type ?? "").trim();
+        const lowerType = rawType.toLowerCase();
+        if (!lowerType || lowerType === "none" || lowerType === "null" || lowerType === "undefined" || lowerType === "noop") {
+          return;
+        }
+        const upperType = rawType.toUpperCase();
+        if (upperType === lastFastPathType && Date.now() - lastFastPathAt < 2500) {
+          console.log(`[fast-path] skipped duplicate server action=${upperType}`);
+          return;
+        }
+        const rawPayloadStr = typeof e?.payload === "string" ? e.payload : JSON.stringify(e?.payload || {});
+        const actionKey = `${upperType}:${rawPayloadStr}`;
+        const reqId = e?.requestId ?? null;
+        const nowTs = Date.now();
+        if (
+          (reqId != null && reqId === lastActionRequestId) ||
+          (actionKey === lastActionKey && nowTs - lastActionAt < 2500)
+        ) {
+          console.log(`[FlowVoice] skipped duplicate action=${upperType} (dedupe 2.5s)`);
+          return;
+        }
+        lastActionKey = actionKey;
+        lastActionAt = nowTs;
+        if (reqId != null) lastActionRequestId = reqId;
         try {
+          const actionStart = Date.now();
+          useSessionStore.setState({ ephemeralAction: rawType.replace(/_/g, " ") });
+          setTimeout(() => {
+            if (useSessionStore.getState().ephemeralAction === rawType.replace(/_/g, " ")) {
+              useSessionStore.setState({ ephemeralAction: null });
+            }
+          }, 3500);
           const payload = typeof e?.payload === "string" ? JSON.parse(e.payload) : e?.payload || {};
-          await executeDeviceAction({ type: e?.type, payload });
+          const execStart = Date.now();
+          const res = await executeDeviceAction({ type: rawType, payload });
+          const execMs = Date.now() - execStart;
+          let narrateMs = "skip";
+          if (res?.ok === false || res?.waitingForConfirm === true) {
+            const narrStart = Date.now();
+            if (res?.code) await speakActionOutcome(res, lastUserTranscript);
+            else if (res?.message) await speakActionOutcome(res.message, lastUserTranscript);
+            narrateMs = Date.now() - narrStart;
+          }
+          console.log(
+            `[action:timing] type=${upperType} reqId=${reqId ?? "none"} exec_ms=${execMs} narrate_ms=${narrateMs} total_ms=${Date.now() - actionStart}`
+          );
         } catch (err) {
           console.warn("[FlowVoice] action dispatch error:", err?.message);
+          speakActionOutcome("Action complete nahi ho paya.");
         }
       }),
     ];
 
+    const unsubInstall = addPackageInstalledListener(({ packageName, label, isUpdate }) => {
+      if (isUpdate) return;
+      const watch = getPendingInstall();
+      const appName = label || watch?.appName || packageName;
+      console.log(`[install] completed label=${appName} pkg=${packageName}`);
+      if (watch) clearPendingInstall();
+      setPendingAction({ type: "APP_INSTALLED", appName, packageName, ts: Date.now() });
+      // TODO: re-enable local TTS later (speakFallback)
+    });
+
     return () => {
       stopNativeSpeaking();
       subs.forEach((s) => s?.remove?.());
+      unsubInstall?.();
       stopVoiceService();
       disableSessionMicRouting();
       setRecordingState(false);
@@ -257,7 +392,7 @@ export const useAmbientLoop = ({
             console.log(`[ambient] skipped low-volume chunk (peak=${peakDb.toFixed(1)}dB)`);
           } else {
             console.log(`[ambient] chunk uploaded (${reason}) | appState=${appStateRef.current} | peak=${Number.isFinite(peakDb) ? peakDb.toFixed(1) : "n/a"}dB`);
-            try { await onChunkRef.current?.(uri); } catch (e) { console.warn("[ambient] upload error:", e?.message); }
+          try { await onChunkRef.current?.(uri); } catch (e) { console.warn("[ambient] upload error:", e?.message); }
           }
         }
         if (isActive && !useSessionStore.getState().isSpeaking && !useSessionStore.getState().isThinking && !cancelled) {

@@ -28,6 +28,7 @@ class FlowOverlayModule : Module() {
 
     OnDestroy {
       FlowOverlayService.destroy()
+      FlowAnnotationOverlay.clearAnnotations()
     }
 
     AsyncFunction("canDrawOverlays") {
@@ -108,6 +109,28 @@ class FlowOverlayModule : Module() {
 
     AsyncFunction("hideMascot") {
       FlowOverlayService.hideMascot()
+      null
+    }
+
+    AsyncFunction("showAnnotations") { jsonArray: String ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      return@AsyncFunction FlowAnnotationOverlay.showAnnotations(context, jsonArray)
+    }
+
+    AsyncFunction("animatePointer") { fromX: Double, fromY: Double, toX: Double, toY: Double, durationMs: Long?, showTapRipple: Boolean?, normalized: Boolean? ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      return@AsyncFunction FlowAnnotationOverlay.animatePointer(
+        context, fromX, fromY, toX, toY, durationMs ?: 480L, showTapRipple ?: true, normalized ?: true
+      )
+    }
+
+    AsyncFunction("showActionPauseBanner") { text: String, countdownMs: Long? ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      return@AsyncFunction FlowAnnotationOverlay.showActionPauseBanner(context, text, countdownMs ?: 4000L)
+    }
+
+    AsyncFunction("clearAnnotations") {
+      FlowAnnotationOverlay.clearAnnotations()
       null
     }
   }

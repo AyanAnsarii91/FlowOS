@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { askAssistant, askAssistantAudio, deleteMemory, fetchMemories, requestProactiveCheckIn, saveMemory } from "../services/ai/apiClient";
+import { loadCalendarContext } from "../services/context/calendarContext";
 import { speakReply, stopSpeaking } from "../services/audio/speechService";
 import { executeDeviceAction } from "../services/actions/actionExecutor";
 import { tryLocalFastPath } from "../utils/localIntentRouter";
@@ -147,7 +148,8 @@ export const useSessionStore = create(
         handleAssistantCheck: async (text, speaker = "owner") => {
           set({ assistantError: null, isThinking: true });
           try {
-            const res = await askAssistant({ text, speaker });
+            const calendarContext = await loadCalendarContext(18);
+            const res = await askAssistant({ text, calendarContext, speaker });
             const reply = String(res?.reply || "SILENT").trim();
             if (res?.silent || reply.toUpperCase() === "SILENT") {
               set((s) => ({ isThinking: false, orbState: s.isAwake ? "listening" : "idle" }));
@@ -213,7 +215,8 @@ export const useSessionStore = create(
           const { isActive, isSpeaking, isThinking, recentReplies } = get();
           if (!isActive || isSpeaking || isThinking) return { ok: true, silent: true };
           try {
-            const res = await requestProactiveCheckIn({ recentReplies });
+            const calendarContext = await loadCalendarContext(18);
+            const res = await requestProactiveCheckIn({ recentReplies, calendarContext });
             const reply = String(res?.reply || "SILENT").trim();
             if (res?.silent || reply.toUpperCase() === "SILENT") return { ok: true, silent: true };
             await dispatchSpokenReply(reply, "Proactive", res?.audioBase64 || null);

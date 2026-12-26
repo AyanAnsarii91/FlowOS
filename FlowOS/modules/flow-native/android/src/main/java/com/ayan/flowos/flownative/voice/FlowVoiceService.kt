@@ -60,6 +60,7 @@ class FlowVoiceService : Service() {
     authToken = intent?.getStringExtra(EXTRA_TOKEN).orEmpty()
     val durationMs = intent?.getLongExtra(EXTRA_DURATION_MS, 30L * 60L * 1000L) ?: (30L * 60L * 1000L)
     sessionEndAtMs = System.currentTimeMillis() + durationMs
+    activeInstance = this
 
     startForegroundWithNotification()
     acquirePartialWakeLock(durationMs)
@@ -74,6 +75,7 @@ class FlowVoiceService : Service() {
   override fun onDestroy() {
     running = false
     isRunning = false
+    activeInstance = null
     stopReplyPlayback()
     try { audioRecord?.stop() } catch (_: Throwable) {}
     try { audioRecord?.release() } catch (_: Throwable) {}
@@ -171,7 +173,7 @@ class FlowVoiceService : Service() {
         }
         "reply" -> {
           val replyText = msg.optString("text")
-          val actionType = msg.optString("action")
+          val actionType = if (msg.isNull("action")) "" else msg.optString("action", "").trim()
           val paramsObj = msg.optJSONObject("params")
           wakeScreenBriefly()
 
@@ -415,6 +417,26 @@ class FlowVoiceService : Service() {
     private val SENSITIVE_ACTIONS = setOf("WHATSAPP_SEND", "WHATSAPP_MSG", "PLAYSTORE_INSTALL", "PLAY_STORE", "CALL_PHONE")
 
     @Volatile var isRunning: Boolean = false
+    @Volatile var activeInstance: FlowVoiceService? = null
     @Volatile var eventCallback: ((String, Map<String, Any?>) -> Unit)? = null
+
+    fun sendControlFrame(json: String): Boolean {
+      return try {
+        val ws = activeInstance?.webSocket ?: return false
+        ws.send(json)
+      } catch (_: Throwable) {
+        false
+      }
+    }
+
+    fun stopActivePlayback(): Boolean {
+      return try {
+        val svc = activeInstance ?: return false
+        svc.stopReplyPlayback()
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    }
   }
 }

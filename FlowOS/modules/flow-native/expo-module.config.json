@@ -41,7 +41,10 @@
       "com.ayan.flowos.flownative.audiofocus.FlowAudioFocusModule",
       "com.ayan.flowos.flownative.sensors.FlowSensorsModule",
       "com.ayan.flowos.flownative.clipboard.FlowClipboardModule",
-      "com.ayan.flowos.flownative.calendar.FlowCalendarModule"
+      "com.ayan.flowos.flownative.calendar.FlowCalendarModule",
+      "com.ayan.flowos.flownative.camera.FlowCameraPreviewModule",
+      "com.ayan.flowos.flownative.device.FlowDeviceControlModule",
+      "com.ayan.flowos.flownative.device.FlowIntentBridgeModule"
     ]
   }
 }

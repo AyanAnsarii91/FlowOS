@@ -18,7 +18,23 @@ A native-accelerated, voice-first Android OS automation layer built without a ch
 - **System & Hardware Control:** Adjust stream volumes (`music`, `ring`, `alarm`, `notification`, `call`), screen brightness (`WRITE_SETTINGS`), ringer mode, DND, auto-rotate, flashlight torch, keep-awake flag, battery status & optimization exemption shortcut, installed app listing, storage stats (`StatFs`), Android 10+ `Settings.Panel` sheets, clipboard read/write, last-known location, and universal share sheet.
 - **Comms & Notifications:** Send direct SMS (API 31+ safe), read inbox/OTP SMS, query missed call logs (`.use {}` cursor cleanup), and capture incoming non-ongoing notifications into a bounded 30-item in-memory ring buffer.
 - **Proactive Triggers & Scheduling:** Listen for power connect/disconnect, low battery, wired headset plug, and Bluetooth ACL connect/disconnect events (`RECEIVER_EXPORTED` on API 33+), plus schedule Doze-safe background reminder notifications via `AlarmManager.setAndAllowWhileIdle`.
-- **Voice, RAG & 3D Avatar:** Continuous foreground PCM listening service (`FlowVoiceService`) with WebSocket streaming (`/ws/live-voice`), Bluetooth SCO routing, Gemini single-shot audio classification + MongoDB Atlas Vector Search RAG, `msedge-tts` neural Hindi/English TTS, optional on-device LLM (`react-native-litert-lm@0.9.0`), and a 3D VRM companion (`Megumi`) with word-level Hinglish/English/Devanagari lip-sync and dynamic emotes.
+- **Voice, RAG & 3D Avatar:** Continuous foreground PCM listening service (`FlowVoiceService`) with WebSocket streaming (`/ws/live-voice`, `sendControlFrame`, `stopReplyPlayback`), Bluetooth SCO routing, `FlowAudioFocus` music ducking, `FlowSensors` face-down mute & shake-to-wake, Gemini single-shot audio classification (models centralized in `backend/src/config/aiModels.js`) + MongoDB Atlas Vector Search RAG, `msedge-tts` neural Hindi/English TTS, optional on-device LLM (`react-native-litert-lm@0.9.0`), and a 3D VRM companion (`Megumi`) with word-level Hinglish/English/Devanagari lip-sync and dynamic emotes.
+- **Hybrid Vision & Dynamic Outcome Narration:** Fast `getScreenTree()` primary path (with multi-window `this.windows` fallback for modal sheets) plus JPEG vision fallback (`POST /api/vision/locate`, `POST /api/vision/ask`, `visionClient.js`) and visual status Q&A (`SCREEN_QUERY`). All 11 action recipes return structured `{ ok, code, context }` facts narrated naturally in the user's language via `POST /api/assistant/narrate` + Edge TTS (local `speakFallback` remains intentionally paused during neural TTS tuning).
+- **Gemini Live Full-Bleed Overlay & Zero-Lag Live Streams:** Edge-to-edge `<Modal>` HUD (`GeminiLiveOverlay.jsx`) with throttled `liveFrameCache` preview updates (zero standby bleed, zero tab-bar overlap, decoupled from `FlowScreen` state), plus native 30–60 fps GPU `FlowCameraPreviewView` (`TextureView`) and `FlowFrameDelta` luma-hash duplicate dropping with `pause`/`resume` support on both Camera2 and `MediaProjection` streams.
+- **Skydive-Grade Native Control & Safety:** Full-screen non-touchable `FlowAnnotationOverlay` (`circle`, `box`, `arrow`, `label`, virtual pointer with tap ripple, countdown pause banner), **double-tap Volume Down (500 ms) hardware panic stop** (`onPanicStop` → clears annotations & cancels gestures), debounced `onWindowChanged` proactive cues, `pinch` & clipboard-fallback typing, `findNodes`, active notification dismiss/action/`RemoteInput` reply + persistent ring queue, Usage Stats + `QUERY_ALL_PACKAGES` app intelligence, Telecom/DND/OEM auto-start survival, boot-persistent exact triggers (`FlowTriggerStore` + `FlowBootReceiver`), and generic `FlowIntentBridge` escape hatch.
+- **Voice Automation Recipes & Local Fast-Path:** Instant client-side `localFastPath.js` for scroll/volume/brightness (zero server round-trip), dynamic `PLAYSTORE_INSTALL` (skips Sponsored/Ad bands), 4-step `PLAYSTORE_UPDATE_ALL`, `PLAYSTORE_CANCEL`, dynamic `SEND_WHATSAPP` / `CALL_WHATSAPP` (in-chat fast path, draft-and-confirm mode, payment-only `isSafeScreen` guard), modular Instagram flows (`igReelsFlow`, `igReelWatchFlow`, `igStoryFlow`, `igPublishFlow`, `igAccountFlow`), voice file management (`FILE_ACTION`), lazy permission-gated calling (`MAKE_CALL` / `CALL_CONTACT` / `CALL_PHONE` with duplicate-contact disambiguation), and Light Cyan Glassmorphism UI.
+
+### Current Status (Ready for Final EAS Dev Build)
+- **Native modules total:** **61 Kotlin files** across **27 domain sub-packages** (**43 registered Expo modules** + 18 services/receivers/helpers/views).
+- **JS bridge organization:** All **35** native JS wrappers cleanly organized under `FlowOS/src/services/native/{media,voice,ui,comms,system}/`, with zero `useSessionStore` require cycles (decoupled via `hudBridge.js`) and strict just-in-time runtime permission checks (no first-launch bulk prompts).
+- **All native upgrades queued for the single final `eas build --profile development --platform android`:**
+  1. `FlowScreenStreamService.kt`: nullable `intent?.getLongExtra/getIntExtra` fix + `FlowFrameDelta` dedupe + `pause`/`resume`.
+  2. `withFlowNativeServices.js`: `android:canTakeScreenshot="true"`, `canRequestFilterKeyEvents="true"`, Android 14+ `foregroundServiceType` (`microphone|specialUse`, `mediaProjection`), sideload permissions with `tools:ignore`, `FlowNotificationService`, `FlowExactAlarmReceiver`, and `FlowBootReceiver`.
+  3. `FlowAccessibilityService.kt` + `FlowAccessibilityWatcher.kt`: multi-window `this.windows` fallback, double-tap Volume Down panic stop, debounced `onWindowChanged`, `pinch`, `findNodes`, and clipboard-fallback typing.
+  4. `FlowOrbView.kt` + `FlowOverlayService.kt` + `FlowAnnotationOverlay.kt`: Siri/Gemini-style glowing Canvas orb, spring glide/tap ripple, and full-screen non-touchable annotation/pointer/countdown overlay.
+  5. `FlowVoiceService.kt` + `FlowVoiceModule.kt`: `msg.isNull("action")` guard, `sendControlFrame`, and `stopReplyPlayback()`.
+  6. `FlowCameraPreviewView.kt` + `FlowCameraPreviewModule.kt` + `FlowFrameDelta.kt`: 30–60 fps GPU Camera2 preview view + frame-delta dedupe + `captureSnapshotBase64`.
+  7. `FlowNotificationService.kt` + `FlowUsageStatsModule.kt` + `FlowAppManagerModule.kt` + `FlowDeviceControlModule.kt` + `FlowTriggerStore.kt` + `FlowBootReceiver.kt` + `FlowIntentBridgeModule.kt`: proactive notifications (`RemoteInput` reply + persistent queue), usage intelligence, Telecom/DND/OEM auto-start survival, boot-persistent exact alarms, and generic intent/permission escape hatch.
 
 ---
 
@@ -129,17 +145,21 @@ Flow OS/
 │   ├── server.js                          # Entry point (dotenv, MongoDB, HTTP + WS, startup banner)
 │   └── src/
 │       ├── app.js                         # Security headers, CORS, /health, rate limiter, routers
-│       ├── config/db.js                   # Mongoose Atlas connection (dbName: "flowos")
+│       ├── config/
+│       │   ├── aiModels.js                # Centralized swappable primary/fallback Gemini model names
+│       │   └── db.js                      # Mongoose Atlas connection (dbName: "flowos")
 │       ├── controllers/                   # auth, profile, memory, assistant controllers
 │       ├── middleware/                    # authMiddleware, devUser, errorHandler, rateLimiter
 │       ├── models/                        # User.js, MemoryChunk.js
-│       ├── routes/                        # rootRoute, authRoutes, profileRoutes, memoryRoutes, assistantRoutes
+│       ├── routes/                        # rootRoute, authRoutes, profileRoutes, memoryRoutes, assistantRoutes, visionRoutes
 │       ├── services/
 │       │   ├── embeddingService.js        # Gemini embedding generator
 │       │   ├── geminiService.js           # Single-shot audio + RAG + emotion + avatarAction + guards
-│       │   ├── liveVoiceWs.js             # /ws/live-voice server with stale-request AbortController
+│       │   ├── liveVoiceWs.js             # /ws/live-voice server with stale-request AbortController & [ws:timing]
+│       │   ├── outcomeNarrator.js         # Structured { ok, code, context } -> natural spoken narration
 │       │   ├── ragService.js              # $vectorSearch + cosine fallback
-│       │   ├── ttsService.js              # msedge-tts Hindi/English + cached wake greeting
+│       │   ├── ttsService.js              # msedge-tts Hindi/English + synthesizeSpeechBase64
+│       │   ├── visionService.js           # /api/vision/locate & /api/vision/ask multimodal service
 │       │   └── weatherService.js          # Cached Open-Meteo weather (Dewas, MP)
 │       └── utils/                         # startupBanner, phoneUtils, profileContext, personalizeUtils
 │
@@ -147,135 +167,151 @@ Flow OS/
 │   ├── App.js                             # Root GestureHandler + SafeArea + AppNavigator + ServerWakeUpModal
 │   ├── app.json                           # Icons, splash, permissions & plugins (react-native-litert-lm, etc.)
 │   ├── eas.json                           # Strictly locked to android.buildType: "apk" on all profiles
-│   ├── plugins/withFlowNativeServices.js  # Registers AccessibilityService, FlowVoiceService & lock-screen flags
+│   ├── plugins/withFlowNativeServices.js  # Idempotent sideload perms, services, XML flags & receivers
 │   ├── modules/flow-native/
-│   │   ├── expo-module.config.json        # Registers all 40 Expo modules
+│   │   ├── expo-module.config.json        # Registers all 43 Expo modules (zero Name collisions)
 │   │   └── android/src/main/
-│   │       ├── AndroidManifest.xml        # Module permissions + Services + Receivers
+│   │       ├── AndroidManifest.xml        # Module permissions + Services + Receivers (tools:ignore)
 │   │       └── java/com/ayan/flowos/flownative/
 │   │           ├── accessibility/
-│   │           │   ├── FlowAccessibilityModule.kt      (342L | Name: "FlowAccessibility")
-│   │           │   ├── FlowAccessibilityService.kt     (465L | Android AccessibilityService)
-│   │           │   ├── FlowAutomationRunner.kt         (460L | Native Handler step engine)
-│   │           │   ├── FlowGestureExtrasModule.kt      ( 65L | Name: "FlowGestureExtras")
-│   │           │   ├── FlowGlobalActionsModule.kt      ( 37L | Name: "FlowGlobalActions")
-│   │           │   └── FlowScreenshotHelper.kt         ( 96L | Name: "FlowScreenshot")
+│   │           │   ├── FlowAccessibilityModule.kt      (368L | Name: "FlowAccessibility")
+│   │           │   ├── FlowAccessibilityService.kt     (484L | Android AccessibilityService + multi-window)
+│   │           │   ├── FlowAccessibilityWatcher.kt     (156L | Panic stop, window watcher, pinch, findNodes)
+│   │           │   ├── FlowAutomationRunner.kt         (459L | Native Handler step engine)
+│   │           │   ├── FlowGestureExtrasModule.kt      ( 64L | Name: "FlowGestureExtras")
+│   │           │   ├── FlowGlobalActionsModule.kt      ( 36L | Name: "FlowGlobalActions")
+│   │           │   └── FlowScreenshotHelper.kt         ( 95L | Name: "FlowScreenshot")
 │   │           ├── assistant/
-│   │           │   └── FlowAssistantService.kt         ( 44L | VoiceInteractionService / Default Assistant)
+│   │           │   └── FlowAssistantService.kt         ( 43L | VoiceInteractionService / Default Assistant)
 │   │           ├── audiofocus/
-│   │           │   └── FlowAudioFocusModule.kt         ( 83L | Name: "FlowAudioFocus")
+│   │           │   └── FlowAudioFocusModule.kt         ( 82L | Name: "FlowAudioFocus")
 │   │           ├── batteryhistory/
-│   │           │   ├── FlowBatteryHistoryModule.kt     (129L | Name: "FlowBatteryHistory")
-│   │           │   └── FlowBatteryHistoryReceiver.kt   ( 95L | BroadcastReceiver)
+│   │           │   ├── FlowBatteryHistoryModule.kt     (128L | Name: "FlowBatteryHistory")
+│   │           │   └── FlowBatteryHistoryReceiver.kt   ( 94L | BroadcastReceiver)
 │   │           ├── browser/
-│   │           │   └── FlowBrowserModule.kt            (108L | Name: "FlowBrowser")
+│   │           │   └── FlowBrowserModule.kt            (107L | Name: "FlowBrowser")
 │   │           ├── calendar/
 │   │           │   └── FlowCalendarModule.kt           ( 75L | Name: "FlowCalendar")
 │   │           ├── camera/
-│   │           │   └── FlowCameraStreamModule.kt       (190L | Name: "FlowCameraStream")
+│   │           │   ├── FlowCameraPreviewModule.kt      ( 23L | Name: "FlowCameraPreview")
+│   │           │   ├── FlowCameraPreviewView.kt        (134L | 30-60 fps GPU Camera2 TextureView)
+│   │           │   ├── FlowCameraStreamModule.kt       (222L | Name: "FlowCameraStream")
+│   │           │   └── FlowFrameDelta.kt               ( 34L | Fast downsampled luma hash)
 │   │           ├── clipboard/
 │   │           │   └── FlowClipboardModule.kt          ( 88L | Name: "FlowClipboardWatch")
 │   │           ├── clock/
-│   │           │   └── FlowClockModule.kt              ( 53L | Name: "FlowClock")
+│   │           │   └── FlowClockModule.kt              ( 52L | Name: "FlowClock")
 │   │           ├── comms/
-│   │           │   ├── FlowCommsModule.kt              (130L | Name: "FlowComms")
-│   │           │   └── FlowContactsModule.kt           (135L | Name: "FlowContacts")
+│   │           │   ├── FlowCommsModule.kt              (129L | Name: "FlowComms")
+│   │           │   └── FlowContactsModule.kt           (134L | Name: "FlowContacts")
 │   │           ├── context/
-│   │           │   └── FlowContextModule.kt            (129L | Name: "FlowContext")
+│   │           │   └── FlowContextModule.kt            (128L | Name: "FlowContext")
 │   │           ├── device/
-│   │           │   ├── FlowAppManagerModule.kt         ( 82L | Name: "FlowAppManager")
-│   │           │   ├── FlowClipboardModule.kt          ( 45L | Name: "FlowClipboard")
-│   │           │   ├── FlowConnectivityModule.kt       (141L | Name: "FlowConnectivity")
-│   │           │   ├── FlowDeviceUtilsModule.kt        (143L | Name: "FlowDeviceUtils")
-│   │           │   ├── FlowHardwareModule.kt           ( 64L | Name: "FlowHardware")
-│   │           │   ├── FlowLocationModule.kt           ( 58L | Name: "FlowLocation")
-│   │           │   ├── FlowShareModule.kt              ( 36L | Name: "FlowShare")
-│   │           │   └── FlowSystemModule.kt             (125L | Name: "FlowSystem")
+│   │           │   ├── FlowAppManagerModule.kt         (130L | Name: "FlowAppManager")
+│   │           │   ├── FlowClipboardModule.kt          ( 44L | Name: "FlowClipboard")
+│   │           │   ├── FlowConnectivityModule.kt       (140L | Name: "FlowConnectivity")
+│   │           │   ├── FlowDeviceControlModule.kt      (198L | Name: "FlowDeviceControl")
+│   │           │   ├── FlowDeviceUtilsModule.kt        (142L | Name: "FlowDeviceUtils")
+│   │           │   ├── FlowHardwareModule.kt           ( 63L | Name: "FlowHardware")
+│   │           │   ├── FlowIntentBridgeModule.kt       (180L | Name: "FlowIntentBridge")
+│   │           │   ├── FlowLocationModule.kt           ( 57L | Name: "FlowLocation")
+│   │           │   └── FlowShareModule.kt              ( 35L | Name: "FlowShare")
 │   │           ├── exactalarm/
-│   │           │   ├── FlowExactAlarmModule.kt         ( 94L | Name: "FlowExactAlarm")
-│   │           │   └── FlowExactAlarmReceiver.kt       ( 52L | BroadcastReceiver)
+│   │           │   ├── FlowBootReceiver.kt             ( 27L | BOOT_COMPLETED / MY_PACKAGE_REPLACED)
+│   │           │   ├── FlowExactAlarmModule.kt         (113L | Name: "FlowExactAlarm")
+│   │           │   ├── FlowExactAlarmReceiver.kt       ( 51L | BroadcastReceiver)
+│   │           │   └── FlowTriggerStore.kt             (126L | SharedPreferences persistent registry)
 │   │           ├── files/
-│   │           │   ├── FlowFileManagerModule.kt        (200L | Name: "FlowFileManager")
-│   │           │   └── FlowPdfModule.kt                (135L | Name: "FlowPdf")
+│   │           │   ├── FlowFileManagerModule.kt        (199L | Name: "FlowFileManager")
+│   │           │   └── FlowPdfModule.kt                (134L | Name: "FlowPdf")
 │   │           ├── location/
-│   │           │   └── FlowLocationModule.kt           ( 85L | Name: "FlowLocationNav")
+│   │           │   └── FlowLocationModule.kt           ( 84L | Name: "FlowLocationNav")
 │   │           ├── media/
-│   │           │   └── FlowMediaModule.kt              ( 43L | Name: "FlowMedia")
+│   │           │   └── FlowMediaModule.kt              ( 42L | Name: "FlowMedia")
 │   │           ├── nearby/
-│   │           │   └── FlowNearbyShareModule.kt        (167L | Name: "FlowNearbyShare")
+│   │           │   └── FlowNearbyShareModule.kt        (166L | Name: "FlowNearbyShare")
 │   │           ├── notifications/
-│   │           │   ├── FlowNotificationModule.kt       ( 74L | Name: "FlowNotifications")
-│   │           │   └── FlowNotificationService.kt      ( 92L | NotificationListenerService)
+│   │           │   ├── FlowNotificationModule.kt       ( 95L | Name: "FlowNotifications")
+│   │           │   └── FlowNotificationService.kt      (198L | Listener + RemoteInput + persistent queue)
 │   │           ├── overlay/
-│   │           │   ├── FlowOverlayModule.kt            (115L | Name: "FlowOverlay")
-│   │           │   └── FlowOverlayService.kt           (439L | WindowManager pill, highlight & animated mascot)
+│   │           │   ├── FlowAnnotationOverlay.kt        (309L | Full-screen shapes, pointer & pause banner)
+│   │           │   ├── FlowOrbView.kt                  (259L | Siri/Gemini-style Canvas glowing orb)
+│   │           │   ├── FlowOverlayModule.kt            (138L | Name: "FlowOverlay")
+│   │           │   └── FlowOverlayService.kt           (376L | WindowManager pill, highlight & orb glide)
 │   │           ├── quicktile/
-│   │           │   └── FlowQuickTileService.kt         ( 49L | Quick Settings TileService)
+│   │           │   └── FlowQuickTileService.kt         ( 48L | Quick Settings TileService)
 │   │           ├── screenstream/
-│   │           │   ├── FlowScreenStreamModule.kt       (106L | Name: "FlowScreenStream")
-│   │           │   └── FlowScreenStreamService.kt      (212L | MediaProjection 1 fps foreground streamer)
+│   │           │   ├── FlowScreenStreamModule.kt       (117L | Name: "FlowScreenStream")
+│   │           │   └── FlowScreenStreamService.kt      (222L | MediaProjection 1 fps + delta + pause/resume)
 │   │           ├── security/
-│   │           │   └── FlowBiometricModule.kt          ( 88L | Name: "FlowBiometric")
+│   │           │   └── FlowBiometricModule.kt          ( 87L | Name: "FlowBiometric")
 │   │           ├── sensors/
 │   │           │   └── FlowSensorsModule.kt            ( 98L | Name: "FlowSensors")
 │   │           ├── shortcuts/
-│   │           │   └── FlowShortcutsModule.kt          ( 67L | Name: "FlowShortcuts")
+│   │           │   └── FlowShortcutsModule.kt          ( 66L | Name: "FlowShortcuts")
 │   │           ├── triggers/
-│   │           │   ├── FlowReminderReceiver.kt         ( 53L | BroadcastReceiver)
-│   │           │   ├── FlowSchedulerModule.kt          ( 66L | Name: "FlowScheduler")
-│   │           │   └── FlowTriggerModule.kt            (115L | Name: "FlowTriggers")
+│   │           │   ├── FlowReminderReceiver.kt         ( 52L | BroadcastReceiver)
+│   │           │   ├── FlowSchedulerModule.kt          ( 65L | Name: "FlowScheduler")
+│   │           │   └── FlowTriggerModule.kt            (114L | Name: "FlowTriggers")
 │   │           ├── usagestats/
-│   │           │   └── FlowUsageStatsModule.kt         ( 87L | Name: "FlowUsageStats")
+│   │           │   └── FlowUsageStatsModule.kt         (144L | Name: "FlowUsageStats")
 │   │           └── voice/
-│   │               ├── FlowBluetoothScoModule.kt       ( 64L | Name: "FlowBluetoothSco")
-│   │               ├── FlowTtsFallbackModule.kt        (119L | Name: "FlowTtsFallback")
-│   │               ├── FlowVoiceModule.kt              ( 62L | Name: "FlowVoice")
-│   │               └── FlowVoiceService.kt             (421L | Foreground PCM + WS + MediaPlayer)
+│   │               ├── FlowBluetoothScoModule.kt       ( 63L | Name: "FlowBluetoothSco")
+│   │               ├── FlowTtsFallbackModule.kt        (118L | Name: "FlowTtsFallback")
+│   │               ├── FlowVoiceModule.kt              ( 77L | Name: "FlowVoice")
+│   │               └── FlowVoiceService.kt             (442L | Foreground PCM + WS + control frame + stop)
 │   └── src/
 │       ├── avatar/                        # 3D VRM avatar (characters.js, AvatarView, useLipSync, vrmViewerHtml, engine/)
-│       ├── components/                    # ServerWakeUpModal, FloatingTabBar, OrbVisualizer, settings/OfflineModelCard
-│       ├── hooks/                         # useAmbientLoop, useProactiveLoop, useVoiceBargeIn
+│       ├── components/
+│       │   ├── orb/                       # OrbVisualizer, GeminiLiveOverlay, LiveStreamControls, SessionOverlayBadges
+│       │   ├── settings/                  # OfflineModelCard, CapabilitiesChecklistCard
+│       │   └── navigation/                # FloatingTabBar, ServerWakeUpModal
+│       ├── config/theme.js                # Light Cyan Glassmorphism default theme tokens
+│       ├── hooks/                         # useAmbientLoop, useProactiveLoop, useVoiceBargeIn, useOverlaySync, useSessionSensors, useLiveStreamSync
 │       ├── screens/                       # Flow, Avatar, Memory, Control, Profile, PersonalizeFlow, MemoryStorage, Onboarding, Auth
 │       ├── services/
-│       │   ├── actions/                   # actionExecutor.js, recipeUtils.js, recipes/
-│       │   ├── ai/                        # apiClient.js, offlineLlmService.js
+│       │   ├── hudBridge.js               # Zero-dependency pub/sub HUD bus (breaks useSessionStore cycles)
+│       │   ├── actions/                   # actionExecutor.js, localFastPath.js, recipeUtils.js, recipes/{files,instagram,media,playstore,system,whatsapp}/
+│       │   ├── ai/                        # apiClient.js (auto __DEV__ IP), liveFrameCache.js, visionClient.js, offlineLlmService.js
 │       │   ├── audio/                     # audioService.js, speechService.js
-│       │   ├── automation/                # whatsappRecipe.js, guidedFixRunner.js, recipes/settingsFixRecipe.js
-│       │   └── native/                    # 15 JS bridge wrapper files (mapped below)
+│       │   ├── automation/                # whatsappRecipe.js, whatsappTreeHelpers.js, guidedFixRunner.js
+│       │   ├── context/                   # calendarContext.js
+│       │   ├── permissions/               # jitPermissions.js (lazy just-in-time requests)
+│       │   └── native/                    # 35 JS wrappers grouped into {media,voice,ui,comms,system}/
 │       └── store/                         # useSessionStore, useAuthStore, useThemeStore
 ```
 
-### Native Package → JS Bridge Wrapper Mapping
+### Native Package → JS Bridge Wrapper Mapping (`FlowOS/src/services/native/{media,voice,ui,comms,system}/`)
 
-| Kotlin Sub-Package | Expo Modules (`Name(...)`) | JS Wrapper (`FlowOS/src/services/native/`) |
+| Kotlin Sub-Package | Expo Modules (`Name(...)`) | JS Wrapper Path |
 | :--- | :--- | :--- |
-| `accessibility/` | `FlowAccessibility`, `FlowGlobalActions`, `FlowGestureExtras`, `FlowScreenshot` | `accessibilityService.js` (334L), `jarvisUtilsService.js` (77L), `skydiveExtrasService.js` (114L) |
-| `overlay/` | `FlowOverlay` | `skydiveExtrasService.js` (142L) |
-| `browser/` | `FlowBrowser` | `browserService.js` (55L) |
-| `screenstream/` | `FlowScreenStream` | `screenStreamService.js` (56L) |
-| `camera/` | `FlowCameraStream` | `cameraStreamService.js` (62L) |
-| `files/` | `FlowFileManager`, `FlowPdf` | `filesService.js` (82L) |
-| `device/` | `FlowDeviceUtils`, `FlowSystem`, `FlowAppManager`, `FlowConnectivity`, `FlowHardware`, `FlowClipboard`, `FlowLocation`, `FlowShare` | `deviceUtilsService.js` (84L), `systemService.js` (94L), `deviceExtraService.js` (90L), `jarvisUtilsService.js` (77L), `skydiveExtrasService.js` (142L) |
-| `comms/` | `FlowComms`, `FlowContacts` | `commsService.js` (63L) |
-| `notifications/` | `FlowNotifications` | `notificationService.js` (79L) |
-| `voice/` | `FlowVoice`, `FlowBluetoothSco`, `FlowTtsFallback` | `voiceService.js` (85L), `bluetoothScoService.js` (54L) |
-| `clock/` | `FlowClock` | `jarvisUtilsService.js` (77L) |
-| `media/` | `FlowMedia` | `jarvisUtilsService.js` (77L) |
-| `triggers/` | `FlowTriggers`, `FlowScheduler` | `triggersService.js` (60L) |
-| `location/` | `FlowLocationNav` | `locationService.js` (36L) |
+| `accessibility/` | `FlowAccessibility`, `FlowGlobalActions`, `FlowGestureExtras`, `FlowScreenshot` | `system/accessibilityService.js`, `system/skydiveControlService.js`, `system/jarvisUtilsService.js`, `ui/skydiveExtrasService.js` |
+| `overlay/` | `FlowOverlay` *(+ `FlowOrbView`, `FlowAnnotationOverlay`)* | `ui/skydiveExtrasService.js`, `ui/annotationOverlayService.js` |
+| `browser/` | `FlowBrowser` | `comms/browserService.js` |
+| `screenstream/` | `FlowScreenStream` | `media/screenStreamService.js`, `media/screenShareService.js` |
+| `camera/` | `FlowCameraStream`, `FlowCameraPreview` *(TextureView)* | `media/cameraStreamService.js`, `media/cameraPreviewService.js` |
+| `files/` | `FlowFileManager`, `FlowPdf` | `system/filesService.js` |
+| `device/` | `FlowDeviceUtils`, `FlowSystem`, `FlowAppManager`, `FlowConnectivity`, `FlowHardware`, `FlowClipboard`, `FlowLocation`, `FlowShare`, `FlowDeviceControl`, `FlowIntentBridge` | `system/deviceUtilsService.js`, `system/systemService.js`, `system/deviceExtraService.js`, `system/deviceControlService.js`, `system/intentBridgeService.js`, `system/jarvisUtilsService.js` |
+| `comms/` | `FlowComms`, `FlowContacts` | `comms/commsService.js`, `system/callingService.js` |
+| `notifications/` | `FlowNotifications` | `comms/notificationService.js`, `comms/notificationActionsService.js` |
+| `voice/` | `FlowVoice`, `FlowBluetoothSco`, `FlowTtsFallback` | `voice/voiceService.js`, `voice/bluetoothScoService.js`, `voice/audioFocusService.js` |
+| `clock/` | `FlowClock` | `system/jarvisUtilsService.js` |
+| `media/` | `FlowMedia` | `system/jarvisUtilsService.js` |
+| `triggers/` | `FlowTriggers`, `FlowScheduler` | `system/triggersService.js` |
+| `location/` | `FlowLocationNav` | `system/locationService.js` |
 | `assistant/` | *(Android `VoiceInteractionService`)* | *(system launcher / Power-button long-press)* |
 | `quicktile/` | *(Android `TileService`)* | *(Quick Settings panel tile)* |
-| `usagestats/` | `FlowUsageStats` | `usageStatsService.js` (28L) |
-| `security/` | `FlowBiometric` | `biometricService.js` (23L) |
-| `shortcuts/` | `FlowShortcuts` | `shortcutsService.js` (23L) |
-| `exactalarm/` | `FlowExactAlarm` | `exactAlarmService.js` (31L) |
-| `batteryhistory/` | `FlowBatteryHistory` | `batteryHistoryService.js` (39L) |
-| `context/` | `FlowContext` | `contextService.js` (42L) |
-| `nearby/` | `FlowNearbyShare` | `nearbyShareService.js` (64L) |
-| `audiofocus/` | `FlowAudioFocus` | `audioFocusService.js` (34L) |
-| `sensors/` | `FlowSensors` | `sensorsService.js` (33L) |
-| `clipboard/` | `FlowClipboardWatch` | `clipboardService.js` (42L) |
-| `calendar/` | `FlowCalendar` | `calendarService.js` (21L) |
+| `usagestats/` | `FlowUsageStats` | `system/usageStatsService.js` |
+| `security/` | `FlowBiometric` | `system/biometricService.js` |
+| `shortcuts/` | `FlowShortcuts` | `ui/shortcutsService.js` |
+| `exactalarm/` | `FlowExactAlarm` *(+ `FlowTriggerStore`, `FlowBootReceiver`)* | `system/exactAlarmService.js`, `system/deviceControlService.js` |
+| `batteryhistory/` | `FlowBatteryHistory` | `system/batteryHistoryService.js` |
+| `context/` | `FlowContext` | `system/contextService.js` |
+| `nearby/` | `FlowNearbyShare` | `comms/nearbyShareService.js` |
+| `audiofocus/` | `FlowAudioFocus` | `voice/audioFocusService.js` |
+| `sensors/` | `FlowSensors` | `system/sensorsService.js` |
+| `clipboard/` | `FlowClipboardWatch` | `system/clipboardService.js` |
+| `calendar/` | `FlowCalendar` | `system/calendarService.js` |
 
 ---
 
@@ -510,7 +546,7 @@ All build profiles in `FlowOS/eas.json` (`development`, `preview`, `production`)
 
 ### 3. Day-to-Day Workflow After Installing the Dev Build
 
-Once the APK is installed, all 40 native Expo modules, `react-native-litert-lm@0.9.0`, and Android services are compiled in. Start Metro and iterate purely in JS without rebuilding Kotlin:
+Once the APK is installed, all **43 native Expo modules**, `FlowCameraPreviewView`, `react-native-litert-lm@0.9.0`, and Android services are compiled in. Start Metro and iterate purely in JS without rebuilding Kotlin:
 
 ```powershell
 cd FlowOS
@@ -561,11 +597,11 @@ Sender Phone                                       Receiver Phone
 ## 9. Roadmap & Contributing
 
 ### What's Built vs. What's Next
-- **Done:** Full 20-package `flow-native` engine (33 modules / 43 `.kt` files), 20 JS bridge wrappers, Quick Settings tile, Default Digital Assistant (`VoiceInteractionService`), Usage Stats, Biometric confirmation gate, dynamic app-icon shortcuts, exact Doze-safe alarms, pure-JS Guided Fix Mode (`guidedFixRunner.js` + `settingsFixRecipe.js`), animated floating mascot overlay, 1 fps `MediaProjection` & Camera2 streams, offline Android TTS fallback, `/ws/live-voice` server with stale-request cancellation, MongoDB Atlas RAG, `msedge-tts` neural TTS, `react-native-litert-lm` service & Settings card, Character Companion registry, 3D VRM avatar (`Megumi`) with Hinglish/English/Devanagari viseme scheduler, Render cold-start modal (`ServerWakeUpModal`), cleaned branding assets, and `.apk`-locked EAS config.
+- **Done:** Full **27-domain `flow-native` engine (43 registered Expo modules / 61 `.kt` files)**, **35 domain-organized JS bridge wrappers** (`services/native/{media,voice,ui,comms,system}/`), `FlowAnnotationOverlay` + `FlowOrbView` Siri/Gemini overlay, `FlowAccessibilityWatcher` (double-tap Volume Down panic stop, debounced `onWindowChanged`, `pinch`, `findNodes`, clipboard fallback), `FlowCameraPreviewView` (GPU 30–60 fps `TextureView`) + `FlowFrameDelta` luma-hash dedupe, proactive `FlowNotificationService` (`RemoteInput` reply, actions, dismiss, persistent ring queue), `FlowUsageStats` + `QUERY_ALL_PACKAGES` app intelligence, `FlowDeviceControl` (Telecom, DND, OEM auto-start survival), `FlowTriggerStore` + `FlowBootReceiver`, `FlowIntentBridge` escape hatch, Quick Settings tile, Default Digital Assistant (`VoiceInteractionService`), Biometric confirmation gate, full-bleed `GeminiLiveOverlay` (`<Modal>`), `hudBridge.js` (zero require cycles), `localFastPath.js`, structured narration across all 11 recipes (`/api/assistant/narrate` + Edge TTS), Light Cyan Glassmorphism UI, `CapabilitiesChecklistCard`, `/ws/live-voice`, MongoDB Atlas RAG, `react-native-litert-lm`, 3D VRM avatar (`Megumi`), and `.apk`-locked EAS config.
 - **Next:**
-  - Expanding JS automation recipes on top of `FlowAutomationRunner` (Instagram, YouTube, Play Store, Files, PDF export) without new native builds.
-  - Wiring LLM tool-routing directly to `deviceExtraService`, `jarvisUtilsService`, `commsService`, `filesService`, and `skydiveExtrasService`.
-  - Explicit confirmation/pause gates before destructive actions (deleting files, sending SMS/WhatsApp, placing calls).
+  - Run the single EAS Android dev build to test all newly compiled Kotlin upgrades live on device.
+  - Wire `GeminiLiveOverlay` to swap seamlessly to `FlowCameraPreviewNativeView` once the new APK is installed.
+  - Complete PalmShare gesture pipeline (`camera/` + MediaPipe → `nearby/` → `files/`).
   - User-defined custom automation instructions persisted per account.
 
 ### Contributing Guidelines

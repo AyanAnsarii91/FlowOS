@@ -1,0 +1,51 @@
+import express from "express";
+import { requireAuth } from "../middleware/authMiddleware.js";
+import { describeScreenStatus, locateTargetOnScreen } from "../services/visionService.js";
+
+const router = express.Router();
+
+// Protect all vision endpoints with JWT auth and allow compressed JPEG base64 payloads
+router.use(requireAuth);
+router.use(express.json({ limit: "1mb" }));
+
+/**
+ * POST /api/vision/locate
+ * Body: { imageBase64: string, instruction: string }
+ * Returns: { ok, x, y, normalized: true, label, reason } or { ok: false, reason }
+ */
+router.post("/locate", async (req, res) => {
+    const imageBase64 = typeof req.body?.imageBase64 === "string" ? req.body.imageBase64.trim() : "";
+    const instruction = typeof req.body?.instruction === "string" ? req.body.instruction.trim() : "";
+
+    if (!imageBase64 || !instruction) {
+        return res.status(400).json({
+            ok: false,
+            reason: "imageBase64 and instruction are required.",
+        });
+    }
+
+    const result = await locateTargetOnScreen(imageBase64, instruction);
+    return res.status(200).json(result);
+});
+
+/**
+ * POST /api/vision/ask
+ * Body: { imageBase64: string, question: string }
+ * Returns: { ok: true, answer } or { ok: false, reason }
+ */
+router.post("/ask", async (req, res) => {
+    const imageBase64 = typeof req.body?.imageBase64 === "string" ? req.body.imageBase64.trim() : "";
+    const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+
+    if (!imageBase64 || !question) {
+        return res.status(400).json({
+            ok: false,
+            reason: "imageBase64 and question are required.",
+        });
+    }
+
+    const result = await describeScreenStatus(imageBase64, question);
+    return res.status(200).json(result);
+});
+
+export default router;

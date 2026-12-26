@@ -1,11 +1,42 @@
 import axios from "axios";
+import Constants from "expo-constants";
+
+const DEV_BACKEND_PORT = 5000;
 
 /**
- * Configure via EXPO_PUBLIC_API_URL in your Expo .env file.
- * For Android emulator use http://10.0.2.2:5000; for a physical device use your PC's LAN IP.
+ * Resolves the backend base URL:
+ * - In __DEV__: extracts the dev machine IP from Expo's hostUri / debuggerHost
+ *   so USB tethering or Wi-Fi IP changes never require editing .env.
+ * - Fallback & production: uses EXPO_PUBLIC_API_URL.
  */
-export const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL || "http://localhost:5000";
+const resolveApiBaseUrl = () => {
+  const envUrl = (process.env.EXPO_PUBLIC_API_URL || "").trim().replace(/\/+$/, "");
+
+  if (typeof __DEV__ !== "undefined" && __DEV__) {
+    const rawHost =
+      Constants.expoConfig?.hostUri ||
+      Constants.manifest2?.extra?.expoGo?.debuggerHost ||
+      "";
+    const ip = String(rawHost).split(":")[0].trim();
+    if (ip) {
+      return `http://${ip}:${DEV_BACKEND_PORT}`;
+    }
+  }
+
+  return envUrl || `http://localhost:${DEV_BACKEND_PORT}`;
+};
+
+export const API_BASE_URL = resolveApiBaseUrl();
+
+export const WS_BASE_URL = API_BASE_URL.replace(/^https:\/\//i, "wss://").replace(
+  /^http:\/\//i,
+  "ws://"
+);
+
+export const getWebSocketUrl = (path = "/ws/live-voice") => {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return `${WS_BASE_URL}${normalizedPath}`;
+};
 
 const client = axios.create({
   baseURL: API_BASE_URL,
@@ -145,9 +176,11 @@ export const askAssistantAudio = async (audioUri, speaker = "owner", isAwake = t
   }
 };
 
-export const requestProactiveCheckIn = async ({ recentReplies = [] } = {}) => {
+export const requestProactiveCheckIn = async ({ recentReplies = [], calendarContext = "" } = {}) => {
   try {
-    const { data } = await client.post("/api/assistant/proactive", { recentReplies });
+    const payload = { recentReplies };
+    if (calendarContext) payload.calendarContext = calendarContext;
+    const { data } = await client.post("/api/assistant/proactive", payload);
     return data;
   } catch (error) {
     throw new Error(extractErrorMessage(error));
@@ -187,6 +220,26 @@ export const clearChatMemories = async () => {
     return data;
   } catch (error) {
     throw new Error(extractErrorMessage(error));
+  }
+};
+
+export const narrateActionOutcome = async ({ code, ok, context = {}, userTranscript = "" }) => {
+  try {
+    const { data } = await client.post(
+      "/api/assistant/narrate",
+      { code, ok, context, userTranscript },
+      { timeout: 10000 }
+    );
+    const message = data?.message || data?.text || "";
+    return {
+      ok: Boolean(data?.ok),
+      message,
+      text: message,
+      audioBase64: data?.audioBase64 || null,
+      mimeType: data?.mimeType || (data?.audioBase64 ? "audio/mpeg" : null),
+    };
+  } catch {
+    return { ok: false, message: "", text: "", audioBase64: null, mimeType: null, reason: "network_error" };
   }
 };
 

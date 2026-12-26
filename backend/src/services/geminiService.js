@@ -1,6 +1,12 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import {
+    TEXT_MODEL_FALLBACKS,
+    TEXT_MODEL_PRIMARY,
+    VOICE_MODEL_FALLBACK,
+    VOICE_MODEL_PRIMARY,
+} from "../config/aiModels.js";
 
-const DEFAULT_PRIMARY_MODEL = "gemini-3.1-flash-lite";
+const DEFAULT_PRIMARY_MODEL = TEXT_MODEL_PRIMARY;
 const DEFAULT_MAX_OUTPUT_TOKENS = 120;
 const MODEL_TIMEOUT_MS = 8000;
 const VALID_INTENTS = ["addressed_to_ai", "side_conversation", "noise"];
@@ -35,17 +41,22 @@ const ACTION_SCHEMA_HINT = [
     '- SAVE_MEMORY: {"type":"SAVE_MEMORY","payload":{"text":"...","type":"reminder"|"note"|"plan"}}',
     '- SET_ALARM: {"type":"SET_ALARM","payload":{"hour":<0-23>,"minutes":<0-59>,"message":"..."}} (STRICT: emit ONLY when the CURRENT utterance explicitly says "alarm"/"अलार्म"/"wake me" WITH a specific time; NEVER guess a time or repeat from saved memories)',
     '- PLAY_YOUTUBE: {"type":"PLAY_YOUTUBE","payload":{"query":"..."}}',
+    '- INSTAGRAM_ACTION: {"type":"INSTAGRAM_ACTION","payload":{"op":"reels"|"reels_open"|"reels_scroll"|"reels_next"|"reels_prev"|"reels_like"|"reels_watch_start"|"reels_watch_stop"|"reels_back"|"story_open"|"story_next"|"story_prev"|"story_like"|"story_reply"|"publish_post"|"publish_reel"|"switch_account","direction":"up"|"down","scrollCount":1,"autoBackOnEnd":false,"handle":"<optional @handle>","replyText":"<optional story reply>","caption":"<optional post/reel caption>","location":"<optional location tag>"}} (preferred for all Instagram actions; INSTAGRAM_REELS kept as alias)',
     '- INSTAGRAM_REELS: {"type":"INSTAGRAM_REELS","payload":{"scrollCount":1}}',
-    '- PLAYSTORE_INSTALL: {"type":"PLAYSTORE_INSTALL","payload":{"appName":"..."}}',
-    '- SEND_WHATSAPP: {"type":"SEND_WHATSAPP","payload":{"contactName":"<clean contact name>","message":"<message text>"}} (send a WhatsApp message to a named contact from any Hindi/English/Hinglish phrasing)',
+    '- PLAYSTORE_INSTALL: {"type":"PLAYSTORE_INSTALL","payload":{"appName":"..."}} (when asked to open Play Store AND install/download an app in one sentence, ALWAYS emit PLAYSTORE_INSTALL — never OPEN_APP)',
+    '- PLAYSTORE_UPDATE_ALL: {"type":"PLAYSTORE_UPDATE_ALL","payload":{}} (when the user asks to update all apps or check for app updates on Play Store in any language or phrasing)',
+    '- PLAYSTORE_CANCEL: {"type":"PLAYSTORE_CANCEL","payload":{"appName":"<optional app name>"}} (when the user asks to cancel an ongoing Play Store download, install, or update — NEVER return action=none)',
+    '- SEND_WHATSAPP: {"type":"SEND_WHATSAPP","payload":{"contactName":"<clean contact name or __CURRENT_CHAT__>","message":"<message text>"}} (send/type a WhatsApp message; whenever NEW message text is provided for the currently open chat, ALWAYS emit SEND_WHATSAPP with contactName:"__CURRENT_CHAT__" and the new message — never CONFIRM_ACTION)',
     '- CALL_WHATSAPP: {"type":"CALL_WHATSAPP","payload":{"contactName":"<clean contact name>","callType":"audio"|"video"}} (place a WhatsApp voice/audio or video call to a named contact from any Hindi/English/Hinglish phrasing)',
-    '- WHATSAPP_SEND: {"type":"WHATSAPP_SEND","payload":{"phone":"","text":"..."}}',
-    '- CALL_PHONE: {"type":"CALL_PHONE","payload":{"number":"...","autoCall":false}}',
-    '- SYSTEM_ACTION: {"type":"SYSTEM_ACTION","payload":{"action":"BACK"|"HOME"|"RECENTS"|"NOTIFICATIONS"|"QUICK_SETTINGS"|"SCREENSHOT"|"WIFI"|"BLUETOOTH"|"HOTSPOT"|"INTERNET"}}',
-    '- MEDIA_CONTROL: {"type":"MEDIA_CONTROL","payload":{"command":"PLAY"|"PAUSE"|"NEXT"|"PREVIOUS"}}',
+    '- CONFIRM_ACTION: {"type":"CONFIRM_ACTION","payload":{}} (ONLY when the user asks to send a message that is ALREADY typed on screen with NO new message text provided)',
+    '- CALL_PHONE: {"type":"CALL_PHONE","payload":{"number":"<optional digits>","contactName":"<optional contact name>","autoCall":false}} (also supports MAKE_CALL / CALL_CONTACT for calling any contact or phone number)',
+    '- SYSTEM_ACTION: {"type":"SYSTEM_ACTION","payload":{"action":"VOLUME_UP"|"VOLUME_DOWN"|"VOLUME_MUTE"|"VOLUME_SET"|"BRIGHTNESS_UP"|"BRIGHTNESS_DOWN"|"BRIGHTNESS_SET"|"BACK"|"HOME"|"RECENTS"|"NOTIFICATIONS"|"QUICK_SETTINGS"|"SCREENSHOT"|"WIFI"|"BLUETOOTH"|"HOTSPOT"|"INTERNET","percent":<optional 0-100>,"stream":"<optional music|ring|alarm|notification|call>"}} (NEVER emit QUICK_SETTINGS for brightness requests or MEDIA_CONTROL PREVIOUS for volume requests)',
+    '- MEDIA_CONTROL: {"type":"MEDIA_CONTROL","payload":{"command":"PLAY"|"PAUSE"|"RESUME"|"TOGGLE"|"NEXT"|"PREVIOUS"|"STOP"}}',
     '- RETURN_TO_FLOW: {"type":"RETURN_TO_FLOW","payload":{}} (for any Hindi/English/Hinglish request meaning close the current app and return to you / open FlowOS / wapas aa ja / apna app khol)',
-    '- OPEN_APP: {"type":"OPEN_APP","payload":{"appName":"<clean app name e.g. YouTube, Instagram, WhatsApp, Settings>"}} (normalize multilingual app names into the clean English app label)',
-    '- SCROLL / TAP_TEXT: {"type":"SCROLL","payload":{"direction":"up"|"down"}} | {"type":"TAP_TEXT","payload":{"text":"..."}}',
+    '- OPEN_APP: {"type":"OPEN_APP","payload":{"appName":"<clean app name e.g. YouTube, Instagram, WhatsApp, Settings>","packageName":"<optional Android package name>"}} (normalize multilingual app names into the clean English app label)',
+    '- SCREEN_QUERY: {"type":"SCREEN_QUERY","payload":{"question":"<concise question about the visible screen>"}} (when the user asks about what is currently visible on their phone screen — download percentage, app status, errors, or reading text — in any language)',
+    '- FILE_ACTION: {"type":"FILE_ACTION","payload":{"op":"create_folder"|"create_file"|"rename"|"copy"|"move"|"list"|"search"|"delete","source":"<path or shortcut like Downloads/Documents>","target":"<dest path or new name>","content":"<optional text for create_file>"}} (for voice-controlled file/folder management on device storage)',
+    '- SCROLL / TAP_TEXT: {"type":"SCROLL","payload":{"direction":"up"|"down"|"left"|"right"|"top"|"bottom"}} | {"type":"TAP_TEXT","payload":{"text":"..."}}',
 ].join("\n");
 
 const TRANSCRIBE_INSTRUCTION = [
@@ -57,11 +68,11 @@ const TRANSCRIBE_INSTRUCTION = [
 const buildModelChain = (audioOnly = false) => {
     const raw = audioOnly
         ? [
-            process.env.GEMINI_AUDIO_MODEL || "gemini-3.1-flash-lite",
-            process.env.GEMINI_AUDIO_FALLBACK_MODEL || "gemini-3.5-flash-lite",
+            VOICE_MODEL_PRIMARY,
+            VOICE_MODEL_FALLBACK,
             ...(process.env.GEMINI_AUDIO_THIRD_MODEL ? [process.env.GEMINI_AUDIO_THIRD_MODEL] : []),
           ]
-        : [process.env.GEMINI_MODEL || DEFAULT_PRIMARY_MODEL, "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemma-4-31b-it"];
+        : [DEFAULT_PRIMARY_MODEL, ...TEXT_MODEL_FALLBACKS];
     return [...new Set(raw.map((m) => String(m || "").trim()).filter(Boolean))];
 };
 
@@ -109,7 +120,7 @@ const normalizeAction = (action) => {
     if (!action || typeof action !== "object") return null;
     const rawType = typeof action.type === "string" ? action.type : typeof action.action === "string" ? action.action : "";
     const type = rawType.trim().toUpperCase();
-    const allowed = ["SAVE_MEMORY", "RETURN_TO_FLOW", "OPEN_APP", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "INSTAGRAM_REELS", "PLAYSTORE_INSTALL", "PLAY_STORE", "SEND_WHATSAPP", "CALL_WHATSAPP", "WHATSAPP_SEND", "WHATSAPP_MSG", "CALL_PHONE", "SYSTEM_ACTION", "MEDIA_CONTROL", "SCROLL", "TAP_TEXT"];
+    const allowed = ["SAVE_MEMORY", "RETURN_TO_FLOW", "OPEN_APP", "SCREEN_QUERY", "FILE_ACTION", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "INSTAGRAM_ACTION", "INSTAGRAM_REELS", "PLAYSTORE_INSTALL", "PLAYSTORE_UPDATE_ALL", "PLAYSTORE_CANCEL", "PLAY_STORE", "SEND_WHATSAPP", "CALL_WHATSAPP", "WHATSAPP_SEND", "WHATSAPP_MSG", "CONFIRM_ACTION", "MODIFY_DRAFT", "CANCEL_ACTION", "CALL_PHONE", "MAKE_CALL", "CALL_CONTACT", "SYSTEM_ACTION", "MEDIA_CONTROL", "SCROLL", "TAP_TEXT"];
     if (!allowed.includes(type)) return null;
     const payload = action.payload && typeof action.payload === "object" ? action.payload : action.params && typeof action.params === "object" ? action.params : {};
     return { type, payload };
@@ -199,7 +210,8 @@ export const respondFromAudio = async (
     speaker = "owner",
     profileContext = "",
     isAwake = true,
-    signal = null
+    signal = null,
+    pendingAction = null
 ) => {
     if (!buffer || buffer.length === 0) {
         return { transcript: "", intent: "noise", important_memory: null, reply: "", action: null, silent: true, model: null, geminiMs: 0 };
@@ -207,10 +219,25 @@ export const respondFromAudio = async (
 
     const genAI = getClient();
     const base64Audio = buffer.toString("base64");
+    const pendingHint = pendingAction
+        ? [
+            `PENDING ACTION: ${JSON.stringify(pendingAction)}`,
+            'Interpret the user utterance semantically in ANY language (English/Hindi/Hinglish/etc.) relative to this pending action:',
+            '- If pendingAction.type is WHATSAPP_DRAFT:',
+            '  * Proceed/send/approve (or send what is already typed on screen) -> {"type":"CONFIRM_ACTION","payload":{}} (NEVER emit SEND_WHATSAPP with an empty message)',
+            '  * Edit/replace the typed text -> {"type":"MODIFY_DRAFT","payload":{"message":"<new text>"}}',
+            '  * Abort/cancel/don\'t send -> {"type":"CANCEL_ACTION","payload":{}}',
+            '- If pendingAction.type is APP_INSTALLED:',
+            '  * Open/launch the newly installed app -> {"type":"OPEN_APP","payload":{"appName":pendingAction.appName,"packageName":pendingAction.packageName}}',
+            '  * Decline/dismiss/later -> {"type":"CANCEL_ACTION","payload":{}}',
+            'NEVER claim the action already succeeded before the client executes it.',
+          ]
+        : [];
     const prompt = [
         `Current time: ${getIstNow()}`,
         ...(profileContext ? [profileContext] : []),
         `Speaker: ${speaker} | isAwake: ${isAwake}`,
+        ...pendingHint,
         'Listen to this audio clip. Assistant name: "Flow". Return STRICT raw JSON only (no markdown):',
         '{"transcript":"...","intent":"addressed_to_ai"|"side_conversation"|"noise","emotion":"neutral"|"happy"|"curious"|"empathetic"|"playful"|"focused","avatarAction":"none"|"raise_hand"|"jump"|"laugh"|"wave"|"nod"|"shrug"|"bow","important_memory":null|"...","reply":"...","action":null|{...}}',
         'avatarAction: set when user asks Megumi to do an emote (e.g. "raise your hand", "jump", "laugh", "wave", "bow", "shrug") or when it naturally fits the reply tone; else "none".',
@@ -219,6 +246,7 @@ export const respondFromAudio = async (
         '- "side_conversation": talking to a friend/another person nearby, calling someone else, background dialogue, TV/reels. Set reply="", action=null.',
         '- "noise": silence, cough, music, typing, short unclear blip, or unintelligible sound. Set transcript="", reply="", important_memory=null, action=null.',
         'If the audio is noisy, silent, cut off, or unclear, return transcript: "", intent: "noise", action: null. NEVER invent or guess an assistant command (like setting an alarm or playing music) that you did not clearly hear.',
+        'For device actions (SEND_WHATSAPP, CONFIRM_ACTION, CALL_WHATSAPP, SET_ALARM), NEVER claim the action is already sent/completed — say you are starting/opening/typing it. If the user only asks to send text that is already typed on screen, return CONFIRM_ACTION instead of SEND_WHATSAPP with an empty message.',
         'important_memory: concise 1-sentence fact ONLY if speech contains plans, deadlines, tasks, preferences, decisions, or names/dates worth remembering; else null.',
         'reply: populate ONLY when intent="addressed_to_ai". Max 18–22 words, Devanagari Hindi for Hindi/Hinglish or crisp English for English.',
         ACTION_SCHEMA_HINT,
@@ -229,7 +257,7 @@ export const respondFromAudio = async (
     const { output, modelName, geminiMs } = await runWithChain({
         models: buildModelChain(true),
         label: "audio-shot",
-        timeoutsMs: [5000, 5500],
+        timeoutsMs: [4000, 4500],
         signal,
         runner: async (modelName) => {
             const model = genAI.getGenerativeModel({
@@ -328,14 +356,15 @@ export const generateAssistantReply = async ({ text, speaker = "owner", calendar
 /**
  * Generates a natural proactive daily-life check-in (or "SILENT") with anti-repetition rules.
  */
-export const generateProactiveCheckIn = async ({ memories = [], weatherSummary = "", recentReplies = [] }) => {
+export const generateProactiveCheckIn = async ({ memories = [], weatherSummary = "", recentReplies = [], calendarContext = "" }) => {
     const genAI = getClient();
     const recentBlock = recentReplies.length > 0 ? recentReplies.slice(0, 5).map((r, i) => `${i + 1}. "${r}"`).join("\n") : "(None.)";
     const prompt = [
         `Current time: ${getIstNow()}`,
         `Current weather (mention ONLY if notable): ${weatherSummary || "Unavailable."}`,
+        ...(calendarContext ? [`Upcoming Calendar Events:\n${calendarContext}`] : []),
         "- NEVER give random trivia/geography facts. NEVER repeat time, temperature, or Recent Replies.",
-        '- Return exact word "SILENT" unless genuine time-sensitive reminder, notable weather, or warm time-of-day check-in (max 15–18 words).',
+        '- Return exact word "SILENT" unless genuine time-sensitive reminder, upcoming calendar event, notable weather, or warm time-of-day check-in (max 15–18 words).',
         `Saved Memories (${memories.length}):`, formatMemories(memories),
         "Recent Replies (DO NOT repeat):", recentBlock,
     ].join("\n");

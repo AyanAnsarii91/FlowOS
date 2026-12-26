@@ -82,14 +82,21 @@ class FlowAccessibilityModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("FlowAccessibility")
 
-    Events("onPackageInstalled")
+    Events("onPackageInstalled", "onPanicStop", "onWindowChanged")
 
     OnCreate {
       appContext.reactContext?.applicationContext?.let { registerPackageListener(it) }
+      FlowAccessibilityWatcher.onPanicStop = { ts ->
+        try { sendEvent("onPanicStop", mapOf("timestamp" to ts)) } catch (_: Throwable) {}
+      }
+      FlowAccessibilityWatcher.onWindowChanged = { payload ->
+        try { sendEvent("onWindowChanged", payload) } catch (_: Throwable) {}
+      }
     }
 
     OnDestroy {
       unregisterPackageListener()
+      FlowAccessibilityWatcher.cleanup()
     }
 
     AsyncFunction("isEnabled") {
@@ -336,6 +343,25 @@ class FlowAccessibilityModule : Module() {
         promise.resolve(result)
       }
       null
+    }
+
+    AsyncFunction("pinch") { cx: Double, cy: Double, startDist: Double, endDist: Double, durationMs: Double? ->
+      val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
+      return@AsyncFunction try {
+        FlowAccessibilityWatcher.performPinch(service, cx.toFloat(), cy.toFloat(), startDist.toFloat(), endDist.toFloat(), (durationMs ?: 320.0).toLong())
+      } catch (_: Throwable) { false }
+    }
+
+    AsyncFunction("typeTextWithClipboardFallback") { text: String ->
+      val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
+      return@AsyncFunction FlowAccessibilityWatcher.typeWithClipboardFallback(service, text)
+    }
+
+    AsyncFunction("findNodes") { query: String?, maxResults: Int? ->
+      val service = FlowAccessibilityService.instance ?: return@AsyncFunction "[]"
+      return@AsyncFunction try {
+        FlowAccessibilityWatcher.findNodesJson(service, query.orEmpty(), maxResults ?: 25)
+      } catch (_: Throwable) { "[]" }
     }
   }
 }

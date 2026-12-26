@@ -6,7 +6,7 @@ import {
   nativeDelay,
   tapAt,
   typeText,
-} from "../native/accessibilityService";
+} from "../native/system/accessibilityService";
 import {
   addOverlayStopListener,
   canDrawOverlays,
@@ -14,8 +14,8 @@ import {
   hideOverlay,
   showHighlight,
   showStatusPill,
-} from "../native/skydiveExtrasService";
-import { speakFallback, stopFallback } from "../native/voiceService";
+} from "../native/ui/skydiveExtrasService";
+import { speakFallback, stopFallback } from "../native/voice/voiceService";
 
 const DEFAULT_PAUSE_MS = 950;
 

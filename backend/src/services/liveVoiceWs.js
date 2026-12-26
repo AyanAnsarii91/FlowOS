@@ -13,6 +13,7 @@ const WS_PATH = "/ws/live-voice";
 const MIN_WAV_BYTES = 48000; // ~1.5s at 16 kHz, 16-bit mono PCM (drops short ambient clips)
 const REPLY_COOLDOWN_MS = 1800; // Ignore immediate post-reply tail/echo frames
 const FOLLOW_UP_WINDOW_MS = 25000; // Active follow-up window after a direct turn
+const RECENT_ACTION_CONFIRM_MS = 60000; // Allow short send/cancel confirmations after an action
 const STALE_REQUEST_MS = 4500; // Cancel stuck request if a newer audio frame arrives after 4.5s
 
 const WAKE_WORD_RE = /\bflow\b/i;
@@ -58,10 +59,20 @@ export const attachLiveVoiceWs = (server) => {
         let currentStartedAt = 0;
         let currentAbortController = null;
         let lastReplyAt = 0;
+        let lastActionAt = 0;
+        let pendingAction = null;
         let awakeUntil = 0;
 
         ws.on("message", async (data, isBinary) => {
-            if (!isBinary) return;
+            if (!isBinary) {
+                try {
+                    const msg = JSON.parse(data.toString());
+                    if (msg?.type === "pending_action") {
+                        pendingAction = msg.pendingAction || null;
+                    }
+                } catch { /* ignore malformed control frames */ }
+                return;
+            }
             const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
             if (buffer.length < MIN_WAV_BYTES) return;
 
@@ -91,6 +102,7 @@ export const attachLiveVoiceWs = (server) => {
             const isStale = () => requestId !== currentRequestId || abortController.signal.aborted;
 
             try {
+                const dbStart = Date.now();
                 const [userDoc, profileFacts, recentChat] = await Promise.all([
                     userId !== DEV_USER_ID
                         ? User.findById(userId).select("name dob gender city address occupation bio").lean().catch(() => null)
@@ -98,11 +110,17 @@ export const attachLiveVoiceWs = (server) => {
                     MemoryChunk.find({ userId, category: "profile" }).limit(18).select("text speaker type").lean(),
                     MemoryChunk.find({ userId, category: { $ne: "profile" } }).sort({ createdAt: -1 }).limit(5).select("text speaker type").lean(),
                 ]);
+                const dbMs = Date.now() - dbStart;
 
                 if (isStale()) return;
 
                 const profileContext = buildUserProfileContext(userDoc);
                 const memories = [...profileFacts, ...recentChat];
+
+                const hasRecentAction = Date.now() - lastActionAt < RECENT_ACTION_CONFIRM_MS;
+                const activePending = pendingAction && Date.now() - (pendingAction.ts || 0) < RECENT_ACTION_CONFIRM_MS
+                    ? pendingAction
+                    : null;
 
                 const shot = await respondFromAudio(
                     buffer,
@@ -110,8 +128,9 @@ export const attachLiveVoiceWs = (server) => {
                     memories,
                     "owner",
                     profileContext,
-                    isAwake,
-                    abortController.signal
+                    isAwake || Boolean(activePending) || hasRecentAction,
+                    abortController.signal,
+                    activePending
                 );
                 if (isStale() || !shot.transcript || shot.intent === "noise") return;
 
@@ -119,22 +138,39 @@ export const attachLiveVoiceWs = (server) => {
 
                 if (shot.intent !== "addressed_to_ai" || !shot.reply) return;
 
-                // Require explicit wake word when sleeping (isAwake === false)
-                if (!isAwake && !WAKE_WORD_RE.test(shot.transcript)) {
+                // Dynamic standby gate: bypass wake word when a pendingAction or recent action (<60s) is active
+                if (!isAwake && !activePending && !hasRecentAction && !WAKE_WORD_RE.test(shot.transcript)) {
                     console.log(`[liveVoiceWs] #${requestId} Dropped non-wake standby transcript="${shot.transcript}"`);
                     return;
                 }
 
                 // Defense-in-depth: never forward a hallucinated SET_ALARM without explicit alarm intent
                 let action = shot.action;
+                if (action?.type === "WHATSAPP_SEND") {
+                    action = { ...action, type: "SEND_WHATSAPP" };
+                }
                 if (action?.type === "SET_ALARM" && !ALARM_INTENT_RE.test(shot.transcript)) {
                     console.warn(`[liveVoiceWs] #${requestId} Blocked hallucinated SET_ALARM for transcript="${shot.transcript}"`);
                     action = null;
                 }
 
+                if (action?.type === "CONFIRM_ACTION" || action?.type === "CANCEL_ACTION") {
+                    pendingAction = null;
+                    lastActionAt = Date.now();
+                } else if (action?.type === "MODIFY_DRAFT") {
+                    pendingAction = {
+                        type: "WHATSAPP_DRAFT",
+                        contact: activePending?.contact || "",
+                        ts: Date.now(),
+                    };
+                    lastActionAt = Date.now();
+                } else if (action?.type) {
+                    lastActionAt = Date.now();
+                }
                 awakeUntil = Date.now() + FOLLOW_UP_WINDOW_MS;
                 safeSend(ws, {
                     type: "reply",
+                    requestId,
                     text: shot.reply,
                     emotion: shot.emotion || "neutral",
                     avatarAction: shot.avatarAction || "none",
@@ -147,13 +183,15 @@ export const attachLiveVoiceWs = (server) => {
                 const ttsMs = Date.now() - ttsStart;
                 if (isStale()) return;
 
+                const sendStart = Date.now();
                 if (audioBase64) {
                     safeSend(ws, { type: "audio", data: audioBase64 });
                 }
+                const sendMs = Date.now() - sendStart;
                 lastReplyAt = Date.now();
 
                 console.log(
-                    `[liveVoiceWs] #${requestId} userId=${userId} bytes=${buffer.length} isAwake=${isAwake} gemini_ms=${shot.geminiMs} tts_ms=${ttsMs} total_ms=${Date.now() - startedAt} action=${action?.type || "none"}`
+                    `[ws:timing] turn=#${requestId} reqId=${requestId} db_ms=${dbMs} gemini_ms=${shot.geminiMs} tts_ms=${ttsMs} send_ms=${sendMs} total_ms=${Date.now() - startedAt} action=${action?.type || "none"}`
                 );
             } catch (err) {
                 if (err?.name === "AbortError" || isStale()) return;

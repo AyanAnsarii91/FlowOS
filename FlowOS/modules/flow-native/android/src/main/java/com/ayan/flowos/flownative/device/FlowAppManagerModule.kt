@@ -77,5 +77,53 @@ class FlowAppManagerModule : Module() {
         return@AsyncFunction mapOf("ok" to false, "totalBytes" to 0L, "freeBytes" to 0L, "usedBytes" to 0L, "reason" to (err.message ?: "storage_error"))
       }
     }
+
+    AsyncFunction("getInstalledLaunchableApps") {
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "apps" to emptyList<Map<String, String>>())
+      return@AsyncFunction try {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(intent, 0)
+          .map { ri ->
+            mapOf(
+              "packageName" to ri.activityInfo.packageName.orEmpty(),
+              "label" to ri.loadLabel(pm)?.toString().orEmpty()
+            )
+          }
+          .distinctBy { it["packageName"] }
+          .sortedBy { it["label"]?.lowercase().orEmpty() }
+        mapOf("ok" to true, "apps" to apps)
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "apps" to emptyList<Map<String, String>>(), "reason" to (err.message ?: "launchable_error"))
+      }
+    }
+
+    AsyncFunction("launchAppByPackageOrName") { query: String ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "reason" to "no_context")
+      val q = query.trim()
+      if (q.isEmpty()) return@AsyncFunction mapOf("ok" to false, "reason" to "empty_query")
+      return@AsyncFunction try {
+        val pm = context.packageManager
+        pm.getLaunchIntentForPackage(q)?.let {
+          it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          context.startActivity(it)
+          return@AsyncFunction mapOf("ok" to true, "packageName" to q)
+        }
+        val norm = q.lowercase()
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = pm.queryIntentActivities(intent, 0).firstOrNull { ri ->
+          val lbl = ri.loadLabel(pm)?.toString()?.lowercase().orEmpty()
+          val pkg = ri.activityInfo.packageName.lowercase()
+          lbl == norm || lbl.contains(norm) || pkg.contains(norm)
+        } ?: return@AsyncFunction mapOf("ok" to false, "reason" to "app_not_found")
+        val targetPkg = resolved.activityInfo.packageName
+        val launch = pm.getLaunchIntentForPackage(targetPkg) ?: return@AsyncFunction mapOf("ok" to false, "reason" to "no_launch_intent")
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(launch)
+        mapOf("ok" to true, "packageName" to targetPkg, "label" to resolved.loadLabel(pm)?.toString().orEmpty())
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "reason" to (err.message ?: "launch_error"))
+      }
+    }
   }
 }

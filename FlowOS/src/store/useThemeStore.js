@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { DARK_THEME, LIGHT_THEME } from "../config/theme";
 
 export const useThemeStore = create((set) => ({
-  mode: "dark",
+  mode: "light",
   toggleTheme: () =>
     set((state) => ({ mode: state.mode === "dark" ? "light" : "dark" })),
   setThemeMode: (mode) => set({ mode: mode === "light" ? "light" : "dark" }),

@@ -57,5 +57,21 @@ class FlowVoiceModule : Module() {
     AsyncFunction("isVoiceServiceRunning") {
       return@AsyncFunction FlowVoiceService.isRunning
     }
+
+    AsyncFunction("sendControlFrame") { json: String ->
+      try {
+        return@AsyncFunction FlowVoiceService.sendControlFrame(json)
+      } catch (_: Throwable) {
+        return@AsyncFunction false
+      }
+    }
+
+    AsyncFunction("stopReplyPlayback") {
+      try {
+        return@AsyncFunction FlowVoiceService.stopActivePlayback()
+      } catch (_: Throwable) {
+        return@AsyncFunction false
+      }
+    }
   }
 }

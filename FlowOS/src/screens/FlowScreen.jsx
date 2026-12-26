@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useKeepAwake } from "expo-keep-awake";
@@ -12,11 +12,18 @@ import { useResponsive } from "../utils/responsive";
 import { useAmbientLoop } from "../hooks/useAmbientLoop";
 import { useProactiveLoop } from "../hooks/useProactiveLoop";
 import { useVoiceBargeIn } from "../hooks/useVoiceBargeIn";
+import { useOverlaySync } from "../hooks/useOverlaySync";
+import { useLiveStreamSync } from "../hooks/useLiveStreamSync";
 import { startBackgroundSession, stopBackgroundSession } from "../services/session/backgroundSessionService";
 import { configureAudioMode, requestMicPermission, stopChunkRecording } from "../services/audio/audioService";
 import { stopSpeaking } from "../services/audio/speechService";
 import OrbVisualizer from "../components/orb/OrbVisualizer";
+import SessionOverlayBadges from "../components/orb/SessionOverlayBadges";
+import LiveStreamControls from "../components/orb/LiveStreamControls";
+import GeminiLiveOverlay from "../components/orb/GeminiLiveOverlay";
 import StatusPill from "../components/common/StatusPill";
+import { clearPendingAction, executeDeviceAction, getPendingAction } from "../services/actions/actionExecutor";
+import { subscribeHudUpdates } from "../services/hudBridge";
 
 const TEST_UTTERANCE = "Dost bol raha hai 4 baje movie chalte hain";
 const formatTimer = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -33,6 +40,11 @@ export default function FlowScreen() {
 
   const [checkingFriend, setCheckingFriend] = useState(false);
   const [localError, setLocalError] = useState(null);
+  const [pendingBadge, setPendingBadge] = useState(null);
+  const [appState, setAppState] = useState(AppState.currentState);
+  const [micMuted, setMicMuted] = useState(false);
+  const live = useLiveStreamSync();
+  const ephemeralAction = useSessionStore((s) => s.ephemeralAction || null);
 
   const isActive = useSessionStore((s) => s.isActive);
   const isAwake = useSessionStore((s) => s.isAwake);
@@ -81,12 +93,42 @@ export default function FlowScreen() {
   useVoiceBargeIn({ isActive, isSpeaking, recorder: null, onBargeIn: wakeNow });
 
   useEffect(() => {
+    const sub = AppState.addEventListener("change", (next) => setAppState(next));
+    const unsubHud = subscribeHudUpdates((patch) => {
+      const activeNow = useSessionStore.getState().isActive;
+      const nextPatch = { ...patch };
+      if (nextPatch.orbState === "listening" && !activeNow) nextPatch.orbState = "idle";
+      useSessionStore.setState(nextPatch);
+    });
+    return () => { sub.remove(); unsubHud(); };
+  }, []);
+
+  useEffect(() => {
     if (!isActive) return undefined;
-    const interval = setInterval(tickTimer, 1000);
+    const interval = setInterval(() => {
+      tickTimer();
+      const nextPending = getPendingAction();
+      setPendingBadge((prev) => (prev?.ts === nextPending?.ts ? prev : nextPending));
+    }, 1000);
     return () => clearInterval(interval);
   }, [isActive, tickTimer]);
 
   useEffect(() => () => { stopSpeaking(); stopChunkRecording(); stopBackgroundSession(); }, []);
+
+  const handleOverlayStop = useCallback(async () => {
+    await stopChunkRecording();
+    await stopSpeaking();
+    await stopBackgroundSession();
+    endSession();
+  }, [endSession]);
+
+  useOverlaySync({
+    isActive,
+    appState,
+    orbState: isSpeaking ? "speaking" : isThinking ? "thinking" : orbState,
+    actionLabel: ephemeralAction,
+    onStopSession: handleOverlayStop,
+  });
 
   const durationMinutes = Math.round(sessionDuration / 60);
   const errorMessage = localError || assistantError;
@@ -170,106 +212,150 @@ export default function FlowScreen() {
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}>
       {isActive ? <KeepAwakeGuard /> : null}
-      <LinearGradient colors={theme.bgGradient} style={StyleSheet.absoluteFill} />
+      {!live.isLive ? (
+        <>
+          <LinearGradient colors={theme.bgGradient} style={StyleSheet.absoluteFill} />
 
-      <View
-        style={[
-          styles.inner,
-          {
-            paddingTop: insets.top + (isCompact ? 8 : 14),
-            paddingBottom: Math.max(insets.bottom, 12) + 86,
-            paddingHorizontal: horizontalPadding,
-            maxWidth: contentMaxWidth,
-          },
-        ]}
-      >
-        <View style={styles.topRow}>
-          <View style={styles.pillGroup}>
-            <StatusPill
-              icon={Headphones}
-              label={earbudsConnected ? "Buds" : "Off"}
-              tone={earbudsConnected ? "active" : "muted"}
-              onPress={() => { Haptics.selectionAsync(); toggleEarbuds(); }}
-            />
-            <StatusPill icon={Mic} label={isRecording ? "Loop On" : "Ready"} tone={isRecording ? "active" : "muted"} />
-          </View>
-          <Pressable
-            onPress={() => { Haptics.selectionAsync(); toggleTheme(); }}
-            accessibilityRole="button"
-            style={[styles.themeBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}
-          >
-            {isDark ? <Sun size={15} color={theme.warning} /> : <Moon size={15} color={theme.accent} />}
-          </Pressable>
-        </View>
-
-        <View style={styles.centerZone}>
-          <Text style={[styles.brand, { color: theme.text }]}>
-            {String(companionName || "FLOWOS").toUpperCase()}
-          </Text>
-          <Text style={[styles.stateText, { color: stateColor }]}>{headline}</Text>
-
-          <OrbVisualizer orbState={activeVisualState} size={orbSize} isDark={isDark} onPress={handleOrbPress} />
-
-          <View style={styles.voiceStatusRow}>
-            {statusPillMeta ? (
-              <StatusPill icon={statusPillMeta.icon} label={statusPillMeta.label} tone={statusPillMeta.tone} />
-            ) : null}
-          </View>
-
-          <Text style={[styles.timerText, { color: theme.text, fontSize: isCompact ? 36 : 44 }]}>
-            {formatTimer(timeRemaining)}
-          </Text>
-
-          {errorMessage ? (
-            <Text style={[styles.errorText, { color: theme.warning }]} numberOfLines={2}>
-              {errorMessage}
-            </Text>
-          ) : (
-            <Text style={[styles.hintText, { color: theme.textMuted }]}>
-              {isActive
-                ? 'Say "Hi Flow" or tap orb to wake instantly'
-                : "Start a hands-free ambient voice session"}
-            </Text>
-          )}
-        </View>
-
-        <View style={styles.controls}>
-          <Pressable
-            onPress={handleSessionToggle}
-            style={({ pressed }) => [
-              styles.primaryButton,
-              isActive
-                ? { backgroundColor: theme.dangerSoft, borderWidth: 1, borderColor: theme.dangerBorder }
-                : { backgroundColor: theme.accent },
-              pressed && styles.pressed,
+          <View
+            style={[
+              styles.inner,
+              {
+                paddingTop: insets.top + (isCompact ? 8 : 14),
+                paddingBottom: Math.max(insets.bottom, 12) + 86,
+                paddingHorizontal: horizontalPadding,
+                maxWidth: contentMaxWidth,
+              },
             ]}
           >
-            {isActive ? <Square size={16} color={theme.dangerText} fill={theme.dangerText} /> : <Play size={16} color={theme.accentText} fill={theme.accentText} />}
-            <Text style={[styles.primaryText, { color: isActive ? theme.dangerText : theme.accentText }]}>
-              {isActive ? "End Session" : `Start ${durationMinutes}m Session`}
-            </Text>
-          </Pressable>
+            <View style={styles.topRow}>
+              <View style={styles.pillGroup}>
+                <StatusPill
+                  icon={Headphones}
+                  label={earbudsConnected ? "Buds" : "Off"}
+                  tone={earbudsConnected ? "active" : "muted"}
+                  onPress={() => { Haptics.selectionAsync(); toggleEarbuds(); }}
+                />
+                <StatusPill icon={Mic} label={isRecording ? "Loop On" : "Ready"} tone={isRecording ? "active" : "muted"} />
+              </View>
+              <Pressable
+                onPress={() => { Haptics.selectionAsync(); toggleTheme(); }}
+                accessibilityRole="button"
+                style={[styles.themeBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}
+              >
+                {isDark ? <Sun size={15} color={theme.warning} /> : <Moon size={15} color={theme.accent} />}
+              </Pressable>
+            </View>
 
-          <View style={styles.secondaryRow}>
-            <Pressable
-              onPress={() => { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); simulateAlert(); }}
-              style={[styles.chipBtn, { backgroundColor: theme.warningSoft, borderColor: theme.warningBorder }]}
-            >
-              <AlertTriangle size={13} color={theme.warning} />
-              <Text style={[styles.chipText, { color: theme.warning }]}>Simulate Alert</Text>
-            </Pressable>
+            <View style={styles.centerZone}>
+              <Text style={[styles.brand, { color: theme.text }]}>
+                {String(companionName || "FLOWOS").toUpperCase()}
+              </Text>
+              <Text style={[styles.stateText, { color: stateColor }]}>{headline}</Text>
 
-            <Pressable
-              onPress={handleTestFriend}
-              disabled={checkingFriend}
-              style={[styles.chipBtn, { backgroundColor: theme.accentSoft, borderColor: theme.accent }]}
-            >
-              {checkingFriend ? <ActivityIndicator size="small" color={theme.accent} /> : <Volume2 size={13} color={theme.accent} />}
-              <Text style={[styles.chipText, { color: theme.accent }]}>Test Friend</Text>
-            </Pressable>
+              <OrbVisualizer orbState={activeVisualState} size={orbSize} isDark={isDark} onPress={handleOrbPress} />
+
+              <View style={styles.voiceStatusRow}>
+                {statusPillMeta ? (
+                  <StatusPill icon={statusPillMeta.icon} label={statusPillMeta.label} tone={statusPillMeta.tone} />
+                ) : null}
+              </View>
+
+              <Text style={[styles.timerText, { color: theme.text, fontSize: isCompact ? 36 : 44 }]}>
+                {formatTimer(timeRemaining)}
+              </Text>
+              <SessionOverlayBadges
+                isActive={isActive}
+                sessionDuration={sessionDuration}
+                timeRemaining={timeRemaining}
+                ephemeralAction={ephemeralAction}
+                pendingAction={pendingBadge}
+                onConfirmPending={async () => {
+                  Haptics.selectionAsync();
+                  await executeDeviceAction({ type: "CONFIRM_ACTION", payload: {} });
+                  setPendingBadge(getPendingAction());
+                }}
+                onDismissPending={() => { clearPendingAction(); setPendingBadge(null); }}
+                onStopAction={handleOverlayStop}
+              />
+
+              {errorMessage ? (
+                <Text style={[styles.errorText, { color: theme.warning }]} numberOfLines={2}>
+                  {errorMessage}
+                </Text>
+              ) : (
+                <Text style={[styles.hintText, { color: theme.textMuted }]}>
+                  {isActive
+                    ? 'Say "Hi Flow" or tap orb to wake instantly'
+                    : "Start a hands-free ambient voice session"}
+                </Text>
+              )}
+            </View>
+
+            <View style={styles.controls}>
+              <Pressable
+                onPress={handleSessionToggle}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  isActive
+                    ? { backgroundColor: theme.dangerSoft, borderWidth: 1, borderColor: theme.dangerBorder }
+                    : { backgroundColor: theme.accent },
+                  pressed && styles.pressed,
+                ]}
+              >
+                {isActive ? <Square size={16} color={theme.dangerText} fill={theme.dangerText} /> : <Play size={16} color={theme.accentText} fill={theme.accentText} />}
+                <Text style={[styles.primaryText, { color: isActive ? theme.dangerText : theme.accentText }]}>
+                  {isActive ? "End Session" : `Start ${durationMinutes}m Session`}
+                </Text>
+              </Pressable>
+
+              <LiveStreamControls
+                screenActive={live.screenActive}
+                camActive={live.camActive}
+                facing={live.facing}
+                onToggleScreen={live.toggleScreen}
+                onToggleCamera={live.toggleCamera}
+              />
+
+              <View style={styles.secondaryRow}>
+                <Pressable
+                  onPress={() => { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); simulateAlert(); }}
+                  style={[styles.chipBtn, { backgroundColor: theme.warningSoft, borderColor: theme.warningBorder }]}
+                >
+                  <AlertTriangle size={13} color={theme.warning} />
+                  <Text style={[styles.chipText, { color: theme.warning }]}>Simulate Alert</Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleTestFriend}
+                  disabled={checkingFriend}
+                  style={[styles.chipBtn, { backgroundColor: theme.accentSoft, borderColor: theme.accent }]}
+                >
+                  {checkingFriend ? <ActivityIndicator size="small" color={theme.accent} /> : <Volume2 size={13} color={theme.accent} />}
+                  <Text style={[styles.chipText, { color: theme.accent }]}>Test Friend</Text>
+                </Pressable>
+              </View>
+            </View>
           </View>
-        </View>
-      </View>
+        </>
+      ) : null}
+
+      <GeminiLiveOverlay
+        visible={live.isLive}
+        screenActive={live.screenActive}
+        camActive={live.camActive}
+        facing={live.facing}
+        orbState={activeVisualState}
+        captionText={ephemeralAction || ""}
+        isMuted={micMuted}
+        onToggleMute={() => setMicMuted((v) => !v)}
+        onWake={handleOrbPress}
+        onToggleCamera={live.toggleCamera}
+        onToggleScreen={live.toggleScreen}
+        onFlipCamera={live.flipCamera}
+        onStopAll={live.stopAll}
+        onSimulateAlert={simulateAlert}
+        onTestFriend={handleTestFriend}
+      />
     </View>
   );
 }

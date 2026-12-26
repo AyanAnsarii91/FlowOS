@@ -27,7 +27,7 @@ const SUBTITLES = [
 ];
 
 const getHealthUrls = () => {
-  const raw = process.env.EXPO_PUBLIC_API_URL || API_BASE_URL || "";
+  const raw = API_BASE_URL || process.env.EXPO_PUBLIC_API_URL || "";
   const base = raw.replace(/\/+$/, "");
   return base ? [`${base}/health`, `${base}/`] : [];
 };

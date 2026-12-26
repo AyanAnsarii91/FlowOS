@@ -3,7 +3,7 @@ import { requireOptionalNativeModule } from "expo-modules-core";
 import {
   isIgnoringBatteryOptimizations as sysIsIgnoringBatteryOptimizations,
   requestIgnoreBatteryOptimizations as sysRequestIgnoreBatteryOptimizations,
-} from "./systemService";
+} from "../system/systemService";
 
 const getModule = (name) =>
   Platform.OS === "android" ? requireOptionalNativeModule(name) : null;

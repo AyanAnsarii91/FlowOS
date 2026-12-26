@@ -8,8 +8,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -20,8 +22,11 @@ class FlowAccessibilityService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    // Minimal event handling for battery efficiency
+    FlowAccessibilityWatcher.handleWindowEvent(this, event)
   }
+
+  override fun onKeyEvent(event: KeyEvent?): Boolean =
+    if (FlowAccessibilityWatcher.handleKeyEvent(event)) true else super.onKeyEvent(event)
 
   override fun onInterrupt() {}
 
@@ -44,14 +49,27 @@ class FlowAccessibilityService : AccessibilityService() {
   }
 
   fun getScreenTreeJson(maxNodes: Int = 120): String {
-    val root = rootInActiveWindow ?: return "[]"
     val arr = JSONArray()
     try {
-      collectNodes(root, arr, maxNodes)
-    } finally {
-      safeRecycle(root)
+      val root = try { rootInActiveWindow } catch (_: Throwable) { null }
+      if (root != null) {
+        try { collectNodes(root, arr, maxNodes) } finally { safeRecycle(root) }
+      }
+      if (arr.length() == 0) {
+        val winList = try { windows?.sortedByDescending { it.layer } } catch (_: Throwable) { null }
+        for (win in winList.orEmpty()) {
+          if (win == null || win.type == AccessibilityWindowInfo.TYPE_SYSTEM) continue
+          val winRoot = try { win.root } catch (_: Throwable) { null } ?: continue
+          val pkg = winRoot.packageName?.toString().orEmpty()
+          if (pkg == "com.android.systemui") { safeRecycle(winRoot); continue }
+          try { collectNodes(winRoot, arr, maxNodes) } finally { safeRecycle(winRoot) }
+          if (arr.length() > 0) break
+        }
+      }
+      return arr.toString()
+    } catch (_: Throwable) {
+      return "[]"
     }
-    return arr.toString()
   }
 
   private fun collectNodes(node: AccessibilityNodeInfo?, out: JSONArray, maxNodes: Int) {
@@ -351,7 +369,8 @@ class FlowAccessibilityService : AccessibilityService() {
       "NOTIFICATIONS" -> GLOBAL_ACTION_NOTIFICATIONS
       "QUICK_SETTINGS" -> GLOBAL_ACTION_QUICK_SETTINGS
       "POWER_DIALOG" -> GLOBAL_ACTION_POWER_DIALOG
-      "SCREENSHOT" -> {
+      "LOCK_SCREEN" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_LOCK_SCREEN else return false
+      "SCREENSHOT", "TAKE_SCREENSHOT" -> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
           AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT
         } else {

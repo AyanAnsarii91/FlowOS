@@ -11,7 +11,7 @@ class FlowNotificationModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("FlowNotifications")
 
-    Events("onNotificationReceived")
+    Events("onNotificationReceived", "onNotificationRemoved")
 
     OnCreate {
       FlowNotificationService.eventCallback = { eventName, payload ->
@@ -68,6 +68,27 @@ class FlowNotificationModule : Module() {
         // Safe ignore
       }
       null
+    }
+
+    AsyncFunction("drainBufferedEvents") {
+      val ctx = appContext.reactContext ?: return@AsyncFunction "[]"
+      return@AsyncFunction FlowNotificationService.drainBufferedEvents(ctx)
+    }
+
+    AsyncFunction("getActiveNotifications") { limit: Int? ->
+      return@AsyncFunction try { FlowNotificationService.getActiveNotificationsJson(limit ?: 25) } catch (_: Throwable) { "[]" }
+    }
+
+    AsyncFunction("dismissNotification") { key: String ->
+      return@AsyncFunction FlowNotificationService.dismissByKey(key)
+    }
+
+    AsyncFunction("triggerAction") { key: String, actionIndex: Int ->
+      return@AsyncFunction FlowNotificationService.triggerActionByKey(key, actionIndex)
+    }
+
+    AsyncFunction("replyToNotification") { key: String, text: String ->
+      return@AsyncFunction FlowNotificationService.replyByKey(key, text)
     }
   }
 }

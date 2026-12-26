@@ -2,8 +2,6 @@ package com.ayan.flowos.flownative.overlay
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
-import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
@@ -13,38 +11,46 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.roundToInt
 
 /**
- * Lightweight programmatic WindowManager overlay controller supporting:
- * 1) A compact floating status pill with a clickable "Stop" button.
- * 2) A non-touchable translucent highlight ring + optional tooltip label.
+ * Lightweight WindowManager overlay manager:
+ * - Dark-glass status pill with live in-place caption updates & red Stop button
+ * - Non-touchable highlight ring for guided tutorials
+ * - Siri/Gemini-style glowing FlowOrbView with spring glide & tap ripple
  */
 object FlowOverlayService {
+  private const val TAG = "FlowOverlay"
   private val mainHandler = Handler(Looper.getMainLooper())
   private var windowManager: WindowManager? = null
+
   private var pillView: View? = null
+  private var pillTextView: TextView? = null
   private var highlightView: View? = null
-  private var mascotView: View? = null
-  private var mascotParams: WindowManager.LayoutParams? = null
-  private var mascotSizePx: Int = 0
-  private var mascotStateAnim: Animator? = null
-  private var mascotMoveAnim: ValueAnimator? = null
-  private var mascotBounceAnim: Animator? = null
+  private var orbContainer: FlowOrbView? = null
+  private var orbParams: WindowManager.LayoutParams? = null
+  private var orbSizePx = 0
+  private var orbMoveAnim: ValueAnimator? = null
+  private var restX = 0
+  private var restY = 0
+  private var hasRestPos = false
 
-  @Volatile
-  var onStopPressed: (() -> Unit)? = null
+  @Volatile var onStopPressed: (() -> Unit)? = null
 
-  private fun canOverlay(context: Context): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+  private fun canOverlay(context: Context): Boolean {
+    val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+    if (!allowed) Log.w(TAG, "canDrawOverlays=false — cannot show overlay")
+    return allowed
+  }
 
   private fun overlayWindowType(): Int =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -55,72 +61,65 @@ object FlowOverlayService {
     }
 
   private fun dp(context: Context, value: Int): Int =
-    TypedValue.applyDimension(
-      TypedValue.COMPLEX_UNIT_DIP,
-      value.toFloat(),
-      context.resources.displayMetrics
-    ).toInt()
+    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), context.resources.displayMetrics).roundToInt()
 
   private fun removeSafe(view: View?) {
-    if (view == null) return
-    try {
-      windowManager?.removeView(view)
-    } catch (_: Throwable) {
-      // Safe ignore if already detached
-    }
+    view ?: return
+    try { windowManager?.removeView(view) } catch (_: Throwable) {}
   }
 
+  /** Shows or updates the top dark-glass status pill in-place (zero flicker). */
   fun showStatusPill(context: Context, text: String): Boolean {
     if (!canOverlay(context)) return false
     mainHandler.post {
       try {
         val wm = (windowManager ?: context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
           .also { windowManager = it }
-        removeSafe(pillView)
 
-        val bg = GradientDrawable().apply {
-          shape = GradientDrawable.RECTANGLE
-          cornerRadius = dp(context, 24).toFloat()
-          setColor(Color.parseColor("#E60F172A"))
-          setStroke(dp(context, 1), Color.parseColor("#8038BDF8"))
+        // In-place update prevents WindowManager remove/re-add flicker
+        val existingText = pillTextView
+        if (pillView != null && existingText != null) {
+          existingText.text = text
+          return@post
         }
 
         val container = LinearLayout(context).apply {
           orientation = LinearLayout.HORIZONTAL
           gravity = Gravity.CENTER_VERTICAL
-          background = bg
           setPadding(dp(context, 14), dp(context, 8), dp(context, 10), dp(context, 8))
+          background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(context, 999).toFloat()
+            setColor(Color.argb(220, 10, 14, 26)) // rgba(10,14,26,0.86)
+            setStroke(dp(context, 1), Color.argb(130, 0, 229, 255))
+          }
+          elevation = dp(context, 8).toFloat()
         }
 
         val label = TextView(context).apply {
-          this.text = text.ifBlank { "FlowOS Active" }
-          setTextColor(Color.parseColor("#F1F5F9"))
+          this.text = text
+          setTextColor(Color.parseColor("#E6F7FF"))
           setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+          maxLines = 1
+          setPadding(0, 0, dp(context, 10), 0)
         }
 
-        val stopBg = GradientDrawable().apply {
-          shape = GradientDrawable.RECTANGLE
-          cornerRadius = dp(context, 14).toFloat()
-          setColor(Color.parseColor("#33EF4444"))
-        }
         val stopBtn = TextView(context).apply {
           this.text = "Stop"
-          setTextColor(Color.parseColor("#FCA5A5"))
+          setTextColor(Color.WHITE)
           setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-          background = stopBg
           setPadding(dp(context, 10), dp(context, 4), dp(context, 10), dp(context, 4))
+          background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(context, 999).toFloat()
+            setColor(Color.parseColor("#EF4444"))
+          }
           setOnClickListener {
-            hideOverlay()
             try { onStopPressed?.invoke() } catch (_: Throwable) {}
           }
         }
 
-        val spacer = View(context).apply {
-          layoutParams = LinearLayout.LayoutParams(dp(context, 10), 1)
-        }
-
         container.addView(label)
-        container.addView(spacer)
         container.addView(stopBtn)
 
         val params = WindowManager.LayoutParams(
@@ -131,13 +130,14 @@ object FlowOverlayService {
           PixelFormat.TRANSLUCENT
         ).apply {
           gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-          y = dp(context, 44)
+          y = dp(context, 38)
         }
 
         wm.addView(container, params)
         pillView = container
-      } catch (_: Throwable) {
-        pillView = null
+        pillTextView = label
+      } catch (err: Throwable) {
+        Log.w(TAG, "showStatusPill failed: ${err.message}")
       }
     }
     return true
@@ -147,6 +147,7 @@ object FlowOverlayService {
     mainHandler.post {
       removeSafe(pillView)
       pillView = null
+      pillTextView = null
     }
   }
 
@@ -154,58 +155,53 @@ object FlowOverlayService {
     context: Context,
     x: Double,
     y: Double,
-    radiusPx: Int,
-    label: String?,
-    normalized: Boolean
+    radiusPx: Int = 64,
+    label: String? = null,
+    normalized: Boolean = true
   ): Boolean {
     if (!canOverlay(context)) return false
     mainHandler.post {
       try {
+        removeSafe(highlightView)
+        highlightView = null
         val wm = (windowManager ?: context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
           .also { windowManager = it }
-        removeSafe(highlightView)
 
         val dm = context.resources.displayMetrics
-        val cx = (if (normalized) x.coerceIn(0.0, 1.0) * dm.widthPixels else x).toInt()
-        val cy = (if (normalized) y.coerceIn(0.0, 1.0) * dm.heightPixels else y).toInt()
-        val r = radiusPx.coerceIn(24, 240)
-        val size = r * 2
+        val cx = if (normalized) (x.coerceIn(0.0, 1.0) * dm.widthPixels).roundToInt() else x.roundToInt()
+        val cy = if (normalized) (y.coerceIn(0.0, 1.0) * dm.heightPixels).roundToInt() else y.roundToInt()
+        val r = radiusPx.coerceIn(24, 220)
 
-        val root = FrameLayout(context)
-        val ringBg = GradientDrawable().apply {
-          shape = GradientDrawable.OVAL
-          setColor(Color.parseColor("#2238BDF8"))
-          setStroke(dp(context, 3), Color.parseColor("#CC38BDF8"))
-        }
+        val wrapper = FrameLayout(context)
         val ring = View(context).apply {
-          background = ringBg
-          layoutParams = FrameLayout.LayoutParams(size, size).apply {
-            gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
+          background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.argb(38, 0, 229, 255))
+            setStroke(dp(context, 3), Color.parseColor("#00E5FF"))
           }
         }
-        root.addView(ring)
+        wrapper.addView(ring, FrameLayout.LayoutParams(r * 2, r * 2, Gravity.CENTER_HORIZONTAL or Gravity.TOP))
 
         if (!label.isNullOrBlank()) {
-          val tipBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(context, 10).toFloat()
-            setColor(Color.parseColor("#E60F172A"))
-          }
           val tip = TextView(context).apply {
-            text = label.trim()
+            this.text = label
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            background = tipBg
             setPadding(dp(context, 8), dp(context, 3), dp(context, 8), dp(context, 3))
-            layoutParams = FrameLayout.LayoutParams(
-              FrameLayout.LayoutParams.WRAP_CONTENT,
-              FrameLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-              gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-              topMargin = size + dp(context, 4)
+            background = GradientDrawable().apply {
+              shape = GradientDrawable.RECTANGLE
+              cornerRadius = dp(context, 999).toFloat()
+              setColor(Color.argb(220, 10, 14, 26))
             }
           }
-          root.addView(tip)
+          wrapper.addView(
+            tip,
+            FrameLayout.LayoutParams(
+              FrameLayout.LayoutParams.WRAP_CONTENT,
+              FrameLayout.LayoutParams.WRAP_CONTENT,
+              Gravity.CENTER_HORIZONTAL or Gravity.TOP
+            ).apply { topMargin = r * 2 + dp(context, 6) }
+          )
         }
 
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -222,11 +218,10 @@ object FlowOverlayService {
           this.x = (cx - r).coerceAtLeast(0)
           this.y = (cy - r).coerceAtLeast(0)
         }
-
-        wm.addView(root, params)
-        highlightView = root
-      } catch (_: Throwable) {
-        highlightView = null
+        wm.addView(wrapper, params)
+        highlightView = wrapper
+      } catch (err: Throwable) {
+        Log.w(TAG, "showHighlight failed: ${err.message}")
       }
     }
     return true
@@ -239,115 +234,34 @@ object FlowOverlayService {
     }
   }
 
-  private fun cancelMascotAnimators() {
-    try { mascotStateAnim?.cancel() } catch (_: Throwable) {}
-    try { mascotMoveAnim?.cancel() } catch (_: Throwable) {}
-    try { mascotBounceAnim?.cancel() } catch (_: Throwable) {}
-    mascotStateAnim = null
-    mascotMoveAnim = null
-    mascotBounceAnim = null
-  }
-
-  private fun applyMascotStateAnimation(view: View, state: String) {
-    try { mascotStateAnim?.cancel() } catch (_: Throwable) {}
-    mascotStateAnim = null
-    view.scaleX = 1f
-    view.scaleY = 1f
-    view.alpha = 1f
-    view.translationY = 0f
-
-    mascotStateAnim = when (state.trim().lowercase()) {
-      "thinking" -> ObjectAnimator.ofPropertyValuesHolder(
-        view,
-        PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0.68f),
-        PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.08f),
-        PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.08f)
-      ).apply {
-        duration = 680L
-        repeatCount = ValueAnimator.INFINITE
-        repeatMode = ValueAnimator.REVERSE
-        start()
-      }
-      "speaking" -> ObjectAnimator.ofPropertyValuesHolder(
-        view,
-        PropertyValuesHolder.ofFloat(View.SCALE_X, 0.96f, 1.14f),
-        PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.96f, 1.14f)
-      ).apply {
-        duration = 280L
-        repeatCount = ValueAnimator.INFINITE
-        repeatMode = ValueAnimator.REVERSE
-        start()
-      }
-      else -> ObjectAnimator.ofPropertyValuesHolder(
-        view,
-        PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, -6f, 6f),
-        PropertyValuesHolder.ofFloat(View.SCALE_X, 0.98f, 1.03f),
-        PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.98f, 1.03f)
-      ).apply {
-        duration = 1400L
-        repeatCount = ValueAnimator.INFINITE
-        repeatMode = ValueAnimator.REVERSE
-        interpolator = AccelerateDecelerateInterpolator()
-        start()
-      }
-    }
-  }
-
-  private fun triggerTapBounce(view: View) {
-    try { mascotBounceAnim?.cancel() } catch (_: Throwable) {}
-    mascotBounceAnim = ObjectAnimator.ofPropertyValuesHolder(
-      view,
-      PropertyValuesHolder.ofFloat(View.SCALE_X, 1.0f, 0.82f, 1.15f, 1.0f),
-      PropertyValuesHolder.ofFloat(View.SCALE_Y, 1.0f, 0.82f, 1.15f, 1.0f)
-    ).apply {
-      duration = 320L
-      start()
-    }
-  }
-
+  /** Shows or updates the glowing 54dp FlowOrbView floating orb. */
   fun showMascot(
     context: Context,
-    x: Double,
-    y: Double,
-    sizeDp: Int,
-    state: String,
-    normalized: Boolean
+    x: Double = 0.5,
+    y: Double = 0.88,
+    sizeDp: Int = 54,
+    state: String = "idle",
+    normalized: Boolean = true
   ): Boolean {
     if (!canOverlay(context)) return false
     mainHandler.post {
       try {
         val wm = (windowManager ?: context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
           .also { windowManager = it }
-        cancelMascotAnimators()
-        removeSafe(mascotView)
-
         val dm = context.resources.displayMetrics
-        val sizePx = dp(context, sizeDp.coerceIn(32, 96))
-        mascotSizePx = sizePx
-        val cx = (if (normalized) x.coerceIn(0.0, 1.0) * dm.widthPixels else x).toInt()
-        val cy = (if (normalized) y.coerceIn(0.0, 1.0) * dm.heightPixels else y).toInt()
+        val sizePx = dp(context, sizeDp.coerceIn(40, 120))
+        val targetX = if (normalized) (x.coerceIn(0.0, 1.0) * dm.widthPixels).roundToInt() - sizePx / 2 else x.roundToInt() - sizePx / 2
+        val targetY = if (normalized) (y.coerceIn(0.0, 1.0) * dm.heightPixels).roundToInt() - sizePx / 2 else y.roundToInt() - sizePx / 2
 
-        val outerBg = GradientDrawable().apply {
-          shape = GradientDrawable.OVAL
-          setColor(Color.parseColor("#E60F172A"))
-          setStroke(dp(context, 2), Color.parseColor("#CC38BDF8"))
+        val existing = orbContainer
+        if (existing != null) {
+          existing.setOrbState(state)
+          return@post
         }
-        val frame = FrameLayout(context).apply {
-          background = outerBg
-          setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
-        }
-        val iconRes = context.applicationInfo.icon
-        val img = ImageView(context).apply {
-          if (iconRes != 0) setImageResource(iconRes)
-          else setImageResource(android.R.drawable.sym_def_app_icon)
-          scaleType = ImageView.ScaleType.CENTER_CROP
-          layoutParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-          )
-        }
-        frame.addView(img)
 
+        val orb = FlowOrbView(context).apply {
+          setOrbState(state)
+        }
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
           WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
           WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -359,73 +273,97 @@ object FlowOverlayService {
           PixelFormat.TRANSLUCENT
         ).apply {
           gravity = Gravity.TOP or Gravity.START
-          this.x = (cx - sizePx / 2).coerceAtLeast(0)
-          this.y = (cy - sizePx / 2).coerceAtLeast(0)
+          this.x = targetX.coerceIn(0, (dm.widthPixels - sizePx).coerceAtLeast(0))
+          this.y = targetY.coerceIn(0, (dm.heightPixels - sizePx).coerceAtLeast(0))
         }
-
-        wm.addView(frame, params)
-        mascotView = frame
-        mascotParams = params
-        applyMascotStateAnimation(frame, state)
-      } catch (_: Throwable) {
-        mascotView = null
-        mascotParams = null
+        wm.addView(orb, params)
+        orbContainer = orb
+        orbParams = params
+        orbSizePx = sizePx
+        restX = params.x
+        restY = params.y
+        hasRestPos = true
+      } catch (err: Throwable) {
+        Log.w(TAG, "showMascot failed: ${err.message}")
       }
     }
     return true
   }
 
+  /** Glides the orb smoothly to target (x, y), pulses a tap ripple, then glides back to rest. */
   fun moveMascotTo(
     context: Context,
     x: Double,
     y: Double,
-    durationMs: Long,
-    tapPulse: Boolean,
-    normalized: Boolean
+    durationMs: Long = 420L,
+    tapPulse: Boolean = true,
+    normalized: Boolean = true
   ): Boolean {
-    val view = mascotView ?: return false
-    val params = mascotParams ?: return false
-    val wm = windowManager ?: return false
+    if (!canOverlay(context)) return false
     mainHandler.post {
-      try {
-        mascotMoveAnim?.cancel()
-        val dm = context.resources.displayMetrics
-        val half = mascotSizePx / 2
-        val targetX = ((if (normalized) x.coerceIn(0.0, 1.0) * dm.widthPixels else x).toInt() - half).coerceAtLeast(0)
-        val targetY = ((if (normalized) y.coerceIn(0.0, 1.0) * dm.heightPixels else y).toInt() - half).coerceAtLeast(0)
-        val startX = params.x
-        val startY = params.y
-        val safeDur = durationMs.coerceIn(150L, 1200L)
+      val orb = orbContainer ?: run {
+        showMascot(context, x, y, 54, "idle", normalized)
+        return@post
+      }
+      val params = orbParams ?: return@post
+      val wm = windowManager ?: return@post
+      val dm = context.resources.displayMetrics
+      val endX = (if (normalized) (x.coerceIn(0.0, 1.0) * dm.widthPixels).roundToInt() else x.roundToInt()) - orbSizePx / 2
+      val endY = (if (normalized) (y.coerceIn(0.0, 1.0) * dm.heightPixels).roundToInt() else y.roundToInt()) - orbSizePx / 2
 
-        mascotMoveAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-          duration = safeDur
-          interpolator = AccelerateDecelerateInterpolator()
-          addUpdateListener { anim ->
-            val f = anim.animatedValue as Float
-            params.x = (startX + (targetX - startX) * f).toInt()
-            params.y = (startY + (targetY - startY) * f).toInt()
-            try { wm.updateViewLayout(view, params) } catch (_: Throwable) {}
-          }
-          addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) {
-              if (tapPulse && mascotView === view) triggerTapBounce(view)
+      glideTo(wm, orb, params, endX, endY, durationMs.coerceIn(150L, 1500L)) {
+        if (tapPulse) orb.triggerTapRipple()
+        if (hasRestPos) {
+          mainHandler.postDelayed({
+            if (orbContainer === orb) {
+              glideTo(wm, orb, params, restX, restY, 520L, null)
             }
-          })
-          start()
+          }, 520L)
         }
-      } catch (_: Throwable) {
-        // Safe ignore
       }
     }
     return true
   }
 
+  private fun glideTo(
+    wm: WindowManager,
+    orb: FlowOrbView,
+    params: WindowManager.LayoutParams,
+    endX: Int,
+    endY: Int,
+    durationMs: Long,
+    onArrive: (() -> Unit)?
+  ) {
+    try { orbMoveAnim?.cancel() } catch (_: Throwable) {}
+    val startX = params.x
+    val startY = params.y
+    orbMoveAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+      duration = durationMs
+      interpolator = OvershootInterpolator(1.1f)
+      addUpdateListener { anim ->
+        val f = anim.animatedValue as Float
+        params.x = (startX + (endX - startX) * f).roundToInt()
+        params.y = (startY + (endY - startY) * f).roundToInt()
+        try { wm.updateViewLayout(orb, params) } catch (_: Throwable) {}
+      }
+      addListener(object : AnimatorListenerAdapter() {
+        override fun onAnimationEnd(animation: Animator) {
+          onArrive?.invoke()
+        }
+      })
+      start()
+    }
+  }
+
   fun hideMascot() {
     mainHandler.post {
-      cancelMascotAnimators()
-      removeSafe(mascotView)
-      mascotView = null
-      mascotParams = null
+      try { orbMoveAnim?.cancel() } catch (_: Throwable) {}
+      orbMoveAnim = null
+      orbContainer?.cleanup()
+      removeSafe(orbContainer)
+      orbContainer = null
+      orbParams = null
+      hasRestPos = false
     }
   }
 

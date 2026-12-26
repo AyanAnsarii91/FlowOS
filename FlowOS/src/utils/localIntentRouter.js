@@ -1,5 +1,5 @@
 import { stopSpeaking } from "../services/audio/speechService";
-import { scroll } from "../services/native/accessibilityService";
+import { scroll } from "../services/native/system/accessibilityService";
 
 const SILENCE_REGEX = /\b(stop|pause|chup|quiet|ruko|shant)\b/i;
 const SCROLL_DOWN_REGEX = /\b(scroll\s*down|next\s*reel|next\s*video|neeche|agla)\b/i;

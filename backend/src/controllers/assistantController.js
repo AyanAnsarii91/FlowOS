@@ -212,13 +212,21 @@ export const handleProactiveCheckIn = async (req, res, next) => {
         const recentReplies = Array.isArray(req.body?.recentReplies)
             ? req.body.recentReplies.map((r) => String(r || "").trim()).filter(Boolean).slice(0, 5)
             : [];
+        const calendarContext = typeof req.body?.calendarContext === "string"
+            ? req.body.calendarContext.trim().slice(0, 1000)
+            : "";
 
         const [weatherSummary, recentMemories] = await Promise.all([
             getDewasWeatherSummary(),
             MemoryChunk.find({ userId }).sort({ createdAt: -1 }).limit(5).select("text speaker type").lean(),
         ]);
 
-        const result = await generateProactiveCheckIn({ memories: recentMemories, weatherSummary: weatherSummary || "", recentReplies });
+        const result = await generateProactiveCheckIn({
+            memories: recentMemories,
+            weatherSummary: weatherSummary || "",
+            recentReplies,
+            calendarContext,
+        });
         const audioBase64 = !result.silent ? await synthesizeSpeechBase64(result.reply) : null;
         console.log(`[assistant-proactive] weather="${weatherSummary || "n/a"}" | tts=${Boolean(audioBase64)} | reply=${result.silent ? "SILENT" : `"${result.reply}"`}`);
 

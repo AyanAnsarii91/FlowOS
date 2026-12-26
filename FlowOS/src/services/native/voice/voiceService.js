@@ -41,6 +41,34 @@ export const isVoiceServiceRunning = async () => {
   }
 };
 
+/**
+ * Safely sends a JSON control frame (e.g. pending_action / reel_end_prompt) over the
+ * active native live-voice WebSocket. No-op returning false on older APK builds.
+ */
+export const sendControlFrame = async (payload) => {
+  if (!NativeVoice?.sendControlFrame || payload == null) return false;
+  try {
+    const json = typeof payload === "string" ? payload : JSON.stringify(payload);
+    return Boolean(await NativeVoice.sendControlFrame(json));
+  } catch (err) {
+    console.warn("[FlowVoice] sendControlFrame error:", err?.message || String(err));
+    return false;
+  }
+};
+
+/**
+ * Stops native MediaPlayer reply playback cleanly so JS expo-audio never overlaps.
+ * Safe no-op returning false on older APK builds.
+ */
+export const stopNativeSpeech = async () => {
+  if (!NativeVoice?.stopReplyPlayback) return false;
+  try {
+    return Boolean(await NativeVoice.stopReplyPlayback());
+  } catch {
+    return false;
+  }
+};
+
 export const addVoiceListener = (eventName, callback) => {
   if (!NativeVoice?.addListener) return { remove: () => {} };
   try {

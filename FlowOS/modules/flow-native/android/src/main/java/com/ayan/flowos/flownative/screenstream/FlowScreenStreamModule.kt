@@ -95,7 +95,18 @@ class FlowScreenStreamModule : Module() {
     }
 
     AsyncFunction("isStreaming") {
-      return@AsyncFunction mapOf("ok" to true, "streaming" to FlowScreenStreamService.isStreaming)
+      return@AsyncFunction mapOf("ok" to true, "streaming" to FlowScreenStreamService.isStreaming, "paused" to FlowScreenStreamService.isPaused)
+    }
+
+    AsyncFunction("pauseScreenStream") {
+      FlowScreenStreamService.isPaused = true
+      return@AsyncFunction mapOf("ok" to true, "paused" to true)
+    }
+
+    AsyncFunction("resumeScreenStream") {
+      FlowScreenStreamService.isPaused = false
+      FlowScreenStreamService.lastLumaHash = 0L
+      return@AsyncFunction mapOf("ok" to true, "paused" to false)
     }
   }
 

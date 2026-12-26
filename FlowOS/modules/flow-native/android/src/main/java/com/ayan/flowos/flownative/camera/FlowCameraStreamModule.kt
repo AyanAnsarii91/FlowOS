@@ -32,7 +32,10 @@ class FlowCameraStreamModule : Module() {
   private var workerHandler: Handler? = null
 
   @Volatile private var streaming = false
+  @Volatile private var paused = false
   @Volatile private var currentFacing = "back"
+  @Volatile private var lastLumaHash = 0L
+  @Volatile private var latestJpegB64: String? = null
   private var lastFrameMs = 0L
   private var lastIntervalMs = 1000L
   private var lastQuality = 55
@@ -53,6 +56,9 @@ class FlowCameraStreamModule : Module() {
   private fun stopInternal(emitEvent: Boolean = true) {
     val wasActive = streaming
     streaming = false
+    paused = false
+    lastLumaHash = 0L
+    latestJpegB64 = null
     try { captureSession?.stopRepeating() } catch (_: Throwable) {}
     try { captureSession?.close() } catch (_: Throwable) {}
     captureSession = null
@@ -94,6 +100,7 @@ class FlowCameraStreamModule : Module() {
         var bmp: Bitmap? = null
         var scaled: Bitmap? = null
         try {
+          if (paused) return@setOnImageAvailableListener
           val now = System.currentTimeMillis()
           if (now - lastFrameMs < lastIntervalMs) return@setOnImageAvailableListener
           lastFrameMs = now
@@ -107,9 +114,14 @@ class FlowCameraStreamModule : Module() {
             Bitmap.createScaledBitmap(bmp, lastMaxWidth, h, true)
           } else bmp
 
+          val hash = FlowFrameDelta.computeLumaHash(scaled)
+          if (hash != 0L && hash == lastLumaHash && latestJpegB64 != null) return@setOnImageAvailableListener
+          lastLumaHash = hash
+
           val out = ByteArrayOutputStream()
           scaled.compress(Bitmap.CompressFormat.JPEG, lastQuality, out)
           val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+          latestJpegB64 = b64
           safeEmit("onCameraFrame", mapOf("base64" to b64, "width" to scaled.width, "height" to scaled.height, "facing" to currentFacing, "ts" to now))
         } catch (_: Throwable) {
         } finally {
@@ -183,7 +195,27 @@ class FlowCameraStreamModule : Module() {
     }
 
     AsyncFunction("isStreaming") {
-      return@AsyncFunction mapOf("ok" to true, "streaming" to streaming, "facing" to currentFacing)
+      return@AsyncFunction mapOf("ok" to true, "streaming" to streaming, "paused" to paused, "facing" to currentFacing)
+    }
+
+    AsyncFunction("pauseStream") {
+      paused = true
+      return@AsyncFunction mapOf("ok" to true, "paused" to true)
+    }
+
+    AsyncFunction("resumeStream") {
+      paused = false
+      lastLumaHash = 0L
+      return@AsyncFunction mapOf("ok" to true, "paused" to false)
+    }
+
+    AsyncFunction("captureSnapshotBase64") { maxWidth: Int?, quality: Int? ->
+      val cached = latestJpegB64
+      return@AsyncFunction if (!cached.isNullOrEmpty()) {
+        mapOf("ok" to true, "base64" to cached, "facing" to currentFacing)
+      } else {
+        mapOf("ok" to false, "reason" to "no_frame_cached", "maxWidth" to (maxWidth ?: lastMaxWidth), "quality" to (quality ?: lastQuality))
+      }
     }
   }
 }

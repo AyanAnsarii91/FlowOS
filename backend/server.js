@@ -23,7 +23,7 @@ const startServer = async () => {
             dbName: name,
         });
         // Pre-warm bare wake greeting MP3 in background (never blocks requests)
-        getCachedWakeGreeting().catch(() => {});
+        getCachedWakeGreeting().catch(() => { });
     });
 };
 

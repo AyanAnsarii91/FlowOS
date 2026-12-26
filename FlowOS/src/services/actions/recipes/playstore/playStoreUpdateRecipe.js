@@ -1,0 +1,258 @@
+import {
+  getScreenTree,
+  isEnabled as isAccessibilityEnabled,
+  launchAppByPackage,
+  nativeDelay,
+  tapAt,
+} from "../../../native/system/accessibilityService";
+import { isSafeScreen } from "../../recipeUtils";
+import { locateAndTap } from "../../../ai/visionClient";
+
+const PLAY_STORE_PKG = "com.android.vending";
+const MAX_STEPS = 12;
+
+const PROFILE_HINTS = ["signed in", "account", "profile", "@"];
+const MANAGE_LABELS = [
+  "manage apps & device",
+  "manage apps",
+  "apps & device",
+  "apps and device",
+  "ऐप और डिवाइस मैनेज करें",
+  "डिवाइस मैनेज करें",
+];
+const IN_PROGRESS_LABELS = ["cancel all", "updating apps", "सभी को रद्द करें"];
+const CHECKING_LABELS = ["checking for updates", "अपडेट देखे जा रहे हैं"];
+const UPDATES_ROW_LABELS = [
+  "updates available",
+  "see details",
+  "see recent updates",
+  "updates",
+  "अपडेट उपलब्ध हैं",
+  "विवरण देखें",
+  "अपडेट",
+];
+const UPDATE_ALL_LABELS = ["update all", "सभी को अपडेट करें"];
+const UP_TO_DATE_LABELS = ["all apps up to date", "no updates available", "सभी ऐप अप-टू-डेट हैं"];
+
+const norm = (s) => String(s || "").trim().toLowerCase();
+const nodeText = (n) => String(n?.text || "").trim();
+const nodeDesc = (n) => String(n?.contentDescription || "").trim();
+const nodeLabel = (n) => `${nodeText(n)} ${nodeDesc(n)}`.trim();
+const isVisible = (n) => n && n.isVisibleToUser !== false;
+const isEditNode = (n) =>
+  Boolean(n?.isEditable) || String(n?.className || "").toLowerCase().includes("edittext");
+
+const getCenter = (n) => {
+  if (Number.isFinite(Number(n?.cx)) && Number.isFinite(Number(n?.cy))) {
+    return { cx: Math.round(Number(n.cx)), cy: Math.round(Number(n.cy)) };
+  }
+  const b = n?.bounds;
+  if (!b) return null;
+  const cx = Math.round((Number(b.left) + Number(b.right)) / 2);
+  const cy = Math.round((Number(b.top) + Number(b.bottom)) / 2);
+  return Number.isFinite(cx) && Number.isFinite(cy) && cx > 0 && cy > 0 ? { cx, cy } : null;
+};
+
+const tapNode = async (n) => {
+  const c = getCenter(n);
+  return c ? tapAt(c.cx, c.cy) : false;
+};
+
+const fetchTree = async () => {
+  try {
+    const raw = await getScreenTree();
+    return Array.isArray(raw) ? raw.filter(isVisible) : [];
+  } catch {
+    return [];
+  }
+};
+
+const isInPlayStore = (nodes) =>
+  nodes.some((n) => String(n?.packageName || "").toLowerCase() === PLAY_STORE_PKG);
+
+const findByLabels = (nodes, labels, { exactFirst = true } = {}) => {
+  const normed = labels.map(norm);
+  const hits = nodes.filter((n) => {
+    if (!isVisible(n) || isEditNode(n) || !getCenter(n)) return false;
+    const t = norm(nodeText(n));
+    const d = norm(nodeDesc(n));
+    const combined = `${t} ${d}`.trim();
+    return combined.length > 0 && normed.some((q) => t === q || d === q || combined.includes(q));
+  });
+  if (!hits.length) return null;
+  hits.sort((a, b) => {
+    if (exactFirst) {
+      const aExact = normed.some((q) => norm(nodeText(a)) === q || norm(nodeDesc(a)) === q) ? 1 : 0;
+      const bExact = normed.some((q) => norm(nodeText(b)) === q || norm(nodeDesc(b)) === q) ? 1 : 0;
+      if (aExact !== bExact) return bExact - aExact;
+    }
+    return (b.isClickable ? 1 : 0) - (a.isClickable ? 1 : 0);
+  });
+  return hits[0];
+};
+
+/** Finds the top-right account/profile icon on the Play Store home screen. */
+const findProfileIcon = (nodes) => {
+  const candidates = nodes.filter((n) => {
+    if (!isVisible(n) || isEditNode(n)) return false;
+    const c = getCenter(n);
+    if (!c || c.cy > 420) return false;
+    const lbl = norm(nodeLabel(n));
+    return lbl.length > 0 && PROFILE_HINTS.some((h) => lbl.includes(h));
+  });
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => {
+    const ca = getCenter(a);
+    const cb = getCenter(b);
+    return (cb.cx - ca.cx) + (ca.cy - cb.cy) * 0.5;
+  });
+  return candidates[0];
+};
+
+const waitForPlayStore = async () => {
+  for (let i = 0; i < 7; i += 1) {
+    const nodes = await fetchTree();
+    if (isInPlayStore(nodes)) return nodes;
+    await nativeDelay(400);
+  }
+  return fetchTree();
+};
+
+const logStep = (step, action, detail = "") =>
+  console.log(`[recipe:playstore:update] step=${step} action=${action}${detail ? ` ${detail}` : ""}`);
+
+/**
+ * PLAYSTORE_UPDATE_ALL (4-step real Play Store UI flow):
+ * 1. Home screen → top-right profile icon
+ * 2. Account sheet → "Manage apps & device"
+ * 3. Overview tab → wait through "Checking for updates...", tap Updates / See details
+ * 4. Downloads screen → tap "Update all" (or report up to date)
+ */
+export const runPlayStoreUpdateAll = async () => {
+  try {
+    if (!(await isAccessibilityEnabled())) {
+      return { ok: false, code: "ACCESSIBILITY_DISABLED", context: { app: "Play Store" } };
+    }
+
+    logStep(0, "launch", `pkg=${PLAY_STORE_PKG}`);
+    if (!(await launchAppByPackage(PLAY_STORE_PKG))) {
+      return { ok: false, code: "APP_NOT_INSTALLED", context: { app: "Play Store" } };
+    }
+
+    await nativeDelay(900);
+    let nodes = await waitForPlayStore();
+    let tappedProfile = false;
+    let tappedManage = false;
+    let tappedUpdatesRow = false;
+
+    for (let step = 1; step <= MAX_STEPS; step += 1) {
+      if (!nodes.length) nodes = await fetchTree();
+      if (!isSafeScreen(nodes)) {
+        return { ok: false, skipped: true, code: "PAUSED_SENSITIVE_SCREEN", context: { app: "Play Store" } };
+      }
+
+      // Already updating? Exit cleanly.
+      const inProgress = findByLabels(nodes, IN_PROGRESS_LABELS);
+      if (inProgress) {
+        logStep(step, "already_updating", `"${nodeLabel(inProgress).slice(0, 40)}"`);
+        return { ok: true, code: "UPDATES_IN_PROGRESS", context: { app: "Play Store" } };
+      }
+
+      // Step 4: Downloads screen — "All apps up to date" or "Update all"
+      const upToDate = findByLabels(nodes, UP_TO_DATE_LABELS);
+      if (upToDate) {
+        logStep(step, "up_to_date", `"${nodeLabel(upToDate).slice(0, 40)}"`);
+        return { ok: true, code: "ALREADY_UP_TO_DATE", context: { app: "Play Store" } };
+      }
+
+      const updateAll = findByLabels(nodes, UPDATE_ALL_LABELS);
+      if (updateAll) {
+        logStep(step, "tap_update_all", `"${nodeLabel(updateAll).slice(0, 40)}"`);
+        if (await tapNode(updateAll)) {
+          return { ok: true, code: "STARTED_UPDATING", context: { app: "Play Store" } };
+        }
+      }
+
+      // Step 3: Manage apps & device (Overview) — wait patiently if checking
+      if (!tappedUpdatesRow && (tappedManage || findByLabels(nodes, ["see details", "updates available", "checking for updates"]))) {
+        tappedManage = true;
+        tappedProfile = true;
+        const checking = findByLabels(nodes, CHECKING_LABELS);
+        if (checking) {
+          logStep(step, "wait_checking_updates", "polling_700ms");
+          await nativeDelay(700);
+          nodes = await fetchTree();
+          continue;
+        }
+        const updatesRow = findByLabels(nodes, UPDATES_ROW_LABELS);
+        if (updatesRow) {
+          logStep(step, "tap_updates_row", `"${nodeLabel(updatesRow).slice(0, 40)}"`);
+          if (await tapNode(updatesRow)) {
+            tappedUpdatesRow = true;
+            await nativeDelay(900);
+            nodes = await fetchTree();
+            continue;
+          }
+        }
+      }
+
+      // Step 2: Account sheet — "Manage apps & device"
+      if (!tappedManage) {
+        const manage = findByLabels(nodes, MANAGE_LABELS);
+        if (manage) {
+          logStep(step, "tap_manage_apps", `"${nodeLabel(manage).slice(0, 40)}"`);
+          if (await tapNode(manage)) {
+            tappedProfile = true;
+            tappedManage = true;
+            await nativeDelay(1100);
+            nodes = await fetchTree();
+            continue;
+          }
+        }
+      }
+
+      // Step 1: Home screen — top-right profile icon
+      if (!tappedProfile) {
+        const profile = findProfileIcon(nodes);
+        if (profile) {
+          logStep(step, "tap_profile", `"${nodeLabel(profile).slice(0, 40)}"`);
+          if (await tapNode(profile)) {
+            tappedProfile = true;
+            await nativeDelay(1000);
+            nodes = await fetchTree();
+            continue;
+          }
+        }
+      }
+
+      logStep(step, "wait", "refreshing_screen_tree");
+      if (tappedProfile) {
+        const preview = nodes
+          .map((n) => nodeLabel(n))
+          .filter(Boolean)
+          .slice(0, 15)
+          .map((s) => `"${s.slice(0, 32)}"`)
+          .join(", ");
+        console.log(`[recipe:playstore:update] visible=[${preview}]`);
+      }
+      await nativeDelay(600);
+      nodes = await fetchTree();
+    }
+
+    // Hybrid Vision fallback if polling didn't find Manage apps & device / Update all
+    if (!tappedManage) {
+      const vManage = await locateAndTap("Manage apps & device");
+      console.log(`[recipe:playstore:update] vision_fallback instruction="Manage apps & device" ok=${Boolean(vManage?.ok)}`);
+      if (vManage?.ok) return { ok: true, code: "OPENED_MANAGE_APPS", context: { app: "Play Store", target: "Manage apps & device" } };
+      return { ok: false, code: "NEEDS_USER_TAP_MANAGE", context: { app: "Play Store", target: "Manage apps & device" } };
+    } else {
+      const vUpdate = await locateAndTap("Update all button");
+      console.log(`[recipe:playstore:update] vision_fallback instruction="Update all button" ok=${Boolean(vUpdate?.ok)}`);
+      if (vUpdate?.ok) return { ok: true, code: "STARTED_UPDATING", context: { app: "Play Store" } };
+      return { ok: false, code: "UPDATE_ALL_NOT_FOUND", context: { app: "Play Store", target: "Update all" } };
+    }
+  } catch (err) {
+    console.warn("[recipe:playstore:update] error:", err?.message || String(err));
+    return { ok: false, code: "UPDATE_ERROR", context: { app: "Play Store", detail: err?.message || "unknown" } };
+  }
+};

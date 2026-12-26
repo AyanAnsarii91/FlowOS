@@ -89,5 +89,24 @@ class FlowExactAlarmModule : Module() {
         false
       }
     }
+
+    AsyncFunction("scheduleExactTrigger") { id: String, epochMs: Double, payloadJson: String? ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "reason" to "no_context")
+      return@AsyncFunction try {
+        FlowTriggerStore.schedule(context, id.trim(), epochMs.toLong(), payloadJson ?: "{}")
+      } catch (e: Throwable) {
+        mapOf("ok" to false, "reason" to (e.message ?: "trigger_schedule_error"))
+      }
+    }
+
+    AsyncFunction("cancelTrigger") { id: String ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "reason" to "no_context")
+      return@AsyncFunction FlowTriggerStore.cancel(context, id.trim())
+    }
+
+    AsyncFunction("listTriggers") {
+      val context = appContext.reactContext ?: return@AsyncFunction "[]"
+      return@AsyncFunction FlowTriggerStore.listJson(context)
+    }
   }
 }

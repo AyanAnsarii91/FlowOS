@@ -6,8 +6,8 @@ import {
   launchAppByPackage,
   scroll,
   tapAt,
-} from "../../native/accessibilityService";
-import { isSafeScreen, openUrlWithFallback, sleep } from "../recipeUtils";
+} from "../../../native/system/accessibilityService";
+import { isSafeScreen, openUrlWithFallback, sleep } from "../../recipeUtils";
 
 const isOnReelsScreen = (nodes = []) =>
   nodes.some((n) => {
@@ -26,16 +26,16 @@ export const runInstagramRecipe = async (params = {}) => {
   const launched =
     (await launchAppByPackage("com.instagram.android")) ||
     (await openUrlWithFallback("instagram://", "https://www.instagram.com"));
-  if (!launched) return { ok: false, message: "Couldn't open Instagram." };
+  if (!launched) return { ok: false, code: "INSTAGRAM_ERROR", context: { app: "Instagram", reason: "launch_failed" } };
 
   if (!(await isAccessibilityEnabled())) {
     console.log("[recipe:instagram] Accessibility off — app opened only");
-    return { ok: true, message: "Opened Instagram." };
+    return { ok: true, code: "INSTAGRAM_OPENED", context: { app: "Instagram", reels: false } };
   }
 
   await sleep(2000);
   const nodes = await getScreenTree();
-  if (!isSafeScreen(nodes)) return { ok: false, skipped: true, message: "Paused on sensitive screen." };
+  if (!isSafeScreen(nodes)) return { ok: false, skipped: true, code: "PAUSED_SENSITIVE_SCREEN", context: { app: "Instagram" } };
 
   if (!isOnReelsScreen(nodes)) {
     const tapped = await clickButtonByText(["Reels", "reels"], { skipEditable: true });
@@ -53,5 +53,5 @@ export const runInstagramRecipe = async (params = {}) => {
     console.log(`[recipe:instagram] Scrolled down (${i + 1}/${scrollCount})`);
     if (i < scrollCount - 1) await sleep(800);
   }
-  return { ok: true, message: "Opened Instagram Reels." };
+  return { ok: true, code: "INSTAGRAM_ACTION_DONE", context: { app: "Instagram", scrollCount } };
 };

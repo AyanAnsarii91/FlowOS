@@ -5,8 +5,8 @@ import {
   isEnabled as isAccessibilityEnabled,
   performDelayedSmartTap,
   tapAt,
-} from "../../native/accessibilityService";
-import { openUrlWithFallback, sleep, tapNodeCenter } from "../recipeUtils";
+} from "../../../native/system/accessibilityService";
+import { openUrlWithFallback, sleep, tapNodeCenter } from "../../recipeUtils";
 
 const YT_PACKAGE = "com.google.android.youtube";
 const SKIP_TERMS = [
@@ -52,7 +52,7 @@ const findRealVideoNode = (nodes) => {
  */
 export const runYoutubeRecipe = async (params = {}) => {
   const query = String(params.query || "").trim();
-  if (!query) return { ok: false, message: "Please tell me what to play on YouTube." };
+  if (!query) return { ok: false, code: "YOUTUBE_ERROR", context: { app: "YouTube", reason: "missing_query" } };
 
   const encoded = encodeURIComponent(query);
   console.log(`[recipe:youtube] Searching "${query}"`);
@@ -60,11 +60,11 @@ export const runYoutubeRecipe = async (params = {}) => {
     `vnd.youtube://results?search_query=${encoded}`,
     `https://www.youtube.com/results?search_query=${encoded}`
   );
-  if (!opened) return { ok: false, message: "Couldn't open YouTube." };
+  if (!opened) return { ok: false, code: "YOUTUBE_ERROR", context: { app: "YouTube", query, reason: "launch_failed" } };
 
   if (!(await isAccessibilityEnabled())) {
     console.log("[recipe:youtube] Accessibility off — search opened only");
-    return { ok: true, message: `Opened YouTube search for ${query}.` };
+    return { ok: true, code: "YOUTUBE_SEARCHED", context: { app: "YouTube", query } };
   }
 
   // Preferred native path (immune to JS background throttling)
@@ -73,9 +73,9 @@ export const runYoutubeRecipe = async (params = {}) => {
     const nativeRes = await performDelayedSmartTap(YT_PACKAGE, queryKeywords, SKIP_TERMS, 2000, 8, 600);
     console.log(`[recipe:youtube] native result:`, JSON.stringify(nativeRes));
     if (nativeRes?.ok) {
-      return { ok: true, message: `Playing ${query} on YouTube.` };
+      return { ok: true, code: "YOUTUBE_PLAYING", context: { app: "YouTube", query } };
     }
-    return { ok: false, message: `Opened YouTube search, couldn't auto-play (${nativeRes?.reason || "unknown"}).` };
+    return { ok: false, code: "YOUTUBE_NOT_FOUND", context: { app: "YouTube", query, reason: nativeRes?.reason || "not_found" } };
   }
 
   // JS fallback for older builds without performDelayedSmartTap
@@ -96,7 +96,7 @@ export const runYoutubeRecipe = async (params = {}) => {
       const { ok, cx, cy } = await tapNodeCenter(node);
       if (ok) {
         console.log(`[recipe:youtube] js fallback tapped="${label}" at (${cx}, ${cy})`);
-        return { ok: true, message: `Playing ${query} on YouTube.` };
+        return { ok: true, code: "YOUTUBE_PLAYING", context: { app: "YouTube", query } };
       }
     }
     if (attempt < 5) await sleep(600);
@@ -104,10 +104,10 @@ export const runYoutubeRecipe = async (params = {}) => {
 
   if (lastWasFlowOs) {
     console.warn("[recipe:youtube] Aborted fallback tap — FlowOS UI still in foreground");
-    return { ok: false, message: "YouTube didn't come to foreground in time." };
+    return { ok: false, code: "YOUTUBE_ERROR", context: { app: "YouTube", query, reason: "foreground_timeout" } };
   }
 
   const { width, height } = Dimensions.get("window");
   await tapAt(Math.round(width * 0.5), Math.round(height * 0.42));
-  return { ok: true, message: `Opened ${query} on YouTube.` };
+  return { ok: true, code: "YOUTUBE_SEARCHED", context: { app: "YouTube", query } };
 };
