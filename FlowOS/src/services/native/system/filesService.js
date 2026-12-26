@@ -6,6 +6,7 @@ const getModule = (name) =>
 
 const FileManagerNative = getModule("FlowFileManager");
 const PdfNative = getModule("FlowPdf");
+const MediaStoreNative = getModule("FlowMediaStore");
 
 const safeCall = async (fn, fallback) => {
   try {
@@ -78,4 +79,41 @@ export const createPdfFromText = ({ text = "", fileName = null, folder = "Docume
         () => PdfNative.createPdfFromText(String(text), fileName ? String(fileName) : null, folder ? String(folder) : null),
         { ok: false, reason: "error" }
       )
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+// --- Extended File I/O & Gallery Scan ---
+export const readFile = (path = "", encoding = "utf8") =>
+  FileManagerNative?.readFile
+    ? safeCall(() => FileManagerNative.readFile(String(path), String(encoding)), { ok: false, content: "", reason: "error" })
+    : Promise.resolve({ ok: false, content: "", reason: "native_unavailable" });
+
+export const writeFileBase64 = (path = "", base64 = "") =>
+  FileManagerNative?.writeFileBase64
+    ? safeCall(() => FileManagerNative.writeFileBase64(String(path), String(base64)), { ok: false, reason: "error" })
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+export const statFile = (path = "") =>
+  FileManagerNative?.stat
+    ? safeCall(() => FileManagerNative.stat(String(path)), { ok: false, exists: false, reason: "error" })
+    : Promise.resolve({ ok: false, exists: false, reason: "native_unavailable" });
+
+export const fileExists = (path = "") =>
+  FileManagerNative?.exists
+    ? safeCall(() => FileManagerNative.exists(String(path)), false)
+    : Promise.resolve(false);
+
+export const scanMedia = (path = "") =>
+  FileManagerNative?.scanMedia
+    ? safeCall(() => FileManagerNative.scanMedia(String(path)), { ok: false, reason: "error" })
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+// --- MediaStore Query & Scoped-Storage Gallery Save ---
+export const queryMedia = (opts = {}) =>
+  MediaStoreNative?.queryMedia
+    ? safeCall(() => MediaStoreNative.queryMedia(opts), { ok: false, items: [], reason: "error" })
+    : Promise.resolve({ ok: false, items: [], reason: "native_unavailable" });
+
+export const saveMediaToGallery = (opts = {}) =>
+  MediaStoreNative?.saveMediaToGallery
+    ? safeCall(() => MediaStoreNative.saveMediaToGallery(opts), { ok: false, reason: "error" })
     : Promise.resolve({ ok: false, reason: "native_unavailable" });

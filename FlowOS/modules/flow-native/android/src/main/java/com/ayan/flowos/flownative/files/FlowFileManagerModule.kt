@@ -3,10 +3,12 @@ package com.ayan.flowos.flownative.files
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.util.Base64
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -190,9 +192,73 @@ class FlowFileManagerModule : Module() {
         val target = resolvePath(path)
         if (!target.exists()) return@AsyncFunction mapOf("ok" to false, "deleted" to false, "reason" to "not_found")
         val deleted = target.deleteRecursively()
+        if (deleted) {
+          appContext.reactContext?.let { ctx ->
+            try { MediaScannerConnection.scanFile(ctx, arrayOf(target.absolutePath), null, null) } catch (_: Throwable) {}
+          }
+        }
         mapOf("ok" to deleted, "deleted" to deleted)
       } catch (err: Throwable) {
         mapOf("ok" to false, "deleted" to false, "reason" to (err.message ?: "delete_error"))
+      }
+    }
+
+    AsyncFunction("readFile") { path: String, encoding: String? ->
+      return@AsyncFunction try {
+        val file = resolvePath(path)
+        if (!file.exists() || !file.isFile) {
+          mapOf("ok" to false, "content" to "", "reason" to "not_a_file")
+        } else {
+          val enc = encoding?.trim()?.lowercase() ?: "utf8"
+          val content = if (enc == "base64") {
+            Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+          } else {
+            file.readText(Charsets.UTF_8)
+          }
+          mapOf("ok" to true, "path" to file.absolutePath, "encoding" to enc, "content" to content, "sizeBytes" to file.length())
+        }
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "content" to "", "reason" to (err.message ?: "read_error"))
+      }
+    }
+
+    AsyncFunction("writeFileBase64") { path: String, base64: String ->
+      return@AsyncFunction try {
+        val file = resolvePath(path)
+        file.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        file.writeBytes(bytes)
+        appContext.reactContext?.let { ctx ->
+          try { MediaScannerConnection.scanFile(ctx, arrayOf(file.absolutePath), null, null) } catch (_: Throwable) {}
+        }
+        mapOf("ok" to true, "path" to file.absolutePath, "sizeBytes" to bytes.size.toLong())
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "reason" to (err.message ?: "write_base64_error"))
+      }
+    }
+
+    AsyncFunction("stat") { path: String ->
+      return@AsyncFunction try {
+        val target = resolvePath(path)
+        if (!target.exists()) mapOf("ok" to false, "exists" to false, "reason" to "not_found")
+        else toItemMap(target) + mapOf("ok" to true, "exists" to true, "isFile" to target.isFile)
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "exists" to false, "reason" to (err.message ?: "stat_error"))
+      }
+    }
+
+    AsyncFunction("exists") { path: String ->
+      return@AsyncFunction try { resolvePath(path).exists() } catch (_: Throwable) { false }
+    }
+
+    AsyncFunction("scanMedia") { path: String ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "reason" to "no_context")
+      return@AsyncFunction try {
+        val target = resolvePath(path)
+        MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), null, null)
+        mapOf("ok" to true, "path" to target.absolutePath)
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "reason" to (err.message ?: "scan_error"))
       }
     }
   }

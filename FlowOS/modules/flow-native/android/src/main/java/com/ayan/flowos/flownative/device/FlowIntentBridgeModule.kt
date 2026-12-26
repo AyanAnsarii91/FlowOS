@@ -2,6 +2,7 @@ package com.ayan.flowos.flownative.device
 
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,16 +11,36 @@ import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.ayan.flowos.flownative.accessibility.FlowAccessibilityService
 import com.ayan.flowos.flownative.notifications.FlowNotificationService
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
  * Generic future-proof Android intent/broadcast escape hatch & unified special-permission inspector.
  */
 class FlowIntentBridgeModule : Module() {
+  private fun toShareUri(context: Context, raw: String): Uri? {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return null
+    return try {
+      if (clean.startsWith("content://") || clean.startsWith("http://") || clean.startsWith("https://")) {
+        Uri.parse(clean)
+      } else {
+        val filePath = if (clean.startsWith("file://")) Uri.parse(clean).path.orEmpty() else clean
+        val file = File(filePath)
+        if (!file.exists()) return null
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+      }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
   private fun applyExtras(intent: Intent, extrasJson: String?) {
     if (extrasJson.isNullOrBlank()) return
     try {
@@ -33,6 +54,10 @@ class FlowIntentBridgeModule : Module() {
           is Long -> intent.putExtra(k, v)
           is Double -> intent.putExtra(k, v)
           is String -> intent.putExtra(k, v)
+          is JSONArray -> {
+            val arr = Array(v.length()) { i -> v.optString(i, "") }
+            intent.putExtra(k, arr)
+          }
         }
       }
     } catch (_: Throwable) {}
@@ -67,18 +92,53 @@ class FlowIntentBridgeModule : Module() {
         val cls = (opts["className"] as? String)?.trim()
         val mime = (opts["mimeType"] as? String)?.trim()
         val extrasJson = opts["extrasJson"] as? String
+        val streamUriRaw = (opts["streamUri"] as? String)?.trim()
+        @Suppress("UNCHECKED_CAST")
+        val streamUrisRaw = (opts["streamUris"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+        @Suppress("UNCHECKED_CAST")
+        val stringArraysMap = opts["stringArrays"] as? Map<String, Any?>
         val flags = (opts["flags"] as? Number)?.toInt() ?: Intent.FLAG_ACTIVITY_NEW_TASK
 
-        val intent = if (action.isNotEmpty()) Intent(action) else Intent()
+        val resolvedAction = when {
+          action.isNotEmpty() -> action
+          streamUrisRaw.size > 1 -> Intent.ACTION_SEND_MULTIPLE
+          streamUrisRaw.size == 1 || !streamUriRaw.isNullOrEmpty() -> Intent.ACTION_SEND
+          else -> ""
+        }
+        val intent = if (resolvedAction.isNotEmpty()) Intent(resolvedAction) else Intent()
         if (!dataUri.isNullOrEmpty() && !mime.isNullOrEmpty()) intent.setDataAndType(Uri.parse(dataUri), mime)
         else if (!dataUri.isNullOrEmpty()) intent.data = Uri.parse(dataUri)
         else if (!mime.isNullOrEmpty()) intent.type = mime
         if (!pkg.isNullOrEmpty() && !cls.isNullOrEmpty()) intent.component = ComponentName(pkg, cls)
         else if (!pkg.isNullOrEmpty()) intent.`package` = pkg
+
+        // Attach typed stringArrays if passed directly
+        stringArraysMap?.forEach { (k, v) ->
+          val list = (v as? List<*>)?.map { it?.toString().orEmpty() } ?: return@forEach
+          intent.putExtra(k, list.toTypedArray())
+        }
+
+        // Convert local file paths to content:// via FileProvider + ClipData + read grant
+        val uris = ArrayList<Uri>()
+        if (!streamUriRaw.isNullOrEmpty()) toShareUri(context, streamUriRaw)?.let { uris.add(it) }
+        for (raw in streamUrisRaw) toShareUri(context, raw)?.let { uris.add(it) }
+        if (uris.size == 1) {
+          val u = uris[0]
+          intent.putExtra(Intent.EXTRA_STREAM, u)
+          intent.clipData = ClipData.newRawUri("flowos_media", u)
+          intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } else if (uris.size > 1) {
+          intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+          val clip = ClipData.newRawUri("flowos_media", uris[0])
+          for (i in 1 until uris.size) clip.addItem(ClipData.Item(uris[i]))
+          intent.clipData = clip
+          intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
         applyExtras(intent, extrasJson)
         intent.addFlags(flags or Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
-        mapOf("ok" to true)
+        mapOf("ok" to true, "sharedCount" to uris.size)
       } catch (e: Throwable) {
         mapOf("ok" to false, "reason" to (e.message ?: "launch_failed"))
       }

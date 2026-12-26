@@ -56,6 +56,9 @@ const ACTION_SCHEMA_HINT = [
     '- OPEN_APP: {"type":"OPEN_APP","payload":{"appName":"<clean app name e.g. YouTube, Instagram, WhatsApp, Settings>","packageName":"<optional Android package name>"}} (normalize multilingual app names into the clean English app label)',
     '- SCREEN_QUERY: {"type":"SCREEN_QUERY","payload":{"question":"<concise question about the visible screen>"}} (when the user asks about what is currently visible on their phone screen — download percentage, app status, errors, or reading text — in any language)',
     '- FILE_ACTION: {"type":"FILE_ACTION","payload":{"op":"create_folder"|"create_file"|"rename"|"copy"|"move"|"list"|"search"|"delete","source":"<path or shortcut like Downloads/Documents>","target":"<dest path or new name>","content":"<optional text for create_file>"}} (for voice-controlled file/folder management on device storage)',
+    '- GET_ORDER_STATUS: {"type":"GET_ORDER_STATUS","payload":{"platform":"<optional amazon|flipkart>","query":"<optional item keyword>"}} (check order/delivery status from notifications first)',
+    '- ADD_TO_CART: {"type":"ADD_TO_CART","payload":{"platform":"amazon"|"flipkart","query":"<product name>","variant":"<optional size/color>","maxPrice":<optional rupee cap>}} (search product and add to cart; never auto-buy)',
+    '- CHECKOUT_GUARD: {"type":"CHECKOUT_GUARD","payload":{"platform":"amazon"|"flipkart"}} (open cart and pause for manual checkout/payment — never auto-pay)',
     '- SCROLL / TAP_TEXT: {"type":"SCROLL","payload":{"direction":"up"|"down"|"left"|"right"|"top"|"bottom"}} | {"type":"TAP_TEXT","payload":{"text":"..."}}',
 ].join("\n");
 
@@ -120,7 +123,7 @@ const normalizeAction = (action) => {
     if (!action || typeof action !== "object") return null;
     const rawType = typeof action.type === "string" ? action.type : typeof action.action === "string" ? action.action : "";
     const type = rawType.trim().toUpperCase();
-    const allowed = ["SAVE_MEMORY", "RETURN_TO_FLOW", "OPEN_APP", "SCREEN_QUERY", "FILE_ACTION", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "INSTAGRAM_ACTION", "INSTAGRAM_REELS", "PLAYSTORE_INSTALL", "PLAYSTORE_UPDATE_ALL", "PLAYSTORE_CANCEL", "PLAY_STORE", "SEND_WHATSAPP", "CALL_WHATSAPP", "WHATSAPP_SEND", "WHATSAPP_MSG", "CONFIRM_ACTION", "MODIFY_DRAFT", "CANCEL_ACTION", "CALL_PHONE", "MAKE_CALL", "CALL_CONTACT", "SYSTEM_ACTION", "MEDIA_CONTROL", "SCROLL", "TAP_TEXT"];
+    const allowed = ["SAVE_MEMORY", "RETURN_TO_FLOW", "OPEN_APP", "SCREEN_QUERY", "FILE_ACTION", "GET_ORDER_STATUS", "ADD_TO_CART", "CHECKOUT_GUARD", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "INSTAGRAM_ACTION", "INSTAGRAM_REELS", "PLAYSTORE_INSTALL", "PLAYSTORE_UPDATE_ALL", "PLAYSTORE_CANCEL", "PLAY_STORE", "SEND_WHATSAPP", "CALL_WHATSAPP", "WHATSAPP_SEND", "WHATSAPP_MSG", "CONFIRM_ACTION", "MODIFY_DRAFT", "CANCEL_ACTION", "CALL_PHONE", "MAKE_CALL", "CALL_CONTACT", "SYSTEM_ACTION", "MEDIA_CONTROL", "SCROLL", "TAP_TEXT"];
     if (!allowed.includes(type)) return null;
     const payload = action.payload && typeof action.payload === "object" ? action.payload : action.params && typeof action.params === "object" ? action.params : {};
     return { type, payload };

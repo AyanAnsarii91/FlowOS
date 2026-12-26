@@ -102,12 +102,6 @@
       "expo-image",
       "expo-sensors",
       "react-native-litert-lm"
-    ],
-    "extra": {
-      "eas": {
-        "projectId": "21aa1195-9564-45e4-8ac3-d8fc3be143c8"
-      }
-    },
-    "owner": "ayanansarii"
+    ]
   }
 }

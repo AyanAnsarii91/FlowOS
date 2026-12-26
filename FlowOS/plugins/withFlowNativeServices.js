@@ -11,7 +11,17 @@ const NOTIF_SERVICE_NAME = "com.ayan.flowos.flownative.notifications.FlowNotific
 const SCREEN_STREAM_SERVICE_NAME = "com.ayan.flowos.flownative.screenstream.FlowScreenStreamService";
 const BOOT_RECEIVER_NAME = "com.ayan.flowos.flownative.exactalarm.FlowBootReceiver";
 const EXACT_ALARM_RECEIVER_NAME = "com.ayan.flowos.flownative.exactalarm.FlowExactAlarmReceiver";
+const FILE_PROVIDER_NAME = "androidx.core.content.FileProvider";
 const ACCESSIBILITY_XML_FILENAME = "accessibility_service_config.xml";
+const FILE_PATHS_XML_FILENAME = "file_paths.xml";
+
+const FILE_PATHS_XML = `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+  <external-path name="external_files" path="." />
+  <files-path name="app_files" path="." />
+  <cache-path name="app_cache" path="." />
+</paths>
+`;
 
 const ACCESSIBILITY_CONFIG_XML = `<?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
@@ -87,6 +97,11 @@ const withAccessibilityXml = (config) =>
         ACCESSIBILITY_CONFIG_XML,
         "utf8"
       );
+      fs.writeFileSync(
+        path.join(xmlDir, FILE_PATHS_XML_FILENAME),
+        FILE_PATHS_XML,
+        "utf8"
+      );
       return modConfig;
     },
   ]);
@@ -107,6 +122,7 @@ const withFlowManifestEntries = (config) =>
     if (!app) return modConfig;
     if (!Array.isArray(app.service)) app.service = [];
     if (!Array.isArray(app.receiver)) app.receiver = [];
+    if (!Array.isArray(app.provider)) app.provider = [];
 
     // 1. AccessibilityService (panic-stop key filter + screenshot + multi-window)
     if (!app.service.some((s) => s?.$?.["android:name"] === ACCESSIBILITY_SERVICE_NAME)) {
@@ -203,7 +219,27 @@ const withFlowManifestEntries = (config) =>
       });
     }
 
-    // 6. Lock-screen wake attributes on MainActivity
+    // 6. FileProvider for safe content:// media sharing (ACTION_SEND / ACTION_SEND_MULTIPLE)
+    if (!app.provider.some((p) => p?.$?.["android:name"] === FILE_PROVIDER_NAME)) {
+      app.provider.push({
+        $: {
+          "android:name": FILE_PROVIDER_NAME,
+          "android:authorities": "${applicationId}.fileprovider",
+          "android:exported": "false",
+          "android:grantUriPermissions": "true",
+        },
+        "meta-data": [
+          {
+            $: {
+              "android:name": "android.support.FILE_PROVIDER_PATHS",
+              "android:resource": "@xml/file_paths",
+            },
+          },
+        ],
+      });
+    }
+
+    // 7. Lock-screen wake attributes on MainActivity
     if (Array.isArray(app.activity)) {
       const mainActivity = app.activity.find((a) =>
         String(a?.$?.["android:name"] || "").endsWith("MainActivity")

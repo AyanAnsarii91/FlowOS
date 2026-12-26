@@ -23,6 +23,7 @@ import { runCallWhatsapp, runSendWhatsapp, sendDraftOnly } from "../automation/w
 import { runPhoneRecipe } from "./recipes/system/phoneRecipe";
 import { runSystemRecipe } from "./recipes/system/systemRecipe";
 import { runMediaRecipe } from "./recipes/media/mediaRecipe";
+import { runAddToCart, runCheckoutGuard, runGetOrderStatus } from "./recipes/commerce/commerceRecipe";
 
 const APP_SCHEMES = {
   youtube: { packageName: "com.google.android.youtube", url: "vnd.youtube://", fallback: "https://m.youtube.com" },
@@ -31,6 +32,8 @@ const APP_SCHEMES = {
   instagram: { packageName: "com.instagram.android", url: "instagram://", fallback: "https://www.instagram.com" },
   maps: { packageName: "com.google.android.apps.maps", url: Platform.OS === "android" ? "google.navigation:" : "maps://", fallback: "https://maps.google.com" },
   chrome: { packageName: "com.android.chrome", url: Platform.OS === "android" ? "googlechrome://" : "googlechromes://", fallback: "https://www.google.com" },
+  amazon: { packageName: "in.amazon.mShop.android.shopping", url: "https://www.amazon.in", fallback: "https://www.amazon.in" },
+  flipkart: { packageName: "com.flipkart.android", url: "https://www.flipkart.com", fallback: "https://www.flipkart.com" },
   playstore: { packageName: "com.android.vending", url: "market://launch?id=com.android.vending", fallback: "https://play.google.com/store" },
   googleplay: { packageName: "com.android.vending", url: "market://launch?id=com.android.vending", fallback: "https://play.google.com/store" },
   telegram: { packageName: "org.telegram.messenger", url: "tg://", fallback: "https://t.me" },
@@ -113,6 +116,9 @@ const RECIPE_ROUTES = {
   OPEN_SETTINGS: runSystemRecipe,
   MEDIA_CONTROL: runMediaRecipe,
   FILE_ACTION: runFileActionRecipe,
+  GET_ORDER_STATUS: runGetOrderStatus,
+  ADD_TO_CART: runAddToCart,
+  CHECKOUT_GUARD: runCheckoutGuard,
 };
 
 let pendingAction = null;

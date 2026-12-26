@@ -39,3 +39,17 @@ export const findNodes = async (query = "", maxResults = 25) => {
     return JSON.parse(raw || "[]");
   } catch { return []; }
 };
+
+/** Triggers IME Enter / Search / Done / Send submit action on focused input. */
+export const performImeAction = async () => {
+  if (!AccNative?.performImeAction) return false;
+  try { return await AccNative.performImeAction(); }
+  catch { return false; }
+};
+
+/** JS/overlay fallback panic stop (clears annotations + emits onPanicStop). */
+export const triggerPanicStop = async () => {
+  if (!AccNative?.triggerPanicStop) return { ok: false, reason: "native_unavailable" };
+  try { return await AccNative.triggerPanicStop(); }
+  catch { return { ok: false }; }
+};

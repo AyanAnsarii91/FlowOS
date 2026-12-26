@@ -14,6 +14,7 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.ayan.flowos.flownative.overlay.FlowAnnotationOverlay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -114,7 +115,6 @@ object FlowAccessibilityWatcher {
   }
 
   fun findNodesJson(service: FlowAccessibilityService, query: String, maxResults: Int = 25): String {
-    val root = try { service.rootInActiveWindow } catch (_: Throwable) { null } ?: return "[]"
     val q = query.trim().lowercase()
     val arr = JSONArray()
     val limit = maxResults.coerceIn(1, 80)
@@ -142,8 +142,38 @@ object FlowAccessibilityWatcher {
         walk(node.getChild(i))
       }
     }
-    walk(root)
+
+    val activeRoot = try { service.rootInActiveWindow } catch (_: Throwable) { null }
+    if (activeRoot != null) walk(activeRoot)
+    if (arr.length() == 0) {
+      val winList = try { service.windows?.sortedByDescending { it.layer } } catch (_: Throwable) { null }
+      for (win in winList.orEmpty()) {
+        if (win == null || win.type == AccessibilityWindowInfo.TYPE_SYSTEM) continue
+        val winRoot = try { win.root } catch (_: Throwable) { null } ?: continue
+        if (winRoot.packageName?.toString() == "com.android.systemui") continue
+        walk(winRoot)
+        if (arr.length() >= limit) break
+      }
+    }
     return arr.toString()
+  }
+
+  fun performImeAction(service: FlowAccessibilityService): Boolean {
+    val root = try { service.rootInActiveWindow } catch (_: Throwable) { null } ?: return false
+    val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && focused != null) {
+      if (focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+        return true
+      }
+    }
+    return service.clickNodeByLabels(listOf("search", "enter", "go", "done", "send"), skipEditable = true)
+  }
+
+  fun triggerPanicStopNow(): Long {
+    val now = System.currentTimeMillis()
+    FlowAnnotationOverlay.clearAnnotations()
+    try { onPanicStop?.invoke(now) } catch (_: Throwable) {}
+    return now
   }
 
   fun cleanup() {

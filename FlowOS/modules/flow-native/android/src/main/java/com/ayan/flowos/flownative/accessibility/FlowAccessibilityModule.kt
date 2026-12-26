@@ -363,5 +363,17 @@ class FlowAccessibilityModule : Module() {
         FlowAccessibilityWatcher.findNodesJson(service, query.orEmpty(), maxResults ?: 25)
       } catch (_: Throwable) { "[]" }
     }
+
+    AsyncFunction("performImeAction") {
+      val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
+      return@AsyncFunction try {
+        FlowAccessibilityWatcher.performImeAction(service)
+      } catch (_: Throwable) { false }
+    }
+
+    AsyncFunction("triggerPanicStop") {
+      val ts = FlowAccessibilityWatcher.triggerPanicStopNow()
+      return@AsyncFunction mapOf("ok" to true, "timestamp" to ts)
+    }
   }
 }

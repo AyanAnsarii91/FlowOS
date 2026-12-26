@@ -68,7 +68,9 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "eas:build:primary": "powershell -NoProfile -Command \"$env:EAS_ACCOUNT='primary'; eas build --profile development --platform android\"",
+    "eas:build:backup": "powershell -NoProfile -Command \"$env:EAS_ACCOUNT='backup'; eas build --profile development --platform android\""
   },
   "private": true,
   "allowScripts": {

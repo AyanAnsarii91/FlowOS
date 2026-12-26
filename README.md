@@ -22,19 +22,34 @@ A native-accelerated, voice-first Android OS automation layer built without a ch
 - **Hybrid Vision & Dynamic Outcome Narration:** Fast `getScreenTree()` primary path (with multi-window `this.windows` fallback for modal sheets) plus JPEG vision fallback (`POST /api/vision/locate`, `POST /api/vision/ask`, `visionClient.js`) and visual status Q&A (`SCREEN_QUERY`). All 11 action recipes return structured `{ ok, code, context }` facts narrated naturally in the user's language via `POST /api/assistant/narrate` + Edge TTS (local `speakFallback` remains intentionally paused during neural TTS tuning).
 - **Gemini Live Full-Bleed Overlay & Zero-Lag Live Streams:** Edge-to-edge `<Modal>` HUD (`GeminiLiveOverlay.jsx`) with throttled `liveFrameCache` preview updates (zero standby bleed, zero tab-bar overlap, decoupled from `FlowScreen` state), plus native 30–60 fps GPU `FlowCameraPreviewView` (`TextureView`) and `FlowFrameDelta` luma-hash duplicate dropping with `pause`/`resume` support on both Camera2 and `MediaProjection` streams.
 - **Skydive-Grade Native Control & Safety:** Full-screen non-touchable `FlowAnnotationOverlay` (`circle`, `box`, `arrow`, `label`, virtual pointer with tap ripple, countdown pause banner), **double-tap Volume Down (500 ms) hardware panic stop** (`onPanicStop` → clears annotations & cancels gestures), debounced `onWindowChanged` proactive cues, `pinch` & clipboard-fallback typing, `findNodes`, active notification dismiss/action/`RemoteInput` reply + persistent ring queue, Usage Stats + `QUERY_ALL_PACKAGES` app intelligence, Telecom/DND/OEM auto-start survival, boot-persistent exact triggers (`FlowTriggerStore` + `FlowBootReceiver`), and generic `FlowIntentBridge` escape hatch.
-- **Voice Automation Recipes & Local Fast-Path:** Instant client-side `localFastPath.js` for scroll/volume/brightness (zero server round-trip), dynamic `PLAYSTORE_INSTALL` (skips Sponsored/Ad bands), 4-step `PLAYSTORE_UPDATE_ALL`, `PLAYSTORE_CANCEL`, dynamic `SEND_WHATSAPP` / `CALL_WHATSAPP` (in-chat fast path, draft-and-confirm mode, payment-only `isSafeScreen` guard), modular Instagram flows (`igReelsFlow`, `igReelWatchFlow`, `igStoryFlow`, `igPublishFlow`, `igAccountFlow`), voice file management (`FILE_ACTION`), lazy permission-gated calling (`MAKE_CALL` / `CALL_CONTACT` / `CALL_PHONE` with duplicate-contact disambiguation), and Light Cyan Glassmorphism UI.
+- **Voice Automation Recipes & Local Fast-Path:** Instant client-side `localFastPath.js` for scroll/volume/brightness (zero server round-trip), dynamic `PLAYSTORE_INSTALL` (skips Sponsored/Ad bands), 4-step `PLAYSTORE_UPDATE_ALL`, `PLAYSTORE_CANCEL`, dynamic `SEND_WHATSAPP` / `CALL_WHATSAPP` (in-chat fast path, draft-and-confirm mode, payment-only `isSafeScreen` guard), modular Instagram flows (`igReelsFlow`, `igReelWatchFlow`, `igStoryFlow`, `igPublishFlow`, `igAccountFlow`), voice file management (`FILE_ACTION` + `readFile` / `writeFileBase64` / `stat` / `exists` / `scanMedia`), scoped-storage `FlowMediaStore` (`queryMedia` / `saveMediaToGallery`), lazy permission-gated calling (`MAKE_CALL` / `CALL_CONTACT` / `CALL_PHONE` with duplicate-contact disambiguation), modular **Commerce workflow** (`GET_ORDER_STATUS` notification-first, `ADD_TO_CART` with price/variant guard + vision fallback, `CHECKOUT_GUARD` pause banner — never auto-pays), and Light Cyan Glassmorphism UI.
+
+### Real-World Voice Use Cases Implemented
+| Use Case | Example Voice Command | What FlowOS Does |
+| :--- | :--- | :--- |
+| **Instant Device Controls** | *"Awaz badhao"*, *"Brightness 60%"*, *"Scroll down"* | Executed locally via `localFastPath.js` in milliseconds (no Gemini round-trip) |
+| **WhatsApp Messaging & Calls** | *"Send message to Rahul: on my way"*, *"Is chat mein hi bhej do"* | Dynamic tree matching (no hardcoded `viewIds`), draft-and-confirm mode, in-chat fast path, payment-only safety guard |
+| **Phone Calling** | *"Call Mom"*, *"Dial 98765…"* | Lazy `READ_CONTACTS` / `CALL_PHONE` check, duplicate-contact disambiguation (`CALL_AMBIGUOUS_CONTACT`), `ACTION_DIAL` fallback |
+| **Play Store Management** | *"Install BGMI"*, *"Update all apps"*, *"Cancel download"* | Skips Sponsored/Ad cards, exact button matching, 4-step update flow, `onPackageInstalled` completion detection |
+| **Instagram Automation** | *"Scroll next reel"*, *"Reply to story"*, *"Switch account"* | Dynamic tree + Vision fallback, DM-drift guard, mandatory confirmation before publishing posts/reels or replying to stories |
+| **Commerce & Order Tracking** | *"Where is my Amazon order?"*, *"Add running shoes to cart"*, *"Open checkout"* | Reads cached Amazon/Flipkart/courier notifications first; checks price/variant mismatches before `Add to Cart`; strictly pauses with `showActionPauseBanner` before checkout/payment |
+| **Files, Media & PDFs** | *"Create folder Notes in Downloads"*, *"Save screen text as PDF"* | Direct `MANAGE_EXTERNAL_STORAGE` CRUD + UTF-8/Base64 I/O + `MediaScannerConnection` scan + `MediaStore` gallery query/save + built-in A4 `PdfDocument` export |
+| **Visual Screen & Camera Live** | *"Kitna percent download hua?"*, *"What am I looking at?"* | Full-bleed Gemini Live `<Modal>` overlay with throttled frame preview, `POST /api/vision/ask`, and `FlowCameraPreviewView` (30–60 fps GPU preview ready for new build) |
+| **Safety & Human Takeover** | *Double-tap Volume Down* (or overlay Stop / `triggerPanicStop()`) | Immediately clears annotations, stops pointer/banner, and halts pending gestures |
+| **Media & Alarms** | *"Pause music"*, *"Next track"*, *"Set alarm for 7 AM"* | Background `AudioManager.dispatchMediaKeyEvent`, `AlarmClock` intents, and boot-persistent `FlowTriggerStore` exact alarms (`FlowBootReceiver`) |
 
 ### Current Status (Ready for Final EAS Dev Build)
-- **Native modules total:** **61 Kotlin files** across **27 domain sub-packages** (**43 registered Expo modules** + 18 services/receivers/helpers/views).
+- **Native modules total:** **62 Kotlin files** across **27 domain sub-packages** (**44 registered Expo modules** + 18 services/receivers/helpers/views).
 - **JS bridge organization:** All **35** native JS wrappers cleanly organized under `FlowOS/src/services/native/{media,voice,ui,comms,system}/`, with zero `useSessionStore` require cycles (decoupled via `hudBridge.js`) and strict just-in-time runtime permission checks (no first-launch bulk prompts).
-- **All native upgrades queued for the single final `eas build --profile development --platform android`:**
+- **All native upgrades compiled in the single final EAS dev build:**
   1. `FlowScreenStreamService.kt`: nullable `intent?.getLongExtra/getIntExtra` fix + `FlowFrameDelta` dedupe + `pause`/`resume`.
-  2. `withFlowNativeServices.js`: `android:canTakeScreenshot="true"`, `canRequestFilterKeyEvents="true"`, Android 14+ `foregroundServiceType` (`microphone|specialUse`, `mediaProjection`), sideload permissions with `tools:ignore`, `FlowNotificationService`, `FlowExactAlarmReceiver`, and `FlowBootReceiver`.
-  3. `FlowAccessibilityService.kt` + `FlowAccessibilityWatcher.kt`: multi-window `this.windows` fallback, double-tap Volume Down panic stop, debounced `onWindowChanged`, `pinch`, `findNodes`, and clipboard-fallback typing.
+  2. `withFlowNativeServices.js` + `AndroidManifest.xml` + `res/xml/file_paths.xml`: `canTakeScreenshot="true"`, `canRequestFilterKeyEvents="true"`, Android 14+ `foregroundServiceType` (`microphone|specialUse`, `mediaProjection`), sideload permissions with `tools:ignore`, `FileProvider` (`${applicationId}.fileprovider`), `FlowNotificationService`, `FlowExactAlarmReceiver`, and `FlowBootReceiver`.
+  3. `FlowAccessibilityService.kt` + `FlowAccessibilityWatcher.kt`: multi-window `this.windows` fallback (including `findNodesJson`), double-tap Volume Down panic stop, JS-callable `triggerPanicStop()`, `performImeAction()` (`ACTION_IME_ENTER` + search/enter/go/done/send fallback), debounced `onWindowChanged`, `pinch`, and clipboard-fallback typing.
   4. `FlowOrbView.kt` + `FlowOverlayService.kt` + `FlowAnnotationOverlay.kt`: Siri/Gemini-style glowing Canvas orb, spring glide/tap ripple, and full-screen non-touchable annotation/pointer/countdown overlay.
   5. `FlowVoiceService.kt` + `FlowVoiceModule.kt`: `msg.isNull("action")` guard, `sendControlFrame`, and `stopReplyPlayback()`.
   6. `FlowCameraPreviewView.kt` + `FlowCameraPreviewModule.kt` + `FlowFrameDelta.kt`: 30–60 fps GPU Camera2 preview view + frame-delta dedupe + `captureSnapshotBase64`.
-  7. `FlowNotificationService.kt` + `FlowUsageStatsModule.kt` + `FlowAppManagerModule.kt` + `FlowDeviceControlModule.kt` + `FlowTriggerStore.kt` + `FlowBootReceiver.kt` + `FlowIntentBridgeModule.kt`: proactive notifications (`RemoteInput` reply + persistent queue), usage intelligence, Telecom/DND/OEM auto-start survival, boot-persistent exact alarms, and generic intent/permission escape hatch.
+  7. `FlowFileManagerModule.kt` + `FlowMediaStoreModule.kt` + `FlowIntentBridgeModule.kt`: `readFile`/`writeFileBase64`/`stat`/`exists`/`scanMedia`, scoped-storage `MediaStore` query & gallery save, and typed `EXTRA_STREAM` / `ACTION_SEND_MULTIPLE` share intents with `ClipData` + `FileProvider`.
+  8. `FlowNotificationService.kt` + `FlowUsageStatsModule.kt` + `FlowAppManagerModule.kt` + `FlowDeviceControlModule.kt` + `FlowTriggerStore.kt` + `FlowBootReceiver.kt`: proactive notifications (`RemoteInput` reply + persistent queue), usage intelligence, Telecom/DND/OEM auto-start survival, and boot-persistent exact alarms.
 
 ---
 
@@ -213,7 +228,7 @@ Flow OS/
 │   │           │   ├── FlowDeviceControlModule.kt      (198L | Name: "FlowDeviceControl")
 │   │           │   ├── FlowDeviceUtilsModule.kt        (142L | Name: "FlowDeviceUtils")
 │   │           │   ├── FlowHardwareModule.kt           ( 63L | Name: "FlowHardware")
-│   │           │   ├── FlowIntentBridgeModule.kt       (180L | Name: "FlowIntentBridge")
+│   │           │   ├── FlowIntentBridgeModule.kt       (239L | Name: "FlowIntentBridge" + FileProvider share)
 │   │           │   ├── FlowLocationModule.kt           ( 57L | Name: "FlowLocation")
 │   │           │   └── FlowShareModule.kt              ( 35L | Name: "FlowShare")
 │   │           ├── exactalarm/
@@ -222,7 +237,8 @@ Flow OS/
 │   │           │   ├── FlowExactAlarmReceiver.kt       ( 51L | BroadcastReceiver)
 │   │           │   └── FlowTriggerStore.kt             (126L | SharedPreferences persistent registry)
 │   │           ├── files/
-│   │           │   ├── FlowFileManagerModule.kt        (199L | Name: "FlowFileManager")
+│   │           │   ├── FlowFileManagerModule.kt        (266L | Name: "FlowFileManager" + read/base64/stat/scan)
+│   │           │   ├── FlowMediaStoreModule.kt         (160L | Name: "FlowMediaStore" + query/gallery save)
 │   │           │   └── FlowPdfModule.kt                (134L | Name: "FlowPdf")
 │   │           ├── location/
 │   │           │   └── FlowLocationModule.kt           ( 84L | Name: "FlowLocationNav")
@@ -271,7 +287,7 @@ Flow OS/
 │       ├── screens/                       # Flow, Avatar, Memory, Control, Profile, PersonalizeFlow, MemoryStorage, Onboarding, Auth
 │       ├── services/
 │       │   ├── hudBridge.js               # Zero-dependency pub/sub HUD bus (breaks useSessionStore cycles)
-│       │   ├── actions/                   # actionExecutor.js, localFastPath.js, recipeUtils.js, recipes/{files,instagram,media,playstore,system,whatsapp}/
+│       │   ├── actions/                   # actionExecutor.js, localFastPath.js, recipeUtils.js, recipes/{commerce,files,instagram,media,playstore,system,whatsapp}/
 │       │   ├── ai/                        # apiClient.js (auto __DEV__ IP), liveFrameCache.js, visionClient.js, offlineLlmService.js
 │       │   ├── audio/                     # audioService.js, speechService.js
 │       │   ├── automation/                # whatsappRecipe.js, whatsappTreeHelpers.js, guidedFixRunner.js
@@ -290,7 +306,7 @@ Flow OS/
 | `browser/` | `FlowBrowser` | `comms/browserService.js` |
 | `screenstream/` | `FlowScreenStream` | `media/screenStreamService.js`, `media/screenShareService.js` |
 | `camera/` | `FlowCameraStream`, `FlowCameraPreview` *(TextureView)* | `media/cameraStreamService.js`, `media/cameraPreviewService.js` |
-| `files/` | `FlowFileManager`, `FlowPdf` | `system/filesService.js` |
+| `files/` | `FlowFileManager`, `FlowMediaStore`, `FlowPdf` | `system/filesService.js` |
 | `device/` | `FlowDeviceUtils`, `FlowSystem`, `FlowAppManager`, `FlowConnectivity`, `FlowHardware`, `FlowClipboard`, `FlowLocation`, `FlowShare`, `FlowDeviceControl`, `FlowIntentBridge` | `system/deviceUtilsService.js`, `system/systemService.js`, `system/deviceExtraService.js`, `system/deviceControlService.js`, `system/intentBridgeService.js`, `system/jarvisUtilsService.js` |
 | `comms/` | `FlowComms`, `FlowContacts` | `comms/commsService.js`, `system/callingService.js` |
 | `notifications/` | `FlowNotifications` | `comms/notificationService.js`, `comms/notificationActionsService.js` |
@@ -534,19 +550,27 @@ npm run dev
 
 Set `EXPO_PUBLIC_API_URL` in `FlowOS/.env` (e.g., `http://<YOUR_LAN_IP>:5000` on a physical phone, or your Render URL in production).
 
-### 2. Run the Single EAS Android Dev Build
+### 2. Run the Single EAS Android Dev Build (Multi-Account Switcher)
+
+FlowOS uses `FlowOS/app.config.js` as the single source of truth so you can switch cleanly between your **primary** (`ayanansarii`) and **backup** (`ayanansari01`) EAS accounts without editing `app.json` manually:
 
 ```powershell
 cd FlowOS
 npm install
-eas build --profile development --platform android
+
+# Helper to switch env & verify logged-in account
+.\scripts\use-eas-account.ps1 -Account backup   # or -Account primary
+
+# Build directly for either account
+npm run eas:build:backup                        # default account (ayanansari01)
+npm run eas:build:primary                       # primary account (ayanansarii)
 ```
 
 All build profiles in `FlowOS/eas.json` (`development`, `preview`, `production`) are locked to `"android": { "buildType": "apk" }` — no `.aab` files are produced.
 
 ### 3. Day-to-Day Workflow After Installing the Dev Build
 
-Once the APK is installed, all **43 native Expo modules**, `FlowCameraPreviewView`, `react-native-litert-lm@0.9.0`, and Android services are compiled in. Start Metro and iterate purely in JS without rebuilding Kotlin:
+Once the APK is installed, all **44 native Expo modules**, `FlowCameraPreviewView`, `FileProvider`, `react-native-litert-lm@0.9.0`, and Android services are compiled in. Start Metro and iterate purely in JS without rebuilding Kotlin:
 
 ```powershell
 cd FlowOS
