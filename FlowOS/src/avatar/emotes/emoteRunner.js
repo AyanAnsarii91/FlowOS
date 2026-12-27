@@ -10,45 +10,11 @@
  * - Returns cleanly to megumi.vrm's skirt-safe rest pose (upperArmX: -0.06).
  */
 
-/** Pure JS 2-bone Law-of-Cosines IK solver (unit-testable in Node!). */
-export const solveTwoBoneIk = (shoulder, target, poleDir, len1, len2) => {
-  const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-  const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
-  const scale = (a, s) => ({ x: a.x * s, y: a.y * s, z: a.z * s });
-  const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
-  const len = (a) => Math.sqrt(dot(a, a));
-  const norm = (a) => {
-    const l = len(a);
-    return l > 1e-6 ? scale(a, 1 / l) : { x: 0, y: -1, z: 0 };
-  };
-
-  const toTgt = sub(target, shoulder);
-  const rawDist = len(toTgt);
-  const minDist = Math.max(0.03, Math.abs(len1 - len2) + 0.015);
-  const maxDist = Math.max(minDist + 0.01, len1 + len2 - 0.005);
-  const d = Math.max(minDist, Math.min(maxDist, rawDist));
-  const dir = norm(toTgt);
-
-  // Project pole hint orthogonal to shoulder->target axis for natural elbow bend
-  const pDot = dot(poleDir, dir);
-  const orthoRaw = sub(poleDir, scale(dir, pDot));
-  const ortho = len(orthoRaw) > 1e-5 ? norm(orthoRaw) : { x: 0, y: -1, z: 0 };
-
-  const cosA = Math.max(-1, Math.min(1, (len1 * len1 + d * d - len2 * len2) / (2 * len1 * d)));
-  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-  const elbow = add(shoulder, add(scale(dir, cosA * len1), scale(ortho, sinA * len1)));
-  const clampedHand = add(shoulder, scale(dir, d));
-  return {
-    elbow,
-    hand: clampedHand,
-    upperDir: norm(sub(elbow, shoulder)),
-    foreDir: norm(sub(clampedHand, elbow)),
-    dist: d,
-  };
-};
+export { solveTwoBoneIk } from "./emoteSafety.js";
 
 export const EMOTE_RUNNER_JS = `
-const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
+const createEmoteRunner = ({ THREE, getBone, cfg, physics, post }) => {
+  const safety = typeof createEmoteSafety === "function" ? createEmoteSafety({ THREE, post }) : null;
   const stance = (cfg && cfg.stance) || {
     upperArmZ: 1.18, upperArmX: -0.06, shoulderZ: 0.025, chinLift: -0.025, lowerArmY: 0.18, lowerArmZ: 0.12,
   };
@@ -133,6 +99,7 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
       });
     });
     hasFingers = fCount >= 8;
+    if (safety) safety.cacheRestQuats(bones);
   };
 
   const setPrefs = (next) => { if (next && typeof next === "object") prefs = { ...prefs, ...next }; };
@@ -141,16 +108,19 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
     const key = String(id || "").toLowerCase();
     const meta = (typeof EMOTE_CATALOG_META !== "undefined" && EMOTE_CATALOG_META[key]) || null;
     if (!meta) return false;
+    const prevWasPhysics = Boolean(active && active.isPhysics);
     const preset = opts.physicsPreset || prefs.physicsPreset || "realistic";
     const speed = clamp(Number(opts.speed || prefs.emoteSpeed || 1.0), 0.7, 1.4);
     const isPhys = Boolean(meta.physics && physics && physics.has(key));
     const baseDur = isPhys ? physics.getMetrics(key, preset).durationSec : (meta.durationMs / 1000);
+    if (safety) safety.clearDiag();
     active = {
       id: key, elapsed: 0, durationSec: baseDur / speed, side: opts.side || "right",
       speed, intensity: clamp(Number(opts.intensity || 1.0), 0.5, 1.3),
       preset, isPhysics: isPhys, lockBlink: meta.lockBlink || null,
       expression: meta.expression || null, loop: Boolean(opts.loop && meta.loopable),
       fadingOut: false, fadeOutTimer: 0,
+      needsSpringReset: prevWasPhysics,
     };
     return true;
   };
@@ -159,8 +129,12 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
     if (active && !active.fadingOut) { active.fadingOut = true; active.fadeOutTimer = 0.22; }
   };
 
-  const slerpBoneEuler = (bone, rx, ry, rz, w) => {
+  const slerpBoneEuler = (bone, rx, ry, rz, w, key = "") => {
     if (!bone || w <= 0.001) return;
+    if (safety && key && (key === "head" || key === "neck" || key === "spine" || key === "chest" || key === "hips")) {
+      safety.slerpFromRest(bone, key, rx, ry, rz, w);
+      return;
+    }
     eTmp.set(rx, ry, rz, "XYZ");
     qTmp.setFromEuler(eTmp);
     bone.quaternion.slerp(qTmp, clamp(w, 0, 1));
@@ -279,10 +253,18 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
     if (!active) {
       weight = Math.max(0, weight - safeDt * 5.0);
       const resetW = clamp(safeDt * 12.0, 0, 1);
+      if (safety) safety.resetBoneToRest(bones.neck, "neck", resetW);
       ["leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot", "rightFoot"].forEach((n) => {
         if (bones[n]) slerpBoneEuler(bones[n], 0, 0, 0, resetW);
       });
       return { active: false, isPhysics: false, ownsArms: false, hipsYOffset: 0, blinkLocks: null };
+    }
+
+    if (active.needsSpringReset && safety) {
+      safety.resetBoneToRest(bones.hips, "hips", 1.0);
+      safety.resetBoneToRest(bones.neck, "neck", 1.0);
+      safety.resetSpringBones(vrm);
+      active.needsSpringReset = false;
     }
 
     active.elapsed += safeDt * active.speed;
@@ -342,7 +324,10 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
       const tR = a.pt(a.rSh, -0.35, -0.4 + lift * 1.25, 0.65 - f.tuck * 0.35);
       solveArmToWorld(vrm, "left", tL, new THREE.Vector3(0.8, -0.2, 0.5), 0.9);
       solveArmToWorld(vrm, "right", tR, new THREE.Vector3(-0.8, -0.2, 0.5), 0.9);
-      if (f.done) { active = null; weight = 0; }
+      if (f.done) {
+        if (safety) { safety.resetBoneToRest(bones.hips, "hips", 1.0); safety.resetSpringBones(vrm); }
+        active = null; weight = 0;
+      }
       return { active: true, isPhysics: true, ownsArms: true, hipsYOffset, blinkLocks };
     }
 
@@ -357,14 +342,14 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
 
     if (k === "wink_left" || k === "wink_right") {
       const dir = k === "wink_left" ? 1 : -1;
-      slerpBoneEuler(bones.head, -0.05, -0.10 * dir, 0.16 * dir, hw);
-      slerpBoneEuler(bones.neck, 0, -0.04 * dir, 0.05 * dir, hw);
+      slerpBoneEuler(bones.head, -0.05, -0.10 * dir, 0.16 * dir, hw, "head");
+      slerpBoneEuler(bones.neck, 0, -0.04 * dir, 0.05 * dir, hw, "neck");
       const side = k === "wink_left" ? "left" : "right";
       const tgt = a.pt(a.head, 0.55 * dir, -0.05, 0.32);
       solveArmToWorld(vrm, side, tgt, k === "wink_left" ? pOutL : pOutR, hw * 0.9);
     } else if (k === "flying_kiss") {
       const blow = smoothstep((p - 0.38) / 0.40);
-      slerpBoneEuler(bones.head, -0.05 - blow * 0.05, -0.08, -0.10, hw);
+      slerpBoneEuler(bones.head, -0.05 - blow * 0.05, -0.08, -0.10, hw, "head");
       const lips = a.pt(a.head, -0.06, 0.02, 0.58);
       const fwd = a.pt(a.head, -0.18, 0.04, 1.48);
       vTarget.lerpVectors(lips, fwd, blow);
@@ -374,24 +359,24 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
       }
       applyFingerPose("right", { Thumb: 0.06, Index: 0.06, Middle: 0.06, Ring: 0.10, Little: 0.12 }, hw);
     } else if (k === "shy_smile") {
-      slerpBoneEuler(bones.spine, 0.08, 0, 0, hw);
-      slerpBoneEuler(bones.head, 0.14, 0.16, 0.14, hw);
+      slerpBoneEuler(bones.spine, 0.08, 0, 0, hw, "spine");
+      slerpBoneEuler(bones.head, 0.14, 0.16, 0.14, hw, "head");
       solveArmToWorld(vrm, "left", a.pt(a.chest, 0.16, -0.35, 0.62), pLowL, hw);
       solveArmToWorld(vrm, "right", a.pt(a.chest, -0.16, -0.35, 0.62), pLowR, hw);
     } else if (k === "finger_heart") {
-      slerpBoneEuler(bones.head, -0.04, 0, -0.10, hw);
+      slerpBoneEuler(bones.head, -0.04, 0, -0.10, hw, "head");
       solveArmToWorld(vrm, "left", a.pt(a.chest, 0.10, 0.20, 0.80), pLowL, hw);
       solveArmToWorld(vrm, "right", a.pt(a.chest, -0.10, 0.20, 0.80), pLowR, hw);
       applyFingerPose("right", { Thumb: 0.10, Index: 0.12, Middle: 0.90, Ring: 0.95, Little: 1.0 }, hw);
       applyFingerPose("left", { Thumb: 0.10, Index: 0.12, Middle: 0.90, Ring: 0.95, Little: 1.0 }, hw);
     } else if (k === "peace") {
-      slerpBoneEuler(bones.head, -0.04, -0.06, -0.14, hw);
+      slerpBoneEuler(bones.head, -0.04, -0.06, -0.14, hw, "head");
       solveArmToWorld(vrm, "right", a.pt(a.head, -0.58, 0.12, 0.42), pOutR, hw);
       applyFingerPose("right", { Thumb: 0.85, Index: 0.02, Middle: 0.02, Ring: 1.0, Little: 1.05 }, hw);
     } else if (k === "wave") {
       const wag = Math.sin(t * 9.5) * 0.26;
-      slerpBoneEuler(bones.head, -0.04, 0, -0.07, hw);
-      slerpBoneEuler(bones.spine, 0, 0, -0.04, hw);
+      slerpBoneEuler(bones.head, -0.04, 0, -0.07, hw, "head");
+      slerpBoneEuler(bones.spine, 0, 0, -0.04, hw, "spine");
       const tgt = a.pt(a.rSh, -0.82 + wag, 0.98, 0.48);
       solveArmToWorld(vrm, "right", tgt, new THREE.Vector3(-0.9, -0.5, 0.15), hw);
       applyFingerPose("right", { Thumb: 0.05, Index: 0.04, Middle: 0.04, Ring: 0.06, Little: 0.08 }, hw);
@@ -401,30 +386,30 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
       if (useR) solveArmToWorld(vrm, "right", a.pt(a.rSh, -0.16, 1.55, 0.26), new THREE.Vector3(-0.7, 0.1, -0.3), hw);
       if (useL) solveArmToWorld(vrm, "left", a.pt(a.lSh, 0.16, 1.55, 0.26), new THREE.Vector3(0.7, 0.1, -0.3), hw);
     } else if (k === "nod_yes") {
-      slerpBoneEuler(bones.head, Math.sin(p * Math.PI * 4) * 0.24, 0, 0, w);
+      slerpBoneEuler(bones.head, Math.sin(p * Math.PI * 4) * 0.24, 0, 0, w, "head");
     } else if (k === "shake_no") {
-      slerpBoneEuler(bones.head, 0, Math.sin(p * Math.PI * 4) * 0.30, 0, w);
+      slerpBoneEuler(bones.head, 0, Math.sin(p * Math.PI * 4) * 0.30, 0, w, "head");
     } else if (k === "bow") {
-      slerpBoneEuler(bones.spine, 0.44, 0, 0, hw);
-      slerpBoneEuler(bones.chest, 0.20, 0, 0, hw);
-      slerpBoneEuler(bones.head, 0.16, 0, 0, hw);
+      slerpBoneEuler(bones.spine, 0.44, 0, 0, hw, "spine");
+      slerpBoneEuler(bones.chest, 0.20, 0, 0, hw, "chest");
+      slerpBoneEuler(bones.head, 0.16, 0, 0, hw, "head");
       solveArmToWorld(vrm, "left", a.pt(a.chest, 0.08, -0.45, 0.58), pLowL, hw * 0.8);
       solveArmToWorld(vrm, "right", a.pt(a.chest, -0.08, -0.45, 0.58), pLowR, hw * 0.8);
     } else if (k === "shrug") {
-      slerpBoneEuler(bones.head, 0, 0, 0.14, hw);
+      slerpBoneEuler(bones.head, 0, 0, 0.14, hw, "head");
       solveArmToWorld(vrm, "left", a.pt(a.lSh, 0.68, -0.25, 0.65), pLowL, hw);
       solveArmToWorld(vrm, "right", a.pt(a.rSh, -0.68, -0.25, 0.65), pLowR, hw);
     } else if (k === "think_chin") {
-      slerpBoneEuler(bones.head, -0.05, -0.08, 0.11, hw);
+      slerpBoneEuler(bones.head, -0.05, -0.08, 0.11, hw, "head");
       solveArmToWorld(vrm, "right", a.pt(a.head, -0.06, -0.18, 0.46), pLowR, hw);
     } else if (k === "cross_arms") {
-      slerpBoneEuler(bones.chest, -0.04, 0, 0, hw);
-      slerpBoneEuler(bones.head, -0.04, 0, -0.06, hw);
+      slerpBoneEuler(bones.chest, -0.04, 0, 0, hw, "chest");
+      slerpBoneEuler(bones.head, -0.04, 0, -0.06, hw, "head");
       solveArmToWorld(vrm, "left", a.pt(a.chest, -0.36, -0.04, 0.72), pLowL, hw);
       solveArmToWorld(vrm, "right", a.pt(a.chest, 0.36, 0.02, 0.82), pLowR, hw);
     } else if (k === "salute") {
-      slerpBoneEuler(bones.spine, -0.04, 0, 0, hw);
-      slerpBoneEuler(bones.head, -0.04, 0, 0, hw);
+      slerpBoneEuler(bones.spine, -0.04, 0, 0, hw, "spine");
+      slerpBoneEuler(bones.head, -0.04, 0, 0, hw, "head");
       // Right hand cleanly at outer right forehead/brow, elbow flared outward!
       solveArmToWorld(vrm, "right", a.pt(a.head, -0.38, 0.44, 0.46), new THREE.Vector3(-1.0, -0.1, 0.15), hw);
       applyFingerPose("right", { Thumb: 0.20, Index: 0.03, Middle: 0.03, Ring: 0.03, Little: 0.03 }, hw);
@@ -432,9 +417,9 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
       const gap = 0.04 + Math.abs(Math.sin(t * 8.2)) * 0.30;
       solveArmToWorld(vrm, "left", a.pt(a.chest, gap, 0.08, 0.86), pOutL, hw);
       solveArmToWorld(vrm, "right", a.pt(a.chest, -gap, 0.08, 0.86), pOutR, hw);
-      slerpBoneEuler(bones.head, Math.sin(t * 8.2) * 0.04, 0, 0, hw);
+      slerpBoneEuler(bones.head, Math.sin(t * 8.2) * 0.04, 0, 0, hw, "head");
     } else if (k === "thumbs_up") {
-      slerpBoneEuler(bones.head, -0.04, 0, -0.08, hw);
+      slerpBoneEuler(bones.head, -0.04, 0, -0.08, hw, "head");
       solveArmToWorld(vrm, "right", a.pt(a.rSh, -0.32, 0.15, 0.96), pLowR, hw);
       applyFingerPose("right", { Thumb: 0.02, Index: 0.96, Middle: 1.0, Ring: 1.0, Little: 1.05 }, hw);
     } else if (k === "cheer_pump") {
@@ -448,37 +433,38 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics }) => {
       hipsYOffset = Math.max(0, Math.abs(g1) * 0.03) * hw;
       if (bones.hips) {
         bones.hips.position.y = baseHipsPos.y + hipsYOffset;
-        slerpBoneEuler(bones.hips, 0, g2 * 0.22, g2 * 0.09, hw);
+        slerpBoneEuler(bones.hips, 0, g2 * 0.22, g2 * 0.09, hw, "hips");
       }
-      slerpBoneEuler(bones.spine, 0.04, -g2 * 0.14, -g2 * 0.07, hw);
+      slerpBoneEuler(bones.spine, 0.04, -g2 * 0.14, -g2 * 0.07, hw, "spine");
       solveArmToWorld(vrm, "left", a.pt(a.lSh, 0.52, 0.15 + g1 * 0.65, 0.72), pOutL, hw);
       solveArmToWorld(vrm, "right", a.pt(a.rSh, -0.52, 0.15 - g1 * 0.65, 0.72), pOutR, hw);
-      slerpBoneEuler(bones.head, g1 * 0.06, g2 * 0.14, g2 * 0.09, hw);
+      slerpBoneEuler(bones.head, g1 * 0.06, g2 * 0.14, g2 * 0.09, hw, "head");
     } else if (k === "facepalm") {
-      slerpBoneEuler(bones.spine, 0.16, 0, 0, hw);
-      slerpBoneEuler(bones.head, 0.20, 0, -0.08, hw);
+      slerpBoneEuler(bones.spine, 0.16, 0, 0, hw, "spine");
+      slerpBoneEuler(bones.head, 0.20, 0, -0.08, hw, "head");
       solveArmToWorld(vrm, "right", a.pt(a.head, -0.06, 0.22, 0.48), pLowR, hw);
     } else if (k === "laugh_bounce") {
       const ch = Math.sin(t * 14.0);
       hipsYOffset = Math.max(0, ch * 0.025) * hw;
       if (bones.hips) bones.hips.position.y = baseHipsPos.y + hipsYOffset;
-      slerpBoneEuler(bones.chest, ch * 0.08, 0, 0, hw);
-      slerpBoneEuler(bones.head, -0.14 + ch * 0.05, 0, 0, hw);
+      slerpBoneEuler(bones.chest, ch * 0.08, 0, 0, hw, "chest");
+      slerpBoneEuler(bones.head, -0.14 + ch * 0.05, 0, 0, hw, "head");
       solveArmToWorld(vrm, "left", a.pt(a.chest, 0.32, -0.25, 0.62), pLowL, hw * 0.7);
       solveArmToWorld(vrm, "right", a.pt(a.chest, -0.32, -0.25, 0.62), pLowR, hw * 0.7);
     } else if (k === "sad_pout") {
-      slerpBoneEuler(bones.spine, 0.14, 0, 0, hw);
-      slerpBoneEuler(bones.head, 0.20, 0, 0.08, hw);
+      slerpBoneEuler(bones.spine, 0.14, 0, 0, hw, "spine");
+      slerpBoneEuler(bones.head, 0.20, 0, 0.08, hw, "head");
       solveArmToWorld(vrm, "left", a.pt(a.chest, 0.28, -0.58, 0.35), pLowL, hw * 0.75);
       solveArmToWorld(vrm, "right", a.pt(a.chest, -0.28, -0.58, 0.35), pLowR, hw * 0.75);
     } else if (k === "flex_muscle") {
-      slerpBoneEuler(bones.chest, -0.08, 0, 0, hw);
+      slerpBoneEuler(bones.chest, -0.08, 0, 0, hw, "chest");
       solveArmToWorld(vrm, "left", a.pt(a.lSh, 0.62, 0.58, 0.25), new THREE.Vector3(1.0, -0.3, 0.0), hw);
       solveArmToWorld(vrm, "right", a.pt(a.rSh, -0.62, 0.58, 0.25), new THREE.Vector3(-1.0, -0.3, 0.0), hw);
       applyFingerPose("left", { Thumb: 0.9, Index: 1.0, Middle: 1.0, Ring: 1.0, Little: 1.0 }, hw);
       applyFingerPose("right", { Thumb: 0.9, Index: 1.0, Middle: 1.0, Ring: 1.0, Little: 1.0 }, hw);
     }
 
+    if (safety) safety.enforceHeadFacingFront(vrm, bones, active.isPhysics, k, p);
     if (p >= 1) {
       if (active.loop && !active.fadingOut) active.elapsed = 0;
       else { active = null; weight = 0; }

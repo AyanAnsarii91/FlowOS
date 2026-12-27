@@ -6,6 +6,7 @@ import { HAND_FINGER_RIG_JS } from "./engine/scene/handFingerRig";
 import { LIP_SYNC_ENGINE_JS } from "./engine/lipsync/lipSyncEngine";
 import { EMOTE_PHYSICS_JS } from "./emotes/emotePhysics";
 import { EMOTE_CATALOG_META_JS } from "./emotes/emoteCatalog";
+import { EMOTE_SAFETY_JS } from "./emotes/emoteSafety";
 import { EMOTE_RUNNER_JS } from "./emotes/emoteRunner";
 
 /**
@@ -106,6 +107,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     ${LIP_SYNC_ENGINE_JS}
     ${EMOTE_PHYSICS_JS}
     ${EMOTE_CATALOG_META_JS}
+    ${EMOTE_SAFETY_JS}
     ${EMOTE_RUNNER_JS}
 
     const avatarStage = createAvatarStage({ THREE, scene, cfg: AVATAR_CONFIG });
@@ -114,7 +116,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     const fingerRig = createHandFingerRig({ getBone });
     const lipSyncEngine = createLipSyncEngine({ cfg: AVATAR_CONFIG, post });
     const emotePhysics = createEmotePhysics();
-    const emoteRunner = createEmoteRunner({ THREE, getBone, cfg: AVATAR_CONFIG, physics: emotePhysics });
+    const emoteRunner = createEmoteRunner({ THREE, getBone, cfg: AVATAR_CONFIG, physics: emotePhysics, post });
 
     lipSyncEngine.setCueListener((cue) => {
       if (cue === "tilt") gestureEngine.trigger("tilt");
@@ -210,7 +212,16 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
             if (typeof VRMUtils.removeUnnecessaryVertices === "function") {
               VRMUtils.removeUnnecessaryVertices(gltf.scene);
             }
-            vrm.scene.traverse((obj) => { obj.frustumCulled = false; });
+            vrm.scene.traverse((obj) => {
+              obj.frustumCulled = false;
+              if (obj.isMesh && obj.material) {
+                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                if (mats.some((m) => m && /Face_00_SKIN|EyeWhite|EyeIris/i.test(m.name || ""))) obj.renderOrder = 0;
+                else if (mats.some((m) => m && /Hair/i.test(m.name || ""))) obj.renderOrder = 1;
+              }
+            });
+            // Keep VRM lookAt disabled/neutral facing front (never fights eye gaze or snaps backward)
+            if (vrm.lookAt) vrm.lookAt.target = null;
 
             scene.add(vrm.scene);
             currentVrm = vrm;

@@ -48,7 +48,7 @@ export default function EmotesModal({ visible, onClose, onPlayEmote, onEnableAva
         {/* Transparent tap-above-tray area keeps Megumi 100% clear with zero dark wash */}
         <Pressable style={styles.dismissArea} onPress={onClose} accessibilityLabel="Dismiss emotes" />
 
-        <View style={[styles.sheet, { backgroundColor: "rgba(13, 17, 23, 0.94)", borderColor: theme.borderStrong }]}>
+        <View style={[styles.sheet, { backgroundColor: "rgba(11, 18, 28, 0.97)", borderColor: theme.borderStrong }]}>
           <View style={[styles.grabber, { backgroundColor: theme.borderStrong }]} />
 
           <View style={styles.header}>
