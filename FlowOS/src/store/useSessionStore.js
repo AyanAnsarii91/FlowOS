@@ -147,9 +147,9 @@ export const useSessionStore = create(
           set((s) => {
             const normalized = source === "buds" || source === "wired" ? source : "phone";
             const nextEarbuds = normalized === "buds" || normalized === "wired";
-            if (s.audioInputSource === normalized && s.earbudsConnected === nextEarbuds) return s;
+            if (s.audioInputSource === normalized && s.earbudsConnected === nextEarbuds && s.audioInputSourceReason === reason) return s;
             console.log(`[audio:ui] source=${normalized} reason=${reason}`);
-            return { audioInputSource: normalized, earbudsConnected: nextEarbuds };
+            return { audioInputSource: normalized, earbudsConnected: nextEarbuds, audioInputSourceReason: reason };
           }),
         toggleEarbuds: () =>
           set((s) => {
@@ -159,6 +159,7 @@ export const useSessionStore = create(
             return {
               earbudsConnected: nextEarbuds,
               audioInputSource: nextSource,
+              audioInputSourceReason: "manual_toggle",
               timelineEvents: [createEvent("audio", nextEarbuds ? "Bluetooth earbuds selected." : "Switched to phone mic."), ...s.timelineEvents].slice(0, MAX_TIMELINE_EVENTS),
             };
           }),

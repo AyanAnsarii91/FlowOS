@@ -1,6 +1,6 @@
 import { Dimensions } from "react-native";
 import { nativeDelay, tapAt, typeText } from "../../../../native/system/accessibility/accessibilityService";
-import { isSafeScreen } from "../../../recipeUtils";
+import { getScreenSignature, isSafeScreen } from "../../../recipeUtils";
 import {
   ensureInstagramReady,
   fetchTree,
@@ -125,11 +125,16 @@ export const runIgStoryFlow = async (params = {}) => {
     const { width, height } = Dimensions.get("window");
 
     if (op === "story_open") {
+      const beforeSig = getScreenSignature(nodes);
       const trayItem = findStoryTrayItem(nodes, handle);
       if (trayItem && (await tapNode(trayItem))) {
         await nativeDelay(700);
-        finishIgHud("Story opened");
-        return { ok: true, code: "STORY_OPENED", context: { app: "Instagram", handle: handle || nodeLabel(trayItem).slice(0, 32) } };
+        const afterSig = getScreenSignature(await fetchTree());
+        const changed = !beforeSig || !afterSig || afterSig !== beforeSig;
+        finishIgHud(changed ? "Story opened" : "Unchanged");
+        return changed
+          ? { ok: true, code: "STORY_OPENED", context: { app: "Instagram", handle: handle || nodeLabel(trayItem).slice(0, 32) } }
+          : { ok: false, code: "STORY_ERROR", context: { app: "Instagram", handle, reason: "screen_unchanged" } };
       }
       const fallback = await tapByLabelsOrVision(
         nodes,

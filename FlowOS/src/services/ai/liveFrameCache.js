@@ -1,4 +1,5 @@
 const FRAME_TTL_MS = 5000;
+export const MAX_FRAME_AGE_MS = 1500;
 const PREVIEW_MIN_INTERVAL_MS = 900;
 const PROACTIVE_CUE_COOLDOWN_MS = 12000;
 const BLANK_FRAME_BYTES_HEURISTIC = 2500; // Calibrate via [vision] frame_bytes logs on device
@@ -116,12 +117,21 @@ export const subscribeLiveFrame = (cb) => {
 
 /**
  * Returns the freshest cached live frame.
- * Retains lastGoodFrame indefinitely while screenShareActiveFlag === true (static screens won't expire!).
+ * When options.maxAgeMs is provided (e.g. MAX_FRAME_AGE_MS for grounding/actions),
+ * stale frames older than maxAgeMs are rejected so callers capture a fresh frame.
+ * Preview UI callers omitting maxAgeMs still retain lastGoodFrame while active.
  */
-export const getLatestLiveFrame = (preferredSource = null) => {
+export const getLatestLiveFrame = (preferredSource = null, options = {}) => {
   const now = Date.now();
+  const maxAgeMs =
+    typeof options?.maxAgeMs === "number" && Number.isFinite(options.maxAgeMs) && options.maxAgeMs >= 0
+      ? options.maxAgeMs
+      : null;
   const isFresh = (f) => {
     if (!f || !f.base64) return false;
+    if (maxAgeMs !== null) {
+      return now - (f.capturedAt || f.ts || 0) <= maxAgeMs;
+    }
     if (f.source === "screen" && screenShareActiveFlag) return true;
     if (f.source === "camera" && cameraActiveFlag) return true;
     return now - f.ts <= FRAME_TTL_MS;

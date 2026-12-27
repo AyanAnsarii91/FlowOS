@@ -56,6 +56,9 @@ export const useDeviceContextSync = (isActive, { onPanicStop } = {}) => {
 
     const appStateSub = AppState.addEventListener("change", (next) => {
       if (next === "active") {
+        // Preserve explicit user selection (e.g. manual "Buds" toggle) across app resume
+        const st = useSessionStore.getState();
+        if (st.audioInputSourceReason === "manual_toggle") return;
         setAudioSrc(getActiveInputSource() === "bluetooth" ? "buds" : "phone", "app_resume");
       }
     });

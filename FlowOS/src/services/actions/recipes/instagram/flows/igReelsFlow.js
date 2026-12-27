@@ -1,6 +1,6 @@
 import { Dimensions, PixelRatio } from "react-native";
 import { globalAction, nativeDelay, swipe } from "../../../../native/system/accessibility/accessibilityService";
-import { isSafeScreen } from "../../../recipeUtils";
+import { getScreenSignature, isSafeScreen } from "../../../recipeUtils";
 import { createStepTimer } from "../../../../../utils/stepTimer";
 import {
   describeActiveHint,
@@ -196,6 +196,7 @@ export const runIgReelsFlow = async (params = {}) => {
     const endY = Math.round(sh * (direction === "up" ? 0.72 : 0.28));
     const durMs = 260;
 
+    const beforeSig = getScreenSignature(nodes);
     const gStart = timer.elapsed();
     for (let i = 0; i < scrollCount; i += 1) {
       // Strictly vertical swipe in physical px inside center viewport (never horizontal tab ViewPager)
@@ -209,11 +210,22 @@ export const runIgReelsFlow = async (params = {}) => {
 
     const afterStart = timer.elapsed();
     const afterNodes = await fetchTree(1800, { timer, budget: treeBudget, attempt: "post_scroll" });
+    const afterSig = getScreenSignature(afterNodes);
+    const changed = !beforeSig || !afterSig || afterSig !== beforeSig;
     treeMs += timer.elapsed() - afterStart;
     console.log(
-      `[recipe:instagram] screen_guard phase=after onReels=${isOnReelsScreen(afterNodes)} inDm=${isDmOrInboxScreen(afterNodes)} hint="${describeActiveHint(afterNodes)}" post_scroll_guard_ms=${timer.elapsed() - afterStart} total=${timer.elapsed()}ms`
+      `[recipe:instagram] screen_guard phase=after onReels=${isOnReelsScreen(afterNodes)} inDm=${isDmOrInboxScreen(afterNodes)} changed=${changed} hint="${describeActiveHint(afterNodes)}" post_scroll_guard_ms=${timer.elapsed() - afterStart} total=${timer.elapsed()}ms`
     );
     console.log(`[ig:timing] op=${op} tree_ms=${treeMs} tab_ms=${tabMs} gesture_ms=${gestureMs} budget_used=${treeBudget.usedMs}ms total=${timer.elapsed()}ms`);
+
+    if (!changed) {
+      finishIgHud("Unchanged");
+      return {
+        ok: false,
+        code: "INSTAGRAM_SCREEN_UNCHANGED",
+        context: { app: "Instagram", op, direction, scrollCount },
+      };
+    }
 
     finishIgHud("Done");
     return {

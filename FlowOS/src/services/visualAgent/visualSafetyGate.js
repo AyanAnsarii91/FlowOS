@@ -10,7 +10,23 @@ const SENSITIVE_FIELD_RE = /(?:password|passcode|mpin|upi[_ -]?pin|otp|one[_ -]?
 
 const SENSITIVE_SETTINGS_RE = /\b(?:screen\s*lock|lock\s*screen|fingerprint|biometric|face\s*unlock|security\s*&\s*privacy|choose\s*a\s*pin|confirm\s*your\s*password)\b/i;
 
-const HIGH_RISK_ACTION_RE = /\b(?:send|bhej|pay|transfer|buy|purchase|place\s*order|checkout|delete|remove|uninstall|erase|reset|deactivate|clear\s*all|allow\s*all|confirm\s*payment|factory\s*reset|format|sign\s*out|log\s*out)\b/i;
+const IRREVERSIBLE_RISK_RE = /\b(?:pay|transfer|buy|purchase|place\s*order|checkout|delete|remove|uninstall|erase|reset|deactivate|clear\s*all|allow\s*all|confirm\s*payment|factory\s*reset|format|sign\s*out|log\s*out)\b/i;
+
+const SEND_ACTION_RE = /\b(?:send|bhej|bhejo|reply)\b/i;
+const EXPLICIT_SEND_GOAL_RE = /\b(?:send|bhej(?:\s*do|\s*de|\s*dena)?|bhejo|message\s+kar(?:\s*do)?|likh\s*kar\s*bhej)\b/i;
+const AMBIGUOUS_SEND_ONLY_RE = /^(?:send|bhej(?:\s*do)?|bhejo|reply|reply\s+karo|message\s+bhejo|send\s+(?:a\s+)?message)[.!\s]*$/i;
+
+/**
+ * Returns true only when the user goal explicitly instructs sending AND includes
+ * enough content/recipient words beyond a bare "send"/"reply" command.
+ */
+export const hasExplicitSendIntent = (goal = "") => {
+  const clean = String(goal || "").trim();
+  if (!clean || !EXPLICIT_SEND_GOAL_RE.test(clean)) return false;
+  if (AMBIGUOUS_SEND_ONLY_RE.test(clean)) return false;
+  const words = clean.split(/\s+/).filter((w) => w.length >= 2);
+  return words.length >= 4;
+};
 
 const SENSITIVE_VALUE_RE = /(?:\b\d{4}[\s-]?\d{4}[\s-]?\d{4}(?:[\s-]?\d{4})?\b|\b\d{6}\b|\b\d{4}\b(?=\s*$))/;
 
@@ -92,21 +108,18 @@ export const redactSensitiveNodes = (nodes = []) =>
 
 /**
  * Deterministic confirmation gate (runs IN ADDITION to LLM's needsConfirm flag).
- * Ensures Send / Pay / Delete / Uninstall / Buy NEVER execute silently!
+ * - Pay / Transfer / Buy / Delete / Uninstall / Reset ALWAYS require confirmation.
+ * - Send auto-executes ONLY when autoSendExplicitMessage=true AND goal explicitly
+ *   names the send intent + content (ambiguous sends still prompt).
  */
-export const requiresActionConfirmation = (step = {}, targetNode = null) => {
+export const requiresActionConfirmation = (
+  step = {},
+  targetNode = null,
+  { goal = "", autoSendExplicitMessage = true } = {}
+) => {
   const action = String(step?.action || "").toLowerCase();
   if (action === "done" || action === "fail" || action === "wait" || action === "scroll" || action === "back" || action === "home") {
     return { needsConfirm: false, reason: "", spokenPrompt: "" };
-  }
-
-  if (action === "ask_confirm" || step?.needsConfirm === true) {
-    const reason = String(step?.confirmReason || "sensitive_action").trim();
-    return {
-      needsConfirm: true,
-      reason,
-      spokenPrompt: step?.narration || "Kya main ye action confirm karoon?",
-    };
   }
 
   const labelBlob = [
@@ -117,14 +130,35 @@ export const requiresActionConfirmation = (step = {}, targetNode = null) => {
     step?.narration,
   ].filter(Boolean).join(" ");
 
-  if (HIGH_RISK_ACTION_RE.test(labelBlob)) {
-    const match = labelBlob.match(HIGH_RISK_ACTION_RE);
+  if (IRREVERSIBLE_RISK_RE.test(labelBlob)) {
+    const match = labelBlob.match(IRREVERSIBLE_RISK_RE);
     const word = match ? match[0].toLowerCase() : "action";
     const targetLabel = String(targetNode?.text || targetNode?.contentDescription || word).trim().slice(0, 32);
     return {
       needsConfirm: true,
       reason: `high_risk_${word}`,
       spokenPrompt: `"${targetLabel}" tap karne se pehle confirm karein — kya main aage badhoon?`,
+    };
+  }
+
+  const isSendStep = SEND_ACTION_RE.test(labelBlob);
+  const explicitSendOk = autoSendExplicitMessage && isSendStep && hasExplicitSendIntent(goal);
+
+  if (action === "ask_confirm" || (step?.needsConfirm === true && !explicitSendOk)) {
+    const reason = String(step?.confirmReason || "sensitive_action").trim();
+    return {
+      needsConfirm: true,
+      reason,
+      spokenPrompt: step?.narration || "Kya main ye action confirm karoon?",
+    };
+  }
+
+  if (isSendStep && !explicitSendOk) {
+    const targetLabel = String(targetNode?.text || targetNode?.contentDescription || "Send").trim().slice(0, 32);
+    return {
+      needsConfirm: true,
+      reason: "high_risk_send",
+      spokenPrompt: `"${targetLabel}" tap karne se pehle confirm karein — kya main send karoon?`,
     };
   }
 

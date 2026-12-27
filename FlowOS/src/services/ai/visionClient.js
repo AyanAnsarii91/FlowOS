@@ -1,16 +1,63 @@
 import { Dimensions, PixelRatio } from "react-native";
 import client from "./apiClient";
 import { captureScreenBase64, moveMascotTo } from "../native/ui/skydiveExtrasService";
-import { tapAt } from "../native/system/accessibility/accessibilityService";
-import { getActiveSource, getLatestLiveFrame } from "./liveFrameCache";
+import { getScreenTree, nativeDelay, tapAt } from "../native/system/accessibility/accessibilityService";
+import { MAX_FRAME_AGE_MS, getActiveSource, getLatestLiveFrame } from "./liveFrameCache";
 import { captureCameraFrame } from "../camera/cameraActionBridge";
 import { createStepTimer } from "../../utils/stepTimer";
 import { isOfflineOnlySync } from "../offline/core/offlineModeStore";
 import { recordBlockedCloudCall } from "../offline/core/localTelemetry";
+import { getScreenSignature } from "../actions/recipeUtils";
 
-const DEFAULT_QUALITY = 45;
+const DEFAULT_QUALITY = 50;
 const DEFAULT_MAX_WIDTH = 540;
 const REQUEST_TIMEOUT_MS = 10000;
+const EDGE_ALLOWED_RE = /\b(?:settings|back|home|recents|nav|bar|tab|bottom|top|status|menu|profile)\b/i;
+
+/**
+ * Pure parser for /api/vision/locate responses on the client.
+ * Enforces 0..1000 integer coordinates (no silent clamping to 1.000) and rejects
+ * dead-edge points (y >= 985 or y <= 15) unless targeting a bar/edge item.
+ */
+export const resolveLocateCoords = (res, instruction = "") => {
+  if (res?.ok !== true) {
+    return { ok: false, reason: res?.reason || "target_not_found" };
+  }
+  const has1000 =
+    res?.scale === 1000 &&
+    Number.isFinite(Number(res?.x1000)) &&
+    Number.isFinite(Number(res?.y1000));
+  let x1000;
+  let y1000;
+  if (has1000) {
+    x1000 = Math.round(Number(res.x1000));
+    y1000 = Math.round(Number(res.y1000));
+  } else {
+    const rx = Number(res?.x);
+    const ry = Number(res?.y);
+    if (!Number.isFinite(rx) || !Number.isFinite(ry)) {
+      return { ok: false, reason: "invalid_coordinates" };
+    }
+    const isLegacy01 = rx >= 0 && rx <= 1 && ry >= 0 && ry <= 1 && (res?.scale !== 1000);
+    x1000 = isLegacy01 ? Math.round(rx * 1000) : Math.round(rx);
+    y1000 = isLegacy01 ? Math.round(ry * 1000) : Math.round(ry);
+  }
+  if (x1000 < 0 || x1000 > 1000 || y1000 < 0 || y1000 > 1000) {
+    return { ok: false, reason: `coords_out_of_range_${x1000}_${y1000}` };
+  }
+  const edgeOk = EDGE_ALLOWED_RE.test(String(instruction || "")) || EDGE_ALLOWED_RE.test(String(res?.label || ""));
+  if (!edgeOk && (y1000 >= 985 || y1000 <= 15)) {
+    return { ok: false, reason: `dead_edge_rejected_y${y1000}` };
+  }
+  return { ok: true, x: x1000 / 1000, y: y1000 / 1000, x1000, y1000 };
+};
+
+/** Pure post-action verification check (exported for unit tests). */
+export const verifyScreenChanged = (beforeSig, afterSig) => {
+  if (!beforeSig || !afterSig) return { verified: true, changed: true, reason: "no_signature" };
+  if (beforeSig === afterSig) return { verified: false, changed: false, reason: "screen_unchanged" };
+  return { verified: true, changed: true, reason: "changed" };
+};
 
 const getScreenSizePx = () => {
   const dim = Dimensions.get("screen");
@@ -28,6 +75,7 @@ const captureCompactShot = async ({
   maxWidth = DEFAULT_MAX_WIDTH,
   preferLive = true,
   preferredSource = null,
+  maxAgeMs = MAX_FRAME_AGE_MS,
 } = {}) => {
   if (preferLive) {
     const targetSource = preferredSource || getActiveSource();
@@ -43,8 +91,8 @@ const captureCompactShot = async ({
         console.log(`[vision] frame source=camera facing=${snap.facing || "back"} frame_bytes=${snap.frameBytes || 0} isBlankOrBlack=true`);
         return { ok: false, reason: "blank_or_drm_screen", isBlankOrBlack: true, source: "camera", facing: snap.facing || null };
       }
-      // Graceful fallback to recent cached camera frame only (never leak stale screen frame)
-      const cachedCam = getLatestLiveFrame("camera");
+      // Graceful fallback to recent cached camera frame only (never leak stale frames)
+      const cachedCam = getLatestLiveFrame("camera", { maxAgeMs });
       if (cachedCam && !cachedCam.isBlankOrBlack) {
         const ageMs = Math.max(0, Date.now() - (cachedCam.capturedAt || cachedCam.ts || Date.now()));
         console.log(`[vision] frame source=camera facing=${cachedCam.facing || "back"} cached=true ${cachedCam.width}x${cachedCam.height} frame_bytes=${cachedCam.bytes || 0} frame_age_ms=${ageMs}`);
@@ -53,16 +101,13 @@ const captureCompactShot = async ({
       return { ok: false, reason: snap?.reason || "camera_capture_failed", source: "camera" };
     }
 
-    const cached = getLatestLiveFrame(targetSource);
-    if (cached) {
+    const cached = getLatestLiveFrame(targetSource, { maxAgeMs });
+    if (cached && !cached.isBlankOrBlack) {
       const ageMs = Math.max(0, Date.now() - (cached.capturedAt || cached.ts || Date.now()));
       const facingLabel = cached.facing || "none";
       console.log(
-        `[vision] frame source=${cached.source} facing=${facingLabel} mode=${cached.mode || cached.source} ${cached.width}x${cached.height} frame_bytes=${cached.bytes || 0} frame_age_ms=${ageMs} isBlankOrBlack=${Boolean(cached.isBlankOrBlack)}`
+        `[vision] frame source=${cached.source} facing=${facingLabel} mode=${cached.mode || cached.source} ${cached.width}x${cached.height} frame_bytes=${cached.bytes || 0} frame_age_ms=${ageMs} isBlankOrBlack=false`
       );
-      if (cached.isBlankOrBlack) {
-        return { ok: false, reason: "blank_or_drm_screen", isBlankOrBlack: true, frameBytes: cached.bytes || 0, source: cached.source, facing: cached.facing || null };
-      }
       return {
         ok: true,
         base64: cached.base64,
@@ -74,21 +119,24 @@ const captureCompactShot = async ({
         frameAgeMs: ageMs,
       };
     }
+    if (targetSource === "screen") {
+      console.log(`[vision] stream frame stale/blank (maxAgeMs=${maxAgeMs}) — capturing fresh screenshot`);
+    }
   }
   try {
     const shot = await captureScreenBase64({ quality, maxWidth });
     if (!shot?.ok || !shot?.base64) {
       return { ok: false, reason: shot?.reason || "empty_screenshot" };
     }
-    return { ok: true, base64: shot.base64, width: shot.width, height: shot.height, source: "accessibility" };
+    return { ok: true, base64: shot.base64, width: shot.width, height: shot.height, source: "accessibility", frameAgeMs: 0 };
   } catch (err) {
     return { ok: false, reason: err?.message || "capture_failed" };
   }
 };
 
 /**
- * Captures a compact JPEG screenshot, locates the target element via Gemini Vision,
- * maps normalized 0..1 coordinates to screen pixels, and taps it.
+ * Captures a fresh JPEG screenshot, locates the target element via Gemini Vision,
+ * validates unambiguous 0..1000 coords, taps it, and verifies the screen changed.
  */
 export const locateAndTap = async (instruction, options = {}) => {
   const cleanInstruction = String(instruction || "").trim();
@@ -101,7 +149,7 @@ export const locateAndTap = async (instruction, options = {}) => {
     return { ok: false, reason: "offline_only_no_cloud_vision" };
   }
   const timer = createStepTimer("vision:locate");
-  const shot = await captureCompactShot(options);
+  const shot = await captureCompactShot({ ...options, maxAgeMs: options.maxAgeMs ?? MAX_FRAME_AGE_MS });
   const captureFrameMs = timer.mark().dt;
   if (!shot.ok) {
     console.warn(`[vision] locateAndTap fail capture_frame_ms=${captureFrameMs} reason=${shot.reason} ${timer.mark().fmt}`);
@@ -109,6 +157,9 @@ export const locateAndTap = async (instruction, options = {}) => {
   }
 
   try {
+    const shouldVerify = options.verifyChange !== false;
+    const beforeSig = shouldVerify ? getScreenSignature(await getScreenTree().catch(() => [])) : "";
+
     const { data: res } = await client.post(
       "/api/vision/locate",
       { imageBase64: shot.base64, instruction: cleanInstruction },
@@ -116,27 +167,16 @@ export const locateAndTap = async (instruction, options = {}) => {
     );
     const locateHttpMs = timer.mark().dt;
 
-    const x = Number(res?.x);
-    const y = Number(res?.y);
-    const validCoords =
-      res?.ok === true &&
-      Number.isFinite(x) &&
-      Number.isFinite(y) &&
-      x >= 0 &&
-      x <= 1 &&
-      y >= 0 &&
-      y <= 1;
-
-    if (!validCoords) {
-      const reason = res?.reason || "target_not_found";
-      console.warn(`[vision] locateAndTap fail capture_frame_ms=${captureFrameMs} locate_http_ms=${locateHttpMs} reason=${reason} ${timer.mark().fmt}`);
-      return { ok: false, reason };
+    const coords = resolveLocateCoords(res, cleanInstruction);
+    if (!coords.ok) {
+      console.warn(`[vision] locateAndTap fail capture_frame_ms=${captureFrameMs} locate_http_ms=${locateHttpMs} reason=${coords.reason} ${timer.mark().fmt}`);
+      return { ok: false, reason: coords.reason };
     }
 
     const { width, height, scale } = getScreenSizePx();
-    const px = Math.round(x * width);
-    const py = Math.round(y * height);
-    console.log(`[vision] coords norm=(${x.toFixed(3)},${y.toFixed(3)}) screen=${width}x${height} scale=${scale.toFixed(2)} scale_mode=physical_px -> (${px},${py})`);
+    const px = Math.round(coords.x * width);
+    const py = Math.round(coords.y * height);
+    console.log(`[vision] coords grid=(${coords.x1000},${coords.y1000})/1000 screen=${width}x${height} scale=${scale.toFixed(2)} -> (${px},${py})`);
     try {
       moveMascotTo({ x: px, y: py, normalized: false, tapPulse: true }).catch(() => {});
     } catch { /* non-blocking ripple */ }
@@ -145,6 +185,16 @@ export const locateAndTap = async (instruction, options = {}) => {
     if (!tapped) {
       console.warn(`[vision] locateAndTap fail tap_ms=${tapMs} reason=tap_failed (${px}, ${py}) ${timer.mark().fmt}`);
       return { ok: false, reason: "tap_failed" };
+    }
+
+    if (shouldVerify && beforeSig) {
+      await nativeDelay(options.verifyWaitMs ?? 700);
+      const afterSig = getScreenSignature(await getScreenTree().catch(() => []));
+      const check = verifyScreenChanged(beforeSig, afterSig);
+      if (!check.verified) {
+        console.warn(`[vision] locateAndTap unverified — screen unchanged after tap (${px}, ${py}) ${timer.mark().fmt}`);
+        return { ok: false, reason: "screen_unchanged", x: px, y: py, label: res.label || "" };
+      }
     }
 
     console.log(`[vision] locateAndTap ok label="${res.label || cleanInstruction}" (${px}, ${py}) capture_frame_ms=${captureFrameMs} locate_http_ms=${locateHttpMs} tap_ms=${tapMs} ${timer.mark().fmt}`);

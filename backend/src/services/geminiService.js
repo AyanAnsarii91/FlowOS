@@ -62,7 +62,10 @@ const ACTION_SCHEMA_HINT = [
     '- GET_ORDER_STATUS: {"type":"GET_ORDER_STATUS","payload":{"platform":"<optional amazon|flipkart>","query":"<optional item keyword>"}} (check order/delivery status from notifications first)',
     '- ADD_TO_CART: {"type":"ADD_TO_CART","payload":{"platform":"amazon"|"flipkart","query":"<product name>","variant":"<optional size/color>","maxPrice":<optional rupee cap>}} (search product and add to cart; never auto-buy)',
     '- CHECKOUT_GUARD: {"type":"CHECKOUT_GUARD","payload":{"platform":"amazon"|"flipkart"}} (open cart and pause for manual checkout/payment — never auto-pay)',
+    '- VISUAL_TASK: {"type":"VISUAL_TASK","payload":{"goal":"<exact user UI goal>","maxSteps":12}} (PREFERRED for ANY multi-step screen task, opening visible folders/items inside Gallery/apps, Instagram Messages/tabs/profile, Play Store Update All when screen-driven, or Chrome/YouTube UI taps! NEVER emit FILE_ACTION for a visible Gallery folder card)',
+    '- FLASHLIGHT: {"type":"FLASHLIGHT","payload":{"enabled":true|false}} (for torch/flashlight on or off in any language)',
     '- SCROLL / TAP_TEXT: {"type":"SCROLL","payload":{"direction":"up"|"down"|"left"|"right"|"top"|"bottom"}} | {"type":"TAP_TEXT","payload":{"text":"..."}}',
+    'TRUTHFUL NARRATION: When emitting ANY executable action, reply MUST be "" or ultra-short neutral ("Dekh raha hoon."). NEVER claim "Maine khol diya" / "bhej diya" before execution completes!',
 ].join("\n");
 
 const TRANSCRIBE_INSTRUCTION = [
@@ -126,7 +129,7 @@ const normalizeAction = (action) => {
     if (!action || typeof action !== "object") return null;
     const rawType = typeof action.type === "string" ? action.type : typeof action.action === "string" ? action.action : "";
     const type = rawType.trim().toUpperCase();
-    const allowed = ["SAVE_MEMORY", "RETURN_TO_FLOW", "OPEN_APP", "SCREEN_QUERY", "CAMERA_ACTION", "FILE_ACTION", "GET_ORDER_STATUS", "ADD_TO_CART", "CHECKOUT_GUARD", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "INSTAGRAM_ACTION", "INSTAGRAM_REELS", "PLAYSTORE_INSTALL", "PLAYSTORE_UPDATE_ALL", "PLAYSTORE_CANCEL", "PLAY_STORE", "SEND_WHATSAPP", "CALL_WHATSAPP", "WHATSAPP_SEND", "WHATSAPP_MSG", "CONFIRM_ACTION", "MODIFY_DRAFT", "CANCEL_ACTION", "CALL_PHONE", "MAKE_CALL", "CALL_CONTACT", "SYSTEM_ACTION", "MEDIA_CONTROL", "SCROLL", "TAP_TEXT"];
+    const allowed = ["SAVE_MEMORY", "RETURN_TO_FLOW", "OPEN_APP", "SCREEN_QUERY", "CAMERA_ACTION", "FILE_ACTION", "VISUAL_TASK", "FLASHLIGHT", "GET_ORDER_STATUS", "ADD_TO_CART", "CHECKOUT_GUARD", "SET_ALARM", "OPEN_SETTINGS", "PLAY_YOUTUBE", "INSTAGRAM_ACTION", "INSTAGRAM_REELS", "PLAYSTORE_INSTALL", "PLAYSTORE_UPDATE_ALL", "PLAYSTORE_CANCEL", "PLAY_STORE", "SEND_WHATSAPP", "CALL_WHATSAPP", "WHATSAPP_SEND", "WHATSAPP_MSG", "CONFIRM_ACTION", "MODIFY_DRAFT", "CANCEL_ACTION", "CALL_PHONE", "MAKE_CALL", "CALL_CONTACT", "SYSTEM_ACTION", "MEDIA_CONTROL", "SCROLL", "TAP_TEXT"];
     if (!allowed.includes(type)) return null;
     const payload = action.payload && typeof action.payload === "object" ? action.payload : action.params && typeof action.params === "object" ? action.params : {};
     return { type, payload };

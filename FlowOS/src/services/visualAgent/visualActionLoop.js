@@ -17,14 +17,14 @@ import {
 import { addPanicStopListener } from "../native/system/accessibility/skydiveControlService";
 import { addOverlayStopListener, captureScreenBase64 } from "../native/ui/skydiveExtrasService";
 import { animatePointer, clearAnnotations, showAnnotations } from "../native/ui/annotationOverlayService";
-import { getActiveSource, getLatestLiveFrame } from "../ai/liveFrameCache";
+import { MAX_FRAME_AGE_MS, getActiveSource, getLatestLiveFrame } from "../ai/liveFrameCache";
 import { compressUiTree, resolveTargetPoint } from "./uiTreeCompressor";
 import { checkSensitiveScreen, redactSensitiveNodes, requiresActionConfirmation } from "./visualSafetyGate";
 import { requestVisualStep } from "./visualActionClient";
 
 const DEFAULT_MAX_STEPS = 12;
 const SETTLE_WAIT_MS = 650;
-const FRESH_STREAM_MAX_AGE_MS = 2000;
+const FRESH_STREAM_MAX_AGE_MS = MAX_FRAME_AGE_MS;
 const MAX_CONSECUTIVE_STUCK = 3;
 
 let isLoopRunning = false;
@@ -42,13 +42,13 @@ const getScreenPx = () => {
 const defaultObserve = async () => {
   let shot = null;
   if (getActiveSource() === "screen") {
-    const cached = getLatestLiveFrame("screen");
-    if (cached && cached.base64 && Date.now() - (cached.capturedAt || cached.ts || 0) <= FRESH_STREAM_MAX_AGE_MS) {
-      shot = { ok: true, base64: cached.base64, isBlankOrBlack: Boolean(cached.isBlankOrBlack), source: "stream" };
+    const cached = getLatestLiveFrame("screen", { maxAgeMs: FRESH_STREAM_MAX_AGE_MS });
+    if (cached && cached.base64 && !cached.isBlankOrBlack) {
+      shot = { ok: true, base64: cached.base64, isBlankOrBlack: false, source: "stream" };
     }
   }
   if (!shot) {
-    const snap = await captureScreenBase64({ quality: 45, maxWidth: 540 });
+    const snap = await captureScreenBase64({ quality: 50, maxWidth: 540 });
     shot = snap?.ok && snap?.base64
       ? { ok: true, base64: snap.base64, isBlankOrBlack: false, source: "screenshot" }
       : { ok: false, reason: snap?.reason || "capture_failed", isBlankOrBlack: false };
@@ -95,6 +95,7 @@ export const runVisualTask = async ({
   goal = "",
   maxSteps = DEFAULT_MAX_STEPS,
   language = "hinglish",
+  autoSendExplicitMessage = true,
   callbacks = {},
   abortSignal = null,
   deps = {},
@@ -141,7 +142,12 @@ export const runVisualTask = async ({
     for (let i = 0; i < Math.max(1, Number(maxSteps) || DEFAULT_MAX_STEPS); i += 1) {
       if (aborted) return { ok: false, status: "aborted", stepsTaken, summary: "Stopped by user." };
 
-      const { shot, rawNodes } = await observe();
+      let { shot, rawNodes } = await observe();
+      if (shot?.isBlankOrBlack) {
+        // One brief settle retry avoids false blocks on transient app-launch black frames
+        await waitMs(500);
+        ({ shot, rawNodes } = await observe());
+      }
       if (!shot?.ok || !shot?.base64) {
         if (shot?.isBlankOrBlack) {
           const sec = checkSensitiveScreen({ isBlankOrBlack: true });
@@ -217,7 +223,10 @@ export const runVisualTask = async ({
       }
 
       const targetPoint = resolveTargetPoint(step, tree.nodeMap, screenW, screenH);
-      const confirmGate = requiresActionConfirmation(step, targetPoint?.node || null);
+      const confirmGate = requiresActionConfirmation(step, targetPoint?.node || null, {
+        goal: cleanGoal,
+        autoSendExplicitMessage,
+      });
       if (confirmGate.needsConfirm) {
         narrate(confirmGate.spokenPrompt);
         const approved = typeof callbacks.confirmAction === "function"

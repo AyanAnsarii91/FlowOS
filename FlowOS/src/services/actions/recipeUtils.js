@@ -130,3 +130,89 @@ export const openUrlWithFallback = async (primaryUrl, fallbackUrl = null) => {
     return false;
   }
 };
+
+/**
+ * Compact deterministic signature for before/after screen-change verification.
+ */
+export const getScreenSignature = (nodes = []) => {
+  if (!Array.isArray(nodes) || nodes.length === 0) return "";
+  const pkg = String(nodes.find((n) => n?.packageName)?.packageName || "").toLowerCase();
+  const parts = [];
+  for (const n of nodes) {
+    if (!n || n.isVisibleToUser === false) continue;
+    const lbl = `${n.text || ""}|${n.contentDescription || ""}`.trim().slice(0, 24);
+    if (!lbl || lbl === "|") continue;
+    const b = n.bounds ? `${Math.round(Number(n.bounds.top) / 20)}` : "";
+    parts.push(`${lbl}@${b}`);
+    if (parts.length >= 20) break;
+  }
+  return parts.length > 0 ? `${pkg}#${nodes.length}#${parts.join(";")}` : (pkg ? `${pkg}#${nodes.length}` : "");
+};
+
+const APP_ALIAS_GROUPS = [
+  ["phonemaster", "phonemanager", "devicecare", "securitycenter"],
+  ["files", "myfiles", "filesbygoogle", "filemanager"],
+  ["gallery", "photos", "myphotos", "googlephotos"],
+  ["dialer", "phone", "contacts"],
+  ["browser", "chrome", "internet"],
+  ["playstore", "googleplay", "play"],
+  ["calendar", "googlecalendar"],
+  ["calculator", "calc"],
+  ["messages", "sms", "googlemessages"],
+];
+
+const cleanToken = (raw = "") => String(raw || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+const levenshtein = (a, b) => {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const tmp = dp[j];
+      dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+      prev = tmp;
+    }
+  }
+  return dp[b.length];
+};
+
+/**
+ * Pure fuzzy installed-app matcher supporting aliases (e.g., "Phone Master" -> "Phone Manager",
+ * "Files" -> "My Files"), prefix/substring, and edit distance <= 2.
+ */
+export const resolveFuzzyAppMatch = (rawName = "", installedApps = []) => {
+  const token = cleanToken(rawName);
+  if (!token || !Array.isArray(installedApps) || installedApps.length === 0) return null;
+  const aliasSet = new Set([token]);
+  for (const grp of APP_ALIAS_GROUPS) {
+    if (grp.includes(token)) {
+      grp.forEach((g) => aliasSet.add(g));
+    }
+  }
+
+  let best = null;
+  let bestScore = 0;
+  for (const app of installedApps) {
+    const lbl = cleanToken(app?.label);
+    const pkg = cleanToken(app?.packageName);
+    let score = 0;
+    if (lbl === token || pkg === token) score = 100;
+    else if (lbl && aliasSet.has(lbl)) score = 95;
+    else if (lbl && [...aliasSet].some((a) => lbl.startsWith(a) || a.startsWith(lbl))) score = 82;
+    else if (lbl && [...aliasSet].some((a) => lbl.includes(a) || (a.length >= 4 && a.includes(lbl)))) score = 68;
+    else if (pkg && [...aliasSet].some((a) => a.length >= 4 && pkg.includes(a))) score = 50;
+    else if (lbl && Math.abs(lbl.length - token.length) <= 2 && Math.min(lbl.length, token.length) >= 4) {
+      const dist = levenshtein(token, lbl);
+      if (dist <= 2) score = 64 - dist * 10;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = app;
+    }
+  }
+  return bestScore >= 44 ? best : null;
+};

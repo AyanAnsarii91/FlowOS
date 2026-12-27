@@ -11,11 +11,12 @@ import {
   tapAt,
   typeText,
 } from "../native/system/accessibility/accessibilityService";
-import { openUrlWithFallback } from "./recipeUtils";
-import { askAboutScreen } from "../ai/visionClient";
+import { getScreenSignature, openUrlWithFallback, resolveFuzzyAppMatch } from "./recipeUtils";
+import { askAboutScreen, locateAndTap } from "../ai/visionClient";
 import { getActiveSource } from "../ai/liveFrameCache";
 import { runCameraAction } from "../camera/cameraActionBridge";
 import { getInstalledApps } from "../native/system/device/deviceExtraService";
+import { setTorch } from "../native/system/device/jarvisUtilsService";
 import { runFileActionRecipe } from "./recipes/files/fileActionRecipe";
 import { confirmPendingFileAction } from "./files/fileActionHandlers";
 import { runAlarmRecipe } from "./recipes/system/alarmRecipe";
@@ -67,22 +68,7 @@ const findInstalledAppByName = async (rawName) => {
         installedAppsCache = { ts: now, apps: res.apps };
       }
     }
-    let best = null;
-    let bestScore = 0;
-    for (const app of installedAppsCache.apps) {
-      const lbl = normalizeAppToken(app?.label);
-      const pkg = normalizeAppToken(app?.packageName);
-      let score = 0;
-      if (lbl === token || pkg === token) score = 100;
-      else if (lbl && (lbl.startsWith(token) || token.startsWith(lbl))) score = 80;
-      else if (lbl && lbl.includes(token)) score = 60;
-      else if (pkg && pkg.includes(token)) score = 40;
-      if (score > bestScore) {
-        bestScore = score;
-        best = app;
-      }
-    }
-    return best;
+    return resolveFuzzyAppMatch(rawName, installedAppsCache.apps);
   } catch {
     return null;
   }
@@ -311,6 +297,12 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
       return await returnToSelfApp();
     }
 
+    if (type === "FLASHLIGHT") {
+      const enabled = params.enabled !== false && String(params.state || "").toLowerCase() !== "off";
+      const res = await setTorch(enabled);
+      return { ok: Boolean(res?.ok), code: res?.ok ? (enabled ? "FLASHLIGHT_ON" : "FLASHLIGHT_OFF") : "FLASHLIGHT_ERROR", message: res?.ok ? (enabled ? "Flashlight on kar di." : "Flashlight off kar di.") : "Flashlight control nahi ho paya." };
+    }
+
     if (type === "OPEN_APP") {
       const openTimer = createStepTimer("open_app");
       let resolveMs = 0;
@@ -414,9 +406,9 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
       const tTimer = createStepTimer("tap_text");
       const text = String(params.text || "").trim();
       if (!text) return { ok: false, message: "Please tell me what to tap." };
+      const beforeSig = getScreenSignature(await getScreenTree().catch(() => []));
       let ok = await clickButtonByText([text], { skipEditable: true });
       if (!ok) {
-        // Fuzzy token fallback (e.g., "apps and devices" -> "Manage apps & device")
         const tokens = text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((t) => t.length >= 3);
         if (tokens.length > 0) {
           const nodes = await getScreenTree();
@@ -428,6 +420,15 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
           const cy = Number(hit?.cy) || Math.round(((Number(hit?.bounds?.top) || 0) + (Number(hit?.bounds?.bottom) || 0)) / 2);
           if (cx > 0 && cy > 0) ok = await tapAt(cx, cy);
         }
+      }
+      if (ok && beforeSig) {
+        await nativeDelay(600);
+        const afterSig = getScreenSignature(await getScreenTree().catch(() => []));
+        if (afterSig && afterSig === beforeSig) ok = false;
+      }
+      if (!ok) {
+        const vRes = await locateAndTap(text, { verifyChange: true });
+        ok = Boolean(vRes?.ok);
       }
       console.log(`[exec:timing] action=TAP_TEXT target="${text}" ${tTimer.mark().fmt} ok=${ok}`);
       return { ok, message: ok ? `Tapped ${text}.` : `Couldn't find "${text}".` };
@@ -452,11 +453,13 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
     if (type === "VISUAL_TASK" || params?.visualFallback === true) {
       const goal = String(params?.goal || params?.instruction || params?.text || "").trim();
       if (!goal) return { ok: false, message: "Please tell me what to do on screen." };
+      const mergedCallbacks = { ...(params?.callbacks || {}), ...(options?.callbacks || {}) };
       const vRes = await runVisualTask({
         goal,
         maxSteps: Number(params?.maxSteps) || 12,
         language: params?.language === "en" ? "en" : "hinglish",
-        callbacks: params?.callbacks || {},
+        autoSendExplicitMessage: params?.autoSendExplicitMessage ?? true,
+        callbacks: mergedCallbacks,
       });
       return { ok: Boolean(vRes.ok), message: vRes.summary, status: vRes.status, stepsTaken: vRes.stepsTaken };
     }

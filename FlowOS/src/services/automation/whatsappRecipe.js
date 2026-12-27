@@ -75,10 +75,11 @@ const checkAccessibilityStable = async () => {
 };
 
 const waitForWhatsapp = async () => {
+  // Wait up to ~3s past transient empty/black launch transition frames
   for (let i = 0; i < 6; i += 1) {
     const nodes = await fetchTree();
-    if (isInWhatsapp(nodes)) return nodes;
-    await nativeDelay(400);
+    if (isInWhatsapp(nodes) && nodes.length > 0) return nodes;
+    await nativeDelay(500);
   }
   return fetchTree();
 };

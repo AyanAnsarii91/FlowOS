@@ -1,10 +1,8 @@
-import { Dimensions } from "react-native";
 import {
   getScreenTree,
   hasDelayedSmartTap,
   isEnabled as isAccessibilityEnabled,
   performDelayedSmartTap,
-  tapAt,
 } from "../../../native/system/accessibility/accessibilityService";
 import { openUrlWithFallback, sleep, tapNodeCenter } from "../../recipeUtils";
 
@@ -33,6 +31,15 @@ const matchesSkipList = (label) => {
   const lower = label.toLowerCase();
   return SKIP_TERMS.some((term) => (term === "ad" ? /\bad\b/.test(lower) : lower.includes(term)));
 };
+
+const AD_WAIT_TERMS = ["skip ad", "skip", "sponsored", "ad "];
+
+const hasPreRollAdIndicator = (nodes = []) =>
+  Array.isArray(nodes) &&
+  nodes.some((n) => {
+    const lbl = `${n?.text || ""} ${n?.contentDescription || ""}`.toLowerCase();
+    return AD_WAIT_TERMS.some((term) => (term === "ad " ? /\bad\b/.test(lbl) : lbl.includes(term)));
+  });
 
 const findRealVideoNode = (nodes) => {
   if (!Array.isArray(nodes)) return null;
@@ -81,12 +88,13 @@ export const runYoutubeRecipe = async (params = {}) => {
   // JS fallback for older builds without performDelayedSmartTap
   await sleep(2200);
   let lastWasFlowOs = false;
-  for (let attempt = 1; attempt <= 5; attempt += 1) {
+  let adWaits = 0;
+  for (let attempt = 1; attempt <= 8; attempt += 1) {
     const nodes = await getScreenTree();
     if (isFlowOsForeground(nodes)) {
       lastWasFlowOs = true;
       console.log(`[recipe:youtube] waiting for YouTube foreground... (attempt=${attempt})`);
-      if (attempt < 5) await sleep(600);
+      if (attempt < 8) await sleep(600);
       continue;
     }
     lastWasFlowOs = false;
@@ -99,7 +107,13 @@ export const runYoutubeRecipe = async (params = {}) => {
         return { ok: true, code: "YOUTUBE_PLAYING", context: { app: "YouTube", query } };
       }
     }
-    if (attempt < 5) await sleep(600);
+    if (hasPreRollAdIndicator(nodes) && adWaits < 3) {
+      adWaits += 1;
+      console.log(`[recipe:youtube] waiting past Sponsored/Ad indicator (${adWaits}/3)`);
+      await sleep(700);
+      continue;
+    }
+    if (attempt < 8) await sleep(600);
   }
 
   if (lastWasFlowOs) {
@@ -107,7 +121,5 @@ export const runYoutubeRecipe = async (params = {}) => {
     return { ok: false, code: "YOUTUBE_ERROR", context: { app: "YouTube", query, reason: "foreground_timeout" } };
   }
 
-  const { width, height } = Dimensions.get("window");
-  await tapAt(Math.round(width * 0.5), Math.round(height * 0.42));
-  return { ok: true, code: "YOUTUBE_SEARCHED", context: { app: "YouTube", query } };
+  return { ok: false, code: "YOUTUBE_NOT_FOUND", context: { app: "YouTube", query, reason: "no_video_node_after_ad_wait" } };
 };

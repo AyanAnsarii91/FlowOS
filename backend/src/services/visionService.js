@@ -68,13 +68,15 @@ const runVisionChain = async ({ base64, prompt, maxOutputTokens = 160, label }) 
     return { text: output, modelName, ms: geminiMs, imgBytes };
 };
 
-const clamp01 = (val) => {
-    const n = Number(val);
-    if (!Number.isFinite(n)) return null;
-    return Math.min(1, Math.max(0, Number(n.toFixed(4))));
-};
+const EDGE_ALLOWED_RE = /\b(?:settings|back|home|recents|nav|bar|tab|bottom|top|status|menu|profile)\b/i;
 
-const parseLocateJson = (rawText) => {
+/**
+ * Pure parser for /api/vision/locate (exported for unit tests).
+ * Enforces unambiguous 0..1000 integer coordinate space (matching visualAgentStep.js),
+ * rejects silent clamps of out-of-range values, and rejects dead-edge coordinates
+ * (y >= 985 or y <= 15) unless the instruction explicitly targets a bar/edge item.
+ */
+export const parseLocateJson = (rawText, instruction = "") => {
     const cleaned = String(rawText || "")
         .replace(/^```json\s*/i, "")
         .replace(/^```\s*/i, "")
@@ -83,7 +85,8 @@ const parseLocateJson = (rawText) => {
     const match = cleaned.match(/\{[\s\S]*\}/);
     if (!match) return { ok: false, reason: "invalid_json" };
 
-    const parsed = JSON.parse(match[0]);
+    let parsed = null;
+    try { parsed = JSON.parse(match[0]); } catch { return { ok: false, reason: "invalid_json" }; }
     if (!parsed || parsed.ok !== true) {
         return {
             ok: false,
@@ -91,24 +94,43 @@ const parseLocateJson = (rawText) => {
         };
     }
 
-    const x = clamp01(parsed.x);
-    const y = clamp01(parsed.y);
-    if (x === null || y === null) {
+    const rawX = Number(parsed.x);
+    const rawY = Number(parsed.y);
+    if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) {
         return { ok: false, reason: "invalid_coordinates" };
+    }
+
+    // Detect legacy 0..1 float ONLY if explicitly marked AND both strictly inside [0, 1]
+    const isFloat01 = parsed.scale !== 1000 && rawX >= 0 && rawX <= 1 && rawY >= 0 && rawY <= 1 && (rawX % 1 !== 0 || rawY % 1 !== 0);
+    const x1000 = isFloat01 ? Math.round(rawX * 1000) : Math.round(rawX);
+    const y1000 = isFloat01 ? Math.round(rawY * 1000) : Math.round(rawY);
+
+    // Reject out-of-range values instead of silently clamping y=380 -> 1.000!
+    if (x1000 < 0 || x1000 > 1000 || y1000 < 0 || y1000 > 1000) {
+        return { ok: false, reason: `coords_out_of_range_${x1000}_${y1000}` };
+    }
+
+    // Guard against bogus bottom/top dead-edge taps unless explicitly requested
+    const edgeOk = EDGE_ALLOWED_RE.test(String(instruction || "")) || EDGE_ALLOWED_RE.test(String(parsed.label || ""));
+    if (!edgeOk && (y1000 >= 985 || y1000 <= 15)) {
+        return { ok: false, reason: `dead_edge_rejected_y${y1000}` };
     }
 
     return {
         ok: true,
-        x,
-        y,
+        x: Number((x1000 / 1000).toFixed(4)),
+        y: Number((y1000 / 1000).toFixed(4)),
+        x1000,
+        y1000,
         normalized: true,
+        scale: 1000,
         label: String(parsed.label || "").slice(0, 80),
         reason: String(parsed.reason || "located").slice(0, 120),
     };
 };
 
 /**
- * Locates a requested UI element on a JPEG screenshot and returns normalized 0..1 center coords.
+ * Locates a requested UI element on a JPEG screenshot using unambiguous 0..1000 integer coords.
  */
 export const locateTargetOnScreen = async (base64, instruction) => {
     const cleanInstruction = String(instruction || "").trim();
@@ -119,10 +141,10 @@ export const locateTargetOnScreen = async (base64, instruction) => {
     const prompt = [
         "You are an Android UI element locator.",
         `Find the exact UI element matching: "${cleanInstruction}".`,
-        "Ignore Sponsored/Ad sections unless explicitly requested.",
-        "Return STRICT raw JSON only (no markdown, no explanation):",
-        '{"ok":true|false,"x":<0..1 center X>,"y":<0..1 center Y>,"normalized":true,"label":"<short label>","reason":"<brief reason>"}',
-        'If the element is not clearly visible, return {"ok":false,"x":0,"y":0,"normalized":true,"label":"","reason":"not_found"}.',
+        "Use a 0..1000 integer coordinate grid (x=0 left, x=1000 right, y=0 top, y=1000 bottom). Ignore Sponsored/Ad sections unless asked.",
+        "Return STRICT raw JSON only (no markdown):",
+        '{"ok":true|false,"x":<0..1000 integer>,"y":<0..1000 integer>,"scale":1000,"label":"<short label>","reason":"<brief reason>"}',
+        'If not clearly visible, return {"ok":false,"x":0,"y":0,"scale":1000,"label":"","reason":"not_found"}.',
     ].join("\n");
 
     const timer = createStepTimer("vision:locate");
@@ -133,9 +155,9 @@ export const locateTargetOnScreen = async (base64, instruction) => {
             maxOutputTokens: 140,
             label: "locate",
         });
-        const parsed = parseLocateJson(text);
+        const parsed = parseLocateJson(text, cleanInstruction);
         const parseMs = timer.mark().dt;
-        console.log(`[vision:locate] model=${modelName} img_bytes=${imgBytes} llm_ms=${ms} parse_ms=${parseMs} total=${timer.elapsed()}ms ok=${Boolean(parsed?.ok)}`);
+        console.log(`[vision:locate] model=${modelName} img_bytes=${imgBytes} llm_ms=${ms} parse_ms=${parseMs} total=${timer.elapsed()}ms ok=${Boolean(parsed?.ok)}${parsed?.reason ? ` reason=${parsed.reason}` : ""}`);
         return parsed;
     } catch (err) {
         return { ok: false, reason: err?.message || "vision_error" };

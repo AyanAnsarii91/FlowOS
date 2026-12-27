@@ -322,7 +322,11 @@ export const useAmbientLoop = ({
           emitHudUpdate({ ephemeralAction: actionLabel });
           const payload = typeof e?.payload === "string" ? JSON.parse(e.payload) : e?.payload || {};
           const execStart = Date.now();
-          const res = await executeDeviceAction({ type: rawType, payload });
+          const callbacks = {
+            onNarrate: (msg) => { if (msg) speakActionOutcome(msg, lastUserTranscript).catch(() => {}); },
+            confirmAction: async ({ prompt }) => { if (prompt) await speakActionOutcome(prompt, lastUserTranscript); return false; },
+          };
+          const res = await executeDeviceAction({ type: rawType, payload }, { callbacks });
           const execMs = Date.now() - execStart;
           let narrateMs = "skip";
           let visionExtra = "";
@@ -343,9 +347,7 @@ export const useAmbientLoop = ({
           console.warn("[FlowVoice] action dispatch error:", err?.message);
           speakActionOutcome("Action complete nahi ho paya.");
         } finally {
-          setTimeout(() => {
-            resetOverlayLabel();
-          }, 1500);
+          resetOverlayLabel();
         }
       }),
     ];

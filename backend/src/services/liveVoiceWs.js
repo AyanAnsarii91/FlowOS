@@ -28,6 +28,31 @@ const SENSITIVE_AMBIENT_RE = /\b(?:otp|pin|cvv|password|passcode|secret|aadhaar|
 const TASK_AMBIENT_RE = /\b(?:remind|deadline|submit|assignment|exam|project|deploy|buy|call|meeting|schedule|todo|task|tomorrow|kal|parso|yaad)\b|कल|याद|मीटिंग|एग्जाम/i;
 const ALARM_INTENT_RE = /\b(alarm|wake\s*me|utha\s*de|utha\s*dena|jaga\s*de)\b|अलार्म|उठा\s*दे|जगा\s*दे/i;
 
+const BARGE_STOP_RE = /^(?:stop|ruko|bas|cancel|quiet|chup|band\s+karo|pause)[.!\s]*$/i;
+const ECHO_TTL_MS = 10000;
+
+/**
+ * Pure outbound-TTS echo detector (exported for unit tests).
+ * Rejects transcripts with >= 65% token overlap against FlowOS's last 2 spoken replies
+ * within 10s while preserving intentional short barge-in commands ("stop", "ruko", "bas").
+ */
+export const isSelfEchoTranscript = (transcript = "", recentSpoken = [], nowMs = Date.now()) => {
+    const clean = String(transcript || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    if (!clean || BARGE_STOP_RE.test(clean)) return false;
+    const tTokens = clean.split(" ").filter((w) => w.length >= 2);
+    if (tTokens.length < 3) return false;
+    const list = Array.isArray(recentSpoken) ? recentSpoken : [];
+    for (const entry of list) {
+        if (!entry || !entry.text || nowMs - (Number(entry.ts) || 0) > ECHO_TTL_MS) continue;
+        const rSet = new Set(String(entry.text).toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 2));
+        if (!rSet.size) continue;
+        let hits = 0;
+        for (const tok of tTokens) if (rSet.has(tok)) hits += 1;
+        if (hits / tTokens.length >= 0.65) return true;
+    }
+    return false;
+};
+
 const matchesOnlineWake = (text, strictness = "standard") => {
     const s = String(text || "").trim();
     if (!s) return false;
@@ -93,6 +118,7 @@ export const attachLiveVoiceWs = (server) => {
         let pendingAction = null;
         let activeContext = null;
         const recentTurns = [];
+        const recentSpokenReplies = [];
         let awakeUntil = 0;
         let lastFrameReceivedAt = 0;
         let wakeConfig = {
@@ -310,11 +336,18 @@ export const attachLiveVoiceWs = (server) => {
                 );
                 if (isStale() || !shot.transcript || shot.intent === "noise") return;
 
+                if (isSelfEchoTranscript(shot.transcript, recentSpokenReplies, Date.now())) {
+                    console.log(`[liveVoiceWs] #${requestId} Dropped self-echo transcript="${shot.transcript}"`);
+                    return;
+                }
+
                 safeSend(ws, { type: "transcript", text: shot.transcript });
 
                 if (shot.intent !== "addressed_to_ai") return;
                 const isScreenQuery = shot.action?.type === "SCREEN_QUERY";
-                if (!isScreenQuery && !shot.reply) return;
+                const isVisualTask = shot.action?.type === "VISUAL_TASK";
+                const skipPreTts = isScreenQuery || isVisualTask;
+                if (!skipPreTts && !shot.reply) return;
 
                 // Dynamic standby gate: bypass wake word when awake, pendingAction, or gate disabled
                 if (wakeConfig.wakeGateEnabled && !isAwake && !activePending && !hasRecentAction && !matchesOnlineWake(shot.transcript, wakeConfig.wakeStrictness)) {
@@ -374,13 +407,17 @@ export const attachLiveVoiceWs = (server) => {
                     lastActionAt = Date.now();
                 }
                 pushTurn("user", shot.transcript);
-                pushTurn("assistant", shot.reply);
-                awakeUntil = Date.now() + (wakeConfig.followupWindowMs || 10000);
+                if (!skipPreTts && shot.reply) {
+                    pushTurn("assistant", shot.reply);
+                    recentSpokenReplies.push({ text: shot.reply, ts: Date.now() });
+                    while (recentSpokenReplies.length > 2) recentSpokenReplies.shift();
+                }
+                awakeUntil = Date.now() + (wakeConfig.followupWindowMs || 7000);
                 pushWakeState("FOLLOWUP_WINDOW", awakeUntil);
                 safeSend(ws, {
                     type: "reply",
                     requestId,
-                    text: isScreenQuery ? "" : shot.reply,
+                    text: skipPreTts ? "" : shot.reply,
                     emotion: shot.emotion || "neutral",
                     avatarAction: shot.avatarAction || "none",
                     action: action?.type || null,
@@ -388,11 +425,11 @@ export const attachLiveVoiceWs = (server) => {
                 });
 
                 const ttsStep = turnTimer.mark();
-                // Skip blind audio-shot TTS on SCREEN_QUERY so Vision's real answer speaks immediately (saves 1.4-1.8s)
-                const ttsRes = isScreenQuery
+                // Skip blind pre-action TTS on SCREEN_QUERY & VISUAL_TASK (saves 1.4-2.5s & stops lies!)
+                const ttsRes = skipPreTts
                     ? { audioBase64: null, lipSync: null }
                     : await synthesizeSpeechWithMeta(shot.reply, undefined, { action: action?.type });
-                const ttsMs = isScreenQuery ? 0 : turnTimer.mark().dt;
+                const ttsMs = skipPreTts ? 0 : turnTimer.mark().dt;
                 if (isStale()) return;
 
                 if (ttsRes?.audioBase64) {
