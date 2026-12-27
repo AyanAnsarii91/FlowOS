@@ -9,7 +9,8 @@ import { clearPendingInstall, getPendingInstall } from "../../services/actions/r
 import { addPackageInstalledListener } from "../../services/native/system/accessibility/accessibilityService";
 import { abandonDuckFocus, requestDuckFocus } from "../../services/native/voice/audioFocusService";
 import { emitHudUpdate } from "../../services/hudBridge";
-import { handleVisionAnswerAudio, speakActionOutcome } from "./ambientOutcomeAudio";
+import { handleVisionAnswerAudio, speakActionOutcome, speakNeuralPlainText } from "./ambientOutcomeAudio";
+import { resolvePendingVoiceConfirm, waitForVoiceConfirmation } from "../../services/visualAgent/visualVoiceBridge";
 import { useSessionSensors } from "../sync/useSessionSensors";
 import { useDeviceContextSync } from "../sync/useDeviceContextSync";
 import {
@@ -215,6 +216,7 @@ export const useAmbientLoop = ({
         console.log("[FlowVoice] transcript:", e?.text, e?.isReply ? "(reply)" : "");
         if (!e?.isReply && e?.text) {
           lastUserTranscript = String(e.text);
+          if (resolvePendingVoiceConfirm(lastUserTranscript)) return;
           const fastAction = matchLocalFastPath(lastUserTranscript);
           if (fastAction) {
             const val = fastAction.payload?.direction || fastAction.payload?.action || "";
@@ -323,8 +325,8 @@ export const useAmbientLoop = ({
           const payload = typeof e?.payload === "string" ? JSON.parse(e.payload) : e?.payload || {};
           const execStart = Date.now();
           const callbacks = {
-            onNarrate: (msg) => { if (msg) speakActionOutcome(msg, lastUserTranscript).catch(() => {}); },
-            confirmAction: async ({ prompt }) => { if (prompt) await speakActionOutcome(prompt, lastUserTranscript); return false; },
+            onNarrate: (msg) => { if (msg) speakNeuralPlainText(msg).catch(() => {}); },
+            confirmAction: ({ prompt }) => waitForVoiceConfirmation({ prompt, onSpeak: speakNeuralPlainText }),
           };
           const res = await executeDeviceAction({ type: rawType, payload }, { callbacks, autoSendExplicitMessage: useSessionStore.getState().autoSendExplicitMessage ?? true });
           const execMs = Date.now() - execStart;
@@ -334,10 +336,10 @@ export const useAmbientLoop = ({
             const vRes = await handleVisionAnswerAudio(res, lastUserTranscript);
             narrateMs = vRes.narrateMs;
             visionExtra = vRes.visionExtra;
-          } else if (res?.ok === false || res?.waitingForConfirm === true || res?.narrate === true) {
+          } else if (!res?.narratedInLoop && (res?.ok === false || res?.waitingForConfirm === true || res?.narrate === true)) {
             const narrStart = Date.now();
             if (res?.code) await speakActionOutcome(res, lastUserTranscript);
-            else if (res?.message) await speakActionOutcome(res.message, lastUserTranscript);
+            else if (res?.message) await speakNeuralPlainText(res.message);
             narrateMs = Date.now() - narrStart;
           }
           console.log(

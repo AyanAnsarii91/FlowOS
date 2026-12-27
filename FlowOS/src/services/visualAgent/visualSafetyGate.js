@@ -10,7 +10,10 @@ const SENSITIVE_FIELD_RE = /(?:password|passcode|mpin|upi[_ -]?pin|otp|one[_ -]?
 
 const SENSITIVE_SETTINGS_RE = /\b(?:screen\s*lock|lock\s*screen|fingerprint|biometric|face\s*unlock|security\s*&\s*privacy|choose\s*a\s*pin|confirm\s*your\s*password)\b/i;
 
-const IRREVERSIBLE_RISK_RE = /\b(?:pay|transfer|buy|purchase|place\s*order|checkout|delete|remove|uninstall|erase|reset|deactivate|clear\s*all|allow\s*all|confirm\s*payment|factory\s*reset|format|sign\s*out|log\s*out)\b/i;
+const IRREVERSIBLE_RISK_RE = /\b(?:pay|transfer|buy|purchase|place\s*order|checkout|permanent(?:ly)?\s*delete|delete|remove|uninstall|erase|reset|deactivate|clear\s*all|allow\s*all|confirm\s*payment|factory\s*reset|format|sign\s*out|log\s*out)\b/i;
+
+const REVERSIBLE_TRASH_RE = /\b(?:move\s+to\s+trash|recycle\s*bin|\btrash\b|bin\s+mein)\b/i;
+const PERMANENT_DELETE_RE = /\b(?:permanent(?:ly)?|empty\s+trash|erase|forever|wipe)\b/i;
 
 const SEND_ACTION_RE = /\b(?:send|bhej|bhejo|reply)\b/i;
 const EXPLICIT_SEND_GOAL_RE = /\b(?:send|bhej(?:\s*do|\s*de|\s*dena)?|bhejo|message\s+kar(?:\s*do)?|likh\s*kar\s*bhej)\b/i;
@@ -112,10 +115,16 @@ export const redactSensitiveNodes = (nodes = []) =>
  * - Send auto-executes ONLY when autoSendExplicitMessage=true AND goal explicitly
  *   names the send intent + content (ambiguous sends still prompt).
  */
+export const hasExplicitTrashIntent = (goal = "") => {
+  const clean = String(goal || "").trim();
+  if (!clean) return false;
+  return REVERSIBLE_TRASH_RE.test(clean) && !PERMANENT_DELETE_RE.test(clean);
+};
+
 export const requiresActionConfirmation = (
   step = {},
   targetNode = null,
-  { goal = "", autoSendExplicitMessage = true } = {}
+  { goal = "", autoSendExplicitMessage = true, confirmReversibleTrash = false } = {}
 ) => {
   const action = String(step?.action || "").toLowerCase();
   if (action === "done" || action === "fail" || action === "wait" || action === "scroll" || action === "back" || action === "home") {
@@ -130,7 +139,16 @@ export const requiresActionConfirmation = (
     step?.narration,
   ].filter(Boolean).join(" ");
 
-  if (IRREVERSIBLE_RISK_RE.test(labelBlob)) {
+  // Smart reversible Trash policy: explicit Trash/Recycle Bin request executes directly unless disabled
+  const isReversibleTrashStep =
+    REVERSIBLE_TRASH_RE.test(labelBlob) &&
+    !PERMANENT_DELETE_RE.test(labelBlob) &&
+    !PERMANENT_DELETE_RE.test(String(goal || ""));
+  if (isReversibleTrashStep && !confirmReversibleTrash && hasExplicitTrashIntent(goal)) {
+    return { needsConfirm: false, reason: "reversible_trash_explicit", spokenPrompt: "" };
+  }
+
+  if (IRREVERSIBLE_RISK_RE.test(labelBlob) || (isReversibleTrashStep && confirmReversibleTrash)) {
     const match = labelBlob.match(IRREVERSIBLE_RISK_RE);
     const word = match ? match[0].toLowerCase() : "action";
     const targetLabel = String(targetNode?.text || targetNode?.contentDescription || word).trim().slice(0, 32);

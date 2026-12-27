@@ -481,7 +481,7 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
         autoSendExplicitMessage: params?.autoSendExplicitMessage ?? options?.autoSendExplicitMessage ?? true,
         callbacks: mergedCallbacks,
       });
-      return { ok: Boolean(vRes.ok), message: vRes.summary, status: vRes.status, stepsTaken: vRes.stepsTaken };
+      return { ok: Boolean(vRes.ok), message: vRes.summary, status: vRes.status, stepsTaken: vRes.stepsTaken, narratedInLoop: Boolean(vRes.narratedInLoop) };
     }
 
     return { ok: false, message: "That action isn't supported yet." };

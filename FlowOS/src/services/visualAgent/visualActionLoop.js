@@ -216,12 +216,12 @@ export const runVisualTask = async ({
       if (step.action === "done" || step.done === true) {
         const msg = step.narration || "Ho gaya!";
         narrate(msg);
-        return { ok: true, status: "done", stepsTaken, summary: msg };
+        return { ok: true, status: "done", stepsTaken, summary: msg, narratedInLoop: true };
       }
       if (step.action === "fail") {
         const msg = step.failReason || step.narration || "Ye task complete nahi ho paya.";
         narrate(msg);
-        return { ok: false, status: "error", stepsTaken, summary: msg };
+        return { ok: false, status: "error", stepsTaken, summary: msg, narratedInLoop: true };
       }
 
       const targetPoint = resolveTargetPoint(step, tree.nodeMap, screenW, screenH);
@@ -230,12 +230,13 @@ export const runVisualTask = async ({
         autoSendExplicitMessage,
       });
       if (confirmGate.needsConfirm) {
-        narrate(confirmGate.spokenPrompt);
-        const approved = typeof callbacks.confirmAction === "function"
+        const hasInteractive = typeof callbacks.confirmAction === "function";
+        if (!hasInteractive) narrate(confirmGate.spokenPrompt);
+        const approved = hasInteractive
           ? Boolean(await callbacks.confirmAction({ step, reason: confirmGate.reason, prompt: confirmGate.spokenPrompt }))
           : false;
         if (!approved || aborted) {
-          return { ok: false, status: "aborted", stepsTaken, summary: "Action cancelled before confirmation." };
+          return { ok: false, status: "aborted", stepsTaken, summary: "Action cancelled before confirmation.", narratedInLoop: true };
         }
       }
 

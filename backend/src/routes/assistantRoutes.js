@@ -58,4 +58,25 @@ router.post("/narrate", requireAuth, async (req, res) => {
     return res.status(200).type("application/json").send(bodyStr);
 });
 
+/**
+ * POST /api/assistant/speak — Direct neural TTS for short visual-agent narration & confirm prompts.
+ * Zero LLM hop, leaves outcomeNarrator.js untouched.
+ */
+router.post("/speak", requireAuth, async (req, res) => {
+    const text = typeof req.body?.text === "string" ? req.body.text.replace(/\s+/g, " ").trim().slice(0, 220) : "";
+    if (!text) return res.status(400).json({ ok: false, reason: "text is required." });
+    try {
+        const ttsRes = await synthesizeSpeechWithMeta(text, undefined, { action: "VISUAL_NARRATE" });
+        return res.status(200).json({
+            ok: Boolean(ttsRes?.audioBase64),
+            text,
+            audioBase64: ttsRes?.audioBase64 || null,
+            mimeType: ttsRes?.audioBase64 ? "audio/mpeg" : null,
+            lipSync: ttsRes?.lipSync || null,
+        });
+    } catch (err) {
+        return res.status(200).json({ ok: false, text, audioBase64: null, reason: err?.message || "tts_error" });
+    }
+});
+
 export default router;

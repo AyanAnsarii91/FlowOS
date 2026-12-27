@@ -65,7 +65,7 @@ const ACTION_SCHEMA_HINT = [
     '- VISUAL_TASK: {"type":"VISUAL_TASK","payload":{"goal":"<exact user UI goal>","maxSteps":12}} (PREFERRED for ANY multi-step screen task, opening visible folders/items inside Gallery/apps, Instagram Messages/tabs/profile, Play Store Update All when screen-driven, or Chrome/YouTube UI taps! NEVER emit FILE_ACTION for a visible Gallery folder card)',
     '- FLASHLIGHT: {"type":"FLASHLIGHT","payload":{"enabled":true|false}} (for torch/flashlight on or off in any language)',
     '- SCROLL / TAP_TEXT: {"type":"SCROLL","payload":{"direction":"up"|"down"|"left"|"right"|"top"|"bottom"}} | {"type":"TAP_TEXT","payload":{"text":"..."}}',
-    'TRUTHFUL NARRATION: When emitting ANY executable action, reply MUST be "" or ultra-short neutral ("Dekh raha hoon."). NEVER claim "Maine khol diya" / "bhej diya" before execution completes!',
+    'TRUTHFUL NARRATION: When emitting ANY executable action, reply MUST be "" or ultra-short neutral ("Dekh raha hoon."). NEVER claim "Maine khol diya" / "bhej diya" before execution completes! NEVER echo the user command back as reply! Imperative screen commands ("khud click karo", "ad skip kar do", "cross pe click karo", "is button ko dabao") MUST emit VISUAL_TASK or TAP_TEXT, NEVER action=none!',
 ].join("\n");
 
 const TRANSCRIBE_INSTRUCTION = [

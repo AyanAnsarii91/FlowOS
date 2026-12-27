@@ -20,6 +20,17 @@ const GREETING_CONFIG_WAIT_MS = 220;
 const PENDING_ACTION_TTL_MS = 45000; // Slot-filling & draft confirmation TTL (45s)
 const MAX_RECENT_TURNS = 6; // Last 4-6 compact turns for context continuity
 const STALE_REQUEST_MS = 4000; // Cancel stuck request if a newer audio frame arrives after 4s
+const MEDIA_PLAYBACK_PKG_RE = /(?:com\.instagram\.android|com\.google\.android\.youtube|com\.spotify\.music|com\.netflix\.mediaclient|com\.amazon\.avod\.thirdpartyclient)/i;
+const MAX_AUDIO_WARN_BYTES = 160000;
+
+export const shouldRequireWakeDuringMedia = ({ activeApp = "", wakeGateEnabled = true, isAwake = false, hasPendingAction = false, hasRecentAction = false } = {}) => {
+    if (!wakeGateEnabled || isAwake || hasPendingAction) return false;
+    if (MEDIA_PLAYBACK_PKG_RE.test(String(activeApp || ""))) {
+        // Ignore 45s hasRecentAction grace when Reels/YouTube/Spotify audio is playing in foreground
+        return true;
+    }
+    return !hasRecentAction;
+};
 
 const WAKE_WORD_RE = /^(?:(?:ok(?:ay)?|uh+|um+|haan|sun(?:o)?)\s+)?(?:(?:hey|hi|hello|oye)\s+(?:flow\s*os|flowos|flow|flo|floor)\b|(?:high|i)\s+(?:flow|flo|floor)\b|(?:flow\s*os|flowos|flo\s*os|low\s*os)\b|(?:हे|हाय|हाई|हैलो)\s*(?:फ्लो\s*ओ\s*एस|फ्लोओएस|फ्लो)(?:\s+|[,.:;!?।]+|$))/i;
 const SOLO_FLOW_RE = /^(?:(?:ok(?:ay)?|uh+|um+|haan)\s+)?(?:flow|फ्लो)(?:\s+|[,.:;!?।]+|$)/i;
@@ -271,8 +282,8 @@ export const attachLiveVoiceWs = (server) => {
             const now = Date.now();
             const frameGapMs = lastFrameReceivedAt > 0 ? now - lastFrameReceivedAt : 0;
             lastFrameReceivedAt = now;
-            if (buffer.length > 120000) {
-                console.warn(`[liveVoiceWs] Large audio frame warning bytes=${buffer.length} frame_gap_ms=${frameGapMs}`);
+            if (buffer.length > MAX_AUDIO_WARN_BYTES) {
+                console.warn(`[liveVoiceWs] Oversized audio frame bytes=${buffer.length} frame_gap_ms=${frameGapMs}`);
             }
             if (currentAbortController) {
                 const ageMs = now - currentStartedAt;
@@ -349,8 +360,15 @@ export const attachLiveVoiceWs = (server) => {
                 const skipPreTts = isScreenQuery || isVisualTask;
                 if (!skipPreTts && !shot.reply) return;
 
-                // Dynamic standby gate: bypass wake word when awake, pendingAction, or gate disabled
-                if (wakeConfig.wakeGateEnabled && !isAwake && !activePending && !hasRecentAction && !matchesOnlineWake(shot.transcript, wakeConfig.wakeStrictness)) {
+                // Dynamic standby gate: bypass wake word when awake or pendingAction; ignore 45s grace during media playback
+                const needWake = shouldRequireWakeDuringMedia({
+                    activeApp: activeContext?.activeApp || "",
+                    wakeGateEnabled: wakeConfig.wakeGateEnabled,
+                    isAwake,
+                    hasPendingAction: Boolean(activePending),
+                    hasRecentAction,
+                });
+                if (needWake && !matchesOnlineWake(shot.transcript, wakeConfig.wakeStrictness)) {
                     if (wakeConfig.ambientMemoryEnabled && TASK_AMBIENT_RE.test(shot.transcript) && !SENSITIVE_AMBIENT_RE.test(shot.transcript)) {
                         ambientBatch.push(shot.transcript.trim());
                         if (ambientBatch.length >= 4) flushAmbientBatch().catch(() => {});

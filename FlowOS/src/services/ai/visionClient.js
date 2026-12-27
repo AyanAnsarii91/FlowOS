@@ -1,7 +1,7 @@
 import { Dimensions, PixelRatio } from "react-native";
 import client from "./apiClient";
 import { captureScreenBase64, moveMascotTo } from "../native/ui/skydiveExtrasService";
-import { getScreenTree, nativeDelay, tapAt } from "../native/system/accessibility/accessibilityService";
+import { clickButtonByText, getScreenTree, nativeDelay, swipe, tapAt } from "../native/system/accessibility/accessibilityService";
 import { MAX_FRAME_AGE_MS, getActiveSource, getLatestLiveFrame } from "./liveFrameCache";
 import { captureCameraFrame } from "../camera/cameraActionBridge";
 import { createStepTimer } from "../../utils/stepTimer";
@@ -129,7 +129,8 @@ const captureCompactShot = async ({
     if (!shot?.ok || !shot?.base64) {
       return { ok: false, reason: shot?.reason || "empty_screenshot" };
     }
-    return { ok: true, base64: shot.base64, width: shot.width, height: shot.height, source: "accessibility", frameAgeMs: 0 };
+    const frameBytes = Math.round((shot.base64.length * 3) / 4);
+    return { ok: true, base64: shot.base64, width: shot.width, height: shot.height, source: "accessibility", frameBytes, frameAgeMs: 0 };
   } catch (err) {
     return { ok: false, reason: err?.message || "capture_failed" };
   }
@@ -188,13 +189,25 @@ export const locateAndTap = async (instruction, options = {}) => {
       return { ok: false, reason: "tap_failed" };
     }
 
-    if (shouldVerify && beforeSig) {
+    if (shouldVerify) {
       await nativeDelay(options.verifyWaitMs ?? 700);
-      const afterSig = getScreenSignature(await getScreenTree().catch(() => []));
-      const check = verifyScreenChanged(beforeSig, afterSig);
-      if (!check.verified) {
-        console.warn(`[vision] locateAndTap unverified — screen unchanged after tap (${px}, ${py}) ${timer.mark().fmt}`);
-        return { ok: false, reason: "screen_unchanged", x: px, y: py, label: res.label || "" };
+      let afterSig = getScreenSignature(await getScreenTree().catch(() => []));
+      let check = verifyScreenChanged(beforeSig, afterSig);
+      const emptyBoth = !beforeSig && !afterSig;
+      if (!check.verified || emptyBoth) {
+        // Retry once via Accessibility node click or firmer 120ms stationary press
+        const nodeLabel = String(res.label || cleanInstruction).trim();
+        let retried = false;
+        if (nodeLabel) retried = await clickButtonByText([nodeLabel], { skipEditable: true }).catch(() => false);
+        if (!retried) await swipe(px, py, px, py, 120).catch(() => {});
+        await nativeDelay(650);
+        afterSig = getScreenSignature(await getScreenTree().catch(() => []));
+        check = verifyScreenChanged(beforeSig, afterSig);
+        if (!check.verified || (!beforeSig && !afterSig)) {
+          const reason = (!beforeSig && !afterSig) ? "unverifiable_empty_tree" : "screen_unchanged";
+          console.warn(`[vision] locateAndTap fail reason=${reason} (${px}, ${py}) ${timer.mark().fmt}`);
+          return { ok: false, reason, x: px, y: py, label: res.label || "" };
+        }
       }
     }
 

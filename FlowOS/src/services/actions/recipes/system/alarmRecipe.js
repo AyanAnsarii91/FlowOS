@@ -1,6 +1,13 @@
 import { Platform } from "react-native";
 import * as IntentLauncher from "expo-intent-launcher";
 import { createDedupeGuard } from "../../recipeUtils";
+import { setHudStatus } from "../../../hudBridge";
+
+const formatTime12 = (hour24, minutes) => {
+  const suffix = hour24 >= 12 ? "PM" : "AM";
+  const h12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${h12}:${String(minutes).padStart(2, "0")} ${suffix}`;
+};
 
 const alarmDedupe = createDedupeGuard(60000);
 const GLOBAL_COOLDOWN_MS = 5000;
@@ -37,6 +44,7 @@ export const runAlarmRecipe = async (params = {}) => {
   const hour = Math.min(Math.max(Math.round(rawH), 0), 23);
   const minutes = Number.isFinite(rawM) ? Math.min(Math.max(Math.round(rawM), 0), 59) : 0;
   const timeStr = `${hour}:${String(minutes).padStart(2, "0")}`;
+  const time12 = formatTime12(hour, minutes);
   const label = String(params.message || params.label || "FlowOS Alarm").trim();
   const dedupeKey = `SET_ALARM:${hour}:${minutes}`;
 
@@ -57,11 +65,12 @@ export const runAlarmRecipe = async (params = {}) => {
         "android.intent.extra.alarm.SKIP_UI": false,
       },
     });
-    return { ok: true, code: "ALARM_SET", context: { time: timeStr, label } };
+    return { ok: true, code: "ALARM_SET", message: `${time12} ka alarm set ho gaya.`, context: { time: timeStr, time12, label } };
   } catch (err) {
     console.warn("[recipe:alarm] Failed:", err?.message);
-    return { ok: false, code: "ALARM_ERROR", context: { time: timeStr, label, reason: err?.message || "launch_failed" } };
+    return { ok: false, code: "ALARM_ERROR", context: { time: timeStr, time12, label, reason: err?.message || "launch_failed" } };
   } finally {
     isAlarmIntentActive = false;
+    setHudStatus(null, "listening", 0);
   }
 };

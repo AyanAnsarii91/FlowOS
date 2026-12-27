@@ -13,7 +13,7 @@ import { createStepTimer } from "../../../../utils/stepTimer";
 
 export const IG_PACKAGE = "com.instagram.android";
 
-export const setIgHud = (label, orbState = "thinking", autoClearMs = 0) => {
+export const setIgHud = (label, orbState = "thinking", autoClearMs = 5000) => {
   setHudStatus(label, orbState, autoClearMs);
 };
 

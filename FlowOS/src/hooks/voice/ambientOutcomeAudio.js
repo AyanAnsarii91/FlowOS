@@ -1,8 +1,9 @@
 import { useSessionStore } from "../../store/useSessionStore";
-import { narrateActionOutcome } from "../../services/ai/apiClient";
+import client, { narrateActionOutcome } from "../../services/ai/apiClient";
 import { abandonDuckFocus, requestDuckFocus } from "../../services/native/voice/audioFocusService";
 import { sendControlFrame, stopNativeSpeech } from "../../services/native/voice/voiceService";
 import { speakReply } from "../../services/audio/speechService";
+import { shouldSuppressDuplicateNarration } from "../../services/visualAgent/visualVoiceBridge";
 
 /**
  * Plays a base64 neural TTS clip with single-channel audio focus locking
@@ -26,6 +27,28 @@ export const playBase64WithFocus = async (spoken, audioBase64, lipSync = null) =
   } finally {
     try { await abandonDuckFocus(); } catch { /* safe ignore */ }
   }
+};
+
+/**
+ * Speaks a plain text line (e.g. VISUAL_TASK step narration or confirm prompt)
+ * via /api/assistant/speak neural TTS with deduplication (each line speaks ONCE).
+ * Never touches paused speakFallback().
+ */
+export const speakNeuralPlainText = async (rawText) => {
+  const text = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!text || shouldSuppressDuplicateNarration(text)) return false;
+  try {
+    const { data } = await client.post("/api/assistant/speak", { text }, { timeout: 6500 });
+    if (data?.audioBase64) {
+      const playMs = await playBase64WithFocus(text, data.audioBase64, data.lipSync || null);
+      console.log(`[FlowVoice] visual narration (TTS played) audio_play_ms=${playMs}: ${text}`);
+      return true;
+    }
+  } catch (err) {
+    console.warn("[FlowVoice] visual narration /speak error:", err?.message || String(err));
+  }
+  console.warn("[FlowVoice] visual narration (neural TTS unavailable):", text);
+  return false;
 };
 
 /**
