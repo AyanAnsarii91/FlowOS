@@ -227,7 +227,10 @@ export const useAmbientLoop = ({
             if (ae) dispatchAvatarEmote(ae, { physicsPreset: st.avatarPrefs?.physicsPreset, speed: st.avatarPrefs?.emoteSpeed });
           }
           if (st.voiceOutputMode === "local_sherpa") {
-            playWithHybridSherpa(e.text, { onPostDone: () => setWakeSessionState("FOLLOWUP_WINDOW", { mode: "online", action: "post_playback" }) }).catch(() => {});
+            playWithHybridSherpa(e.text, {
+              ttsSkipped: e?.ttsSkipped ?? null,
+              onPostDone: () => setWakeSessionState("FOLLOWUP_WINDOW", { mode: "online", action: "post_playback" }),
+            }).catch((err) => console.warn("[hybrid:voice] err=", err?.message || String(err)));
             return;
           }
           pendingReplyMeta = {

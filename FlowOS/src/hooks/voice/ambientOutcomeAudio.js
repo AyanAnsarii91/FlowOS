@@ -8,10 +8,13 @@ import { getLocalSherpaVoiceReadiness, speakWithLocalSherpa, stopLocalSherpa } f
 import { getCompanionProfileSync } from "../../services/personalization/companionProfileStore";
 
 export const getHybridVoiceFlags = async () => {
-  if (useSessionStore.getState().voiceOutputMode !== "local_sherpa") {
+  const mode = useSessionStore.getState().voiceOutputMode || "cloud_neural";
+  if (mode !== "local_sherpa") {
     return { skipTts: false, replyLangOverride: null, readiness: { ready: false } };
   }
   const readiness = await getLocalSherpaVoiceReadiness();
+  const lang = readiness.isEnglishOnly ? "en" : "auto";
+  console.log(`[hybrid:voice] mode=${mode} ready=${Boolean(readiness.ready)} voiceId=${readiness.voiceId || "none"} lang=${lang}`);
   if (!readiness.ready) {
     console.warn("[HybridVoice] local_sherpa selected but no voice downloaded — keeping cloud audio for this turn");
     return { skipTts: false, replyLangOverride: null, readiness };
@@ -27,11 +30,14 @@ export const pushHybridWakeConfig = async () => {
   return { skipTts, replyLangOverride, companionPrefs };
 };
 
-export const playWithHybridSherpa = async (text, { onPostDone = null } = {}) => {
+export const playWithHybridSherpa = async (text, { onPostDone = null, ttsSkipped = null } = {}) => {
+  const { readiness } = await getHybridVoiceFlags();
+  console.log(`[hybrid:voice] trigger len=${String(text || "").length} skipped=${ttsSkipped === null ? "unknown" : Boolean(ttsSkipped)}`);
   try { await stopNativeSpeech(); } catch { /* safe ignore */ }
   try { await requestDuckFocus(); } catch { /* safe ignore */ }
   try {
-    return await speakWithLocalSherpa(text, {
+    const res = await speakWithLocalSherpa(text, {
+      voiceId: readiness?.voiceId || null,
       onStart: () => useSessionStore.setState({ isSpeaking: true, orbState: "speaking" }),
       onDone: () => {
         const activeNow = useSessionStore.getState().isActive;
@@ -39,6 +45,18 @@ export const playWithHybridSherpa = async (text, { onPostDone = null } = {}) => 
         onPostDone?.();
       },
     });
+    if (!res?.ok && !res?.aborted) {
+      const note = `Local Sherpa TTS failed: ${res?.reason || "unknown"}`;
+      console.warn(`[hybrid:voice] ${note}`);
+      useSessionStore.setState({ assistantError: note });
+    }
+    return res;
+  } catch (err) {
+    const errMsg = err?.message || String(err);
+    console.warn(`[hybrid:voice] synth_ms=0 play_ok=false err=${errMsg}`);
+    useSessionStore.setState({ assistantError: `Local Sherpa TTS failed: ${errMsg}` });
+    onPostDone?.();
+    return { ok: false, reason: errMsg };
   } finally {
     try { await abandonDuckFocus(); } catch { /* safe ignore */ }
   }

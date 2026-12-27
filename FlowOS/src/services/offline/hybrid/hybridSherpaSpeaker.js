@@ -4,6 +4,7 @@
  */
 import { getLocalConfigSync } from "../core/offlineModeStore";
 import { getVoiceManifest, getVoiceModelMeta } from "../sherpa/localVoiceModelManager";
+import { isSherpaNativeAvailable } from "../sherpa/sherpaAvailability";
 import {
   destroyAllTtsEngines,
   playPooledAudioTrack,
@@ -91,13 +92,18 @@ export const stopLocalSherpa = async ({ stopPlayersFn = stopAllPcmPlayers } = {}
 
 export const isLocalSherpaSpeaking = () => isSpeakingHybrid;
 
+let cachedTtsSdk = undefined;
 const lazyLoadSherpaSdk = () => {
+  if (!isSherpaNativeAvailable()) return null;
+  if (cachedTtsSdk !== undefined) return cachedTtsSdk;
   try {
-    const mod = require("react-native-sherpa-onnx");
-    return mod?.default || mod || null;
-  } catch {
-    return null;
+    const mod = require("react-native-sherpa-onnx/tts");
+    cachedTtsSdk = mod?.default?.createStreamingTTS || mod?.default?.createTTS ? mod.default : mod;
+  } catch (err) {
+    console.warn("[hybrid:voice] failed to require react-native-sherpa-onnx/tts:", err?.message || String(err));
+    cachedTtsSdk = null;
   }
+  return cachedTtsSdk;
 };
 
 /**
@@ -132,13 +138,16 @@ export const speakWithLocalSherpa = async (
 
   const targetVoiceId = voiceId || (await getLocalSherpaVoiceReadiness(deps)).voiceId;
   if (!targetVoiceId) {
+    console.warn("[hybrid:voice] synth_ms=0 play_ok=false err=no_local_sherpa_voice");
     return { ok: false, reason: "no_local_sherpa_voice" };
   }
 
   isSpeakingHybrid = true;
+  const tStart = Date.now();
   try { onStart?.({ voiceId: targetVoiceId, clauses: clauses.length, rate: speed }); } catch { /* non-fatal */ }
 
   let playedClauses = 0;
+  let totalSynthMs = 0;
   try {
     for (let i = 0; i < clauses.length; i += 1) {
       if (isAborted()) {
@@ -146,16 +155,24 @@ export const speakWithLocalSherpa = async (
         return { ok: false, aborted: true, playedClauses, voiceId: targetVoiceId };
       }
       const res = await playClause(clauses[i], targetVoiceId);
+      totalSynthMs += Number(res?.genMs) || 0;
       if (isAborted() || res?.aborted) {
         try { onInterrupt?.(); } catch { /* non-fatal */ }
         return { ok: false, aborted: true, playedClauses, voiceId: targetVoiceId };
       }
       if (!res?.ok) {
-        return { ok: false, reason: res?.reason || "sherpa_play_error", playedClauses, voiceId: targetVoiceId };
+        const errMsg = res?.reason || "sherpa_play_error";
+        console.warn(`[hybrid:voice] synth_ms=${totalSynthMs} play_ok=false err=${errMsg}`);
+        return { ok: false, reason: errMsg, playedClauses, voiceId: targetVoiceId };
       }
       playedClauses += 1;
     }
-    return { ok: true, playedClauses, clauses: clauses.length, voiceId: targetVoiceId, rate: speed };
+    console.log(`[hybrid:voice] synth_ms=${totalSynthMs} play_ok=true err=none total_ms=${Date.now() - tStart} clauses=${playedClauses} voiceId=${targetVoiceId}`);
+    return { ok: true, playedClauses, clauses: clauses.length, voiceId: targetVoiceId, rate: speed, synthMs: totalSynthMs };
+  } catch (err) {
+    const errMsg = err?.message || String(err);
+    console.warn(`[hybrid:voice] synth_ms=${totalSynthMs} play_ok=false err=${errMsg}`);
+    return { ok: false, reason: errMsg, playedClauses, voiceId: targetVoiceId };
   } finally {
     if (myRun === activeRunId) {
       isSpeakingHybrid = false;
