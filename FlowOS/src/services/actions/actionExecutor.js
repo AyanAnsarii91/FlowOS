@@ -27,6 +27,7 @@ import { runPhoneRecipe } from "./recipes/system/phoneRecipe";
 import { runSystemRecipe } from "./recipes/system/systemRecipe";
 import { runMediaRecipe } from "./recipes/media/mediaRecipe";
 import { runAddToCart, runCheckoutGuard, runGetOrderStatus } from "./recipes/commerce/commerceRecipe";
+import { runVisualTask } from "../visualAgent/visualActionLoop";
 import { createStepTimer } from "../../utils/stepTimer";
 
 const APP_SCHEMES = {
@@ -445,6 +446,19 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
     if (type === "TYPE_TEXT") {
       const ok = await typeText(String(params.text || ""));
       return { ok, message: ok ? "Typed text." : "No editable text field focused." };
+    }
+
+    // Thin fallback to universal cross-app visual action agent (fast-path recipes stay primary!)
+    if (type === "VISUAL_TASK" || params?.visualFallback === true) {
+      const goal = String(params?.goal || params?.instruction || params?.text || "").trim();
+      if (!goal) return { ok: false, message: "Please tell me what to do on screen." };
+      const vRes = await runVisualTask({
+        goal,
+        maxSteps: Number(params?.maxSteps) || 12,
+        language: params?.language === "en" ? "en" : "hinglish",
+        callbacks: params?.callbacks || {},
+      });
+      return { ok: Boolean(vRes.ok), message: vRes.summary, status: vRes.status, stepsTaken: vRes.stepsTaken };
     }
 
     return { ok: false, message: "That action isn't supported yet." };

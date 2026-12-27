@@ -1,6 +1,7 @@
 import express from "express";
 import { requireAuth } from "../middleware/authMiddleware.js";
 import { describeScreenStatus, locateTargetOnScreen } from "../services/visionService.js";
+import { planNextVisualStep } from "../services/visualAgentStep.js";
 
 const router = express.Router();
 
@@ -47,6 +48,30 @@ router.post("/ask", async (req, res) => {
     const includeTts = Boolean(req.body?.includeTts);
     const visionMode = typeof req.body?.visionMode === "string" ? req.body.visionMode.trim().slice(0, 32) : "screen";
     const result = await describeScreenStatus(imageBase64, question, { includeTts, visionMode });
+    return res.status(200).json(result);
+});
+
+/**
+ * POST /api/vision/step
+ * Body: { goal, imageBase64, uiTreeText?, foregroundPackage?, history?, stepIndex?, maxSteps?, language? }
+ * Returns structured single-step action JSON for the closed-loop visual agent.
+ */
+router.post("/step", async (req, res) => {
+    const goal = typeof req.body?.goal === "string" ? req.body.goal.trim() : "";
+    const imageBase64 = typeof req.body?.imageBase64 === "string" ? req.body.imageBase64.trim() : "";
+    if (!goal || !imageBase64) {
+        return res.status(400).json({ ok: false, reason: "goal and imageBase64 are required." });
+    }
+    const result = await planNextVisualStep({
+        goal,
+        imageBase64,
+        uiTreeText: req.body?.uiTreeText,
+        foregroundPackage: req.body?.foregroundPackage,
+        history: req.body?.history,
+        stepIndex: req.body?.stepIndex,
+        maxSteps: req.body?.maxSteps,
+        language: req.body?.language,
+    });
     return res.status(200).json(result);
 });
 
