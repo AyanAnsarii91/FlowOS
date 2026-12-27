@@ -146,8 +146,18 @@ export const acquireTtsEngine = async (sdk, modelId) => {
   try { return await loadPromise; } finally { inFlight.delete(modelId); }
 };
 
+export const normalizeTier0Key = (modelId, speed, text) => {
+  const norm = String(text || "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.।!?,;:'"]+$/g, "")
+    .trim();
+  return `${modelId}|${speed}|${norm}`;
+};
+
 const synthOrCache = async (engine, modelId, clause, speed, computeEnvelope) => {
-  const cacheKey = `${modelId}|${speed}|${clause.toLowerCase()}`;
+  const cacheKey = normalizeTier0Key(modelId, speed, clause);
   const cached = tier0PcmCache.get(cacheKey);
   if (cached) return { ...cached, genMs: 0, envMs: 0, tier0Hit: true };
 
@@ -165,12 +175,15 @@ const synthOrCache = async (engine, modelId, clause, speed, computeEnvelope) => 
   return { ...entry, genMs, envMs, tier0Hit: false };
 };
 
+export const computeClauseDeadlineMs = (totalDurMs, clause2WaitMs = 0, clauseCount = 1) =>
+  Math.max(1000, (Number(totalDurMs) || 0) + (clauseCount > 1 ? (Number(clause2WaitMs) || 0) + 420 : 280));
+
 export const playPooledAudioTrack = async (
   sdk,
   text,
   modelId,
   computeEnvelope,
-  { speed = 1.0, isAborted = null, onPrepared = null, onFirstAudio = null } = {}
+  { speed = 1.0, isAborted = null, onPrepared = null, onExtendLipSync = null, onFirstAudio = null } = {}
 ) => {
   const clean = String(text || "").trim();
   if (!clean) return { ok: false, reason: "empty_text", ttsMode: "audiotrack" };
@@ -208,17 +221,19 @@ export const playPooledAudioTrack = async (
     const playStart = Date.now();
     let notified = false;
     let aborted = false;
-    const deadlineCapMs = () => totalDurMs + 480; // clean wall-clock safety cap against thermal stalls
+    let clause2WaitMs = 0;
 
     const writeAll = async (samples, useSmallFirst) => {
       const chunks = splitPcmIntoChunks(samples, PCM_WRITE_CHUNK, useSmallFirst ? PCM_FIRST_CHUNK : PCM_WRITE_CHUNK);
       for (let i = 0; i < chunks.length; i += 1) {
         if (isAborted?.()) { aborted = true; return; }
-        if (Date.now() - playStart > deadlineCapMs()) return;
+        // Extend wall-clock cap by c2_wait_ms + drain safety on clauses=2 so final words never clip
+        if (Date.now() - playStart > computeClauseDeadlineMs(totalDurMs, clause2WaitMs, clauses.length)) return;
         if (!notified) {
           notified = true;
-          onFirstAudio?.("sherpa");
+          // Emit prepare BEFORE start so AvatarWebView receives timeline + energyEnv and fires [lipSync]!
           onPrepared?.({ durationMs: c1.durationMs, envelope: c1.envelope });
+          onFirstAudio?.("sherpa");
         }
         await engine.writePcmChunk(chunks[i]);
       }
@@ -227,23 +242,34 @@ export const playPooledAudioTrack = async (
     await writeAll(c1.samples, true);
 
     if (restPromise && !aborted) {
+      const tWait2 = Date.now();
       const c2 = await restPromise;
+      clause2WaitMs = Date.now() - tWait2;
       if (c2?.samples?.length && !isAborted?.()) {
+        const c1DurMs = totalDurMs;
         totalGenMs += c2.genMs;
         totalEnvMs += c2.envMs;
         totalDurMs += c2.durationMs;
         if (c2.tier0Hit) tier0Hit = true;
+        onExtendLipSync?.({
+          offsetMs: c1DurMs,
+          totalDurationMs: totalDurMs,
+          clause2DurationMs: c2.durationMs,
+          appendEnvelope: c2.envelope,
+          appendText: clauses.slice(1).join(" "),
+        });
         await writeAll(c2.samples, false);
       }
     }
 
-    if (!aborted) await new Promise((r) => setTimeout(r, 60));
+    const tTail = Date.now();
     try { await engine.stopPcmPlayer(); } catch { /* safe ignore */ }
+    const tailMs = Date.now() - tTail;
 
     const playMs = Date.now() - playStart;
     const endDriftMs = Math.round(playMs - totalDurMs);
-    console.log(`[sherpa:tts] mode=audiotrack clauses=${clauses.length} model=${modelId} tts_cache=${cacheHit ? "hit" : "miss"} tier0=${tier0Hit ? "hit" : "miss"} init_ms=${initMs} open_ms=${openMs} chars=${clean.length} dur_ms=${totalDurMs} gen_ms=${totalGenMs} env_ms=${totalEnvMs} play_ms=${playMs} end_drift_ms=${endDriftMs} total_ms=${Date.now() - t0}`);
-    return { ok: !aborted, aborted, ttsMode: "audiotrack", cacheHit, tier0Hit, initMs, genMs: totalGenMs, envMs: totalEnvMs, durationMs: totalDurMs, playMs, endDriftMs };
+    console.log(`[sherpa:tts] mode=audiotrack clauses=${clauses.length} model=${modelId} tts_cache=${cacheHit ? "hit" : "miss"} tier0=${tier0Hit ? "hit" : "miss"} init_ms=${initMs} open_ms=${openMs} c2_wait_ms=${clause2WaitMs} tail_ms=${tailMs} chars=${clean.length} dur_ms=${totalDurMs} gen_ms=${totalGenMs} env_ms=${totalEnvMs} play_ms=${playMs} end_drift_ms=${endDriftMs} total_ms=${Date.now() - t0}`);
+    return { ok: !aborted, aborted, ttsMode: "audiotrack", cacheHit, tier0Hit, initMs, genMs: totalGenMs, envMs: totalEnvMs, openMs, tailMs, durationMs: totalDurMs, playMs, endDriftMs };
   } catch (err) {
     try { await stopAllPcmPlayers(); } catch { /* ignore */ }
     return { ok: false, reason: err?.message || "audiotrack_error", ttsMode: "audiotrack" };

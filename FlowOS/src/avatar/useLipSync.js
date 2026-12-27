@@ -72,6 +72,16 @@ export const useLipSync = ({ webViewRef, isReady }) => {
         return;
       }
 
+      if (ev.phase === "extend") {
+        dispatch({
+          type: "extend",
+          durationMs: ev.durationMs || 0,
+          appendEnv: ev.appendEnv || null,
+          appendTimeline: ev.appendTimeline || null,
+        });
+        return;
+      }
+
       if (ev.phase === "anchor") {
         if (startedRef.current && typeof ev.positionMs === "number") {
           dispatch({ type: "anchor", positionMs: ev.positionMs });

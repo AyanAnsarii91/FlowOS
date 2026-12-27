@@ -211,6 +211,18 @@ const ensureSttEngine = async (modelId, language = "auto") => {
   return { engine, cacheHit: false, initMs };
 };
 
+export const warmSttEngine = async (modelId = "whisper-tiny", language = "auto") => {
+  try {
+    if (!isSherpaNativeAvailable() || !modelId) return false;
+    const { initMs, cacheHit } = await ensureSttEngine(modelId, language);
+    if (!cacheHit) console.log(`[sherpa:stt] warmed model=${modelId} lang=${language} init_ms=${initMs}`);
+    return true;
+  } catch (err) {
+    console.warn("[sherpa:stt] warm skipped:", err?.message || err);
+    return false;
+  }
+};
+
 export const transcribeOfflineWav = async (audioUri, modelId = "whisper-tiny", language = "auto") => {
   const t0 = Date.now();
   try {
@@ -380,21 +392,22 @@ export const captureAndTranscribePcm = async ({
     });
   });
 
+  const speechStartMs = firstSpeechAt > 0 ? firstSpeechAt : tCaptureStart;
   const speechEndMs = Date.now();
   const recordMs = speechEndMs - tCaptureStart;
   const floorEst = floorCount >= 2 ? floorSum / floorCount : PCM_DEFAULT_FLOOR_DB;
   try { await disableSessionMicRouting(); } catch { /* safe ignore */ }
 
   if (pcmResult.aborted) {
-    return { ok: false, aborted: true, text: "", reason: "aborted", sttMs: 0, recordMs, speechEndMs };
+    return { ok: false, aborted: true, text: "", reason: "aborted", sttMs: 0, recordMs, speechStartMs, speechEndMs };
   }
   if (pcmResult.errorMsg) {
     console.warn(`[sherpa:pcm] error msg=${pcmResult.errorMsg} record_ms=${recordMs}`);
-    return { ok: false, text: "", reason: pcmResult.errorMsg, sttMs: 0, recordMs, speechEndMs };
+    return { ok: false, text: "", reason: pcmResult.errorMsg, sttMs: 0, recordMs, speechStartMs, speechEndMs };
   }
   if (!speechDetected || totalSamples < MIN_TRIMMED_SAMPLES) {
     console.log(`[sherpa:pcm] samples=${totalSamples} record_ms=${recordMs} peak_db=${peakDb.toFixed(1)} floor_db=${floorEst.toFixed(1)} speech=${speechDetected} stt_ms=0 chars=0`);
-    return { ok: false, text: "", reason: "no_speech", sttMs: 0, recordMs, speechEndMs };
+    return { ok: false, text: "", reason: "no_speech", sttMs: 0, recordMs, speechStartMs, speechEndMs };
   }
 
   const rawBuf = new Float32Array(totalSamples);
@@ -407,7 +420,7 @@ export const captureAndTranscribePcm = async ({
   const { trimStart, trimEnd, trimmedLen, trimPct, trimThreshDb } = trimPcmAdaptive(rawBuf, totalSamples, floorEst, PCM_SAMPLE_RATE);
   if (trimmedLen < MIN_TRIMMED_SAMPLES) {
     console.log(`[sherpa:pcm] raw=${totalSamples} trimmed=${trimmedLen} trim_pct=${trimPct} thresh_db=${trimThreshDb.toFixed(1)} record_ms=${recordMs} peak_db=${peakDb.toFixed(1)} floor_db=${floorEst.toFixed(1)} skip=too_short stt_ms=0 chars=0`);
-    return { ok: false, text: "", reason: "no_speech", sttMs: 0, recordMs, trimPct, speechEndMs };
+    return { ok: false, text: "", reason: "no_speech", sttMs: 0, recordMs, trimPct, speechStartMs, speechEndMs };
   }
   const merged = new Array(trimmedLen);
   for (let i = 0; i < trimmedLen; i += 1) merged[i] = rawBuf[trimStart + i];
@@ -422,12 +435,12 @@ export const captureAndTranscribePcm = async ({
     const sttMs = Date.now() - tStt;
     console.log(`[sherpa:pcm] raw=${totalSamples} trimmed=${trimmedLen} trim_pct=${trimPct} thresh_db=${trimThreshDb.toFixed(1)} record_ms=${recordMs} peak_db=${peakDb.toFixed(1)} floor_db=${floorEst.toFixed(1)} manual=${manualCut} dedup=${deduped} stt_cache=${cacheHit ? "hit" : "miss"} init_ms=${initMs} stt_ms=${sttMs} chars=${text.length}`);
     if (alphaLen < 2) {
-      return { ok: false, text: "", lang: res?.lang || language, reason: "no_speech", sttMs, recordMs, trimPct, deduped, speechEndMs };
+      return { ok: false, text: "", lang: res?.lang || language, reason: "no_speech", sttMs, recordMs, trimPct, deduped, speechStartMs, speechEndMs };
     }
-    return { ok: true, text, lang: res?.lang || language, reason: "", sttMs, recordMs, trimPct, deduped, speechEndMs };
+    return { ok: true, text, lang: res?.lang || language, reason: "", sttMs, recordMs, trimPct, deduped, speechStartMs, speechEndMs };
   } catch (err) {
     const sttMs = Date.now() - tStt;
     console.warn(`[sherpa:pcm] transcribe error ms=${sttMs} msg=${err?.message || err}`);
-    return { ok: false, text: "", reason: err?.message || "transcribe_samples_error", sttMs, recordMs, trimPct, speechEndMs };
+    return { ok: false, text: "", reason: err?.message || "transcribe_samples_error", sttMs, recordMs, trimPct, speechStartMs, speechEndMs };
   }
 };

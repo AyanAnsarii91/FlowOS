@@ -161,6 +161,22 @@ const createLipSyncEngine = ({ cfg, post } = {}) => {
     }
   };
 
+  const extend = (payload = {}) => {
+    if (!isSpeaking) return;
+    const nextDur = Number(payload.durationMs) || 0;
+    if (nextDur > metaDurationMs) metaDurationMs = nextDur;
+    if (Array.isArray(payload.appendEnv) && payload.appendEnv.length > 0) {
+      const prevLen = energyEnv ? energyEnv.length : 0;
+      const merged = new Float32Array(prevLen + payload.appendEnv.length);
+      if (energyEnv) merged.set(energyEnv, 0);
+      merged.set(payload.appendEnv, prevLen);
+      energyEnv = merged;
+    }
+    if (Array.isArray(payload.appendTimeline) && payload.appendTimeline.length > 0) {
+      timeline = (timeline || []).concat(payload.appendTimeline);
+    }
+  };
+
   const stop = (isBargeIn = false) => {
     const endDrift = metaDurationMs > 0 ? Math.round(playbackMs - metaDurationMs) : 0;
     if (isSpeaking && typeof post === "function") {
@@ -275,6 +291,7 @@ const createLipSyncEngine = ({ cfg, post } = {}) => {
     exprTarget,
     probeRig,
     prepare,
+    extend,
     start,
     anchor,
     stop,

@@ -38,6 +38,18 @@ const getAudioSdk = () => {
 
 export const isStreamingSttLoaded = () => Boolean(activeEngine);
 
+export const warmStreamingSttEngine = async (modelId = "streaming-zipformer-en-20m", modelType = "transducer") => {
+  try {
+    if (!isSherpaNativeAvailable() || !modelId) return false;
+    const { initMs, cacheHit } = await ensureStreamingEngine(modelId, modelType);
+    if (!cacheHit) console.log(`[sherpa:stream] warmed model=${modelId} init_ms=${initMs}`);
+    return true;
+  } catch (err) {
+    console.warn("[sherpa:stream] warm skipped:", err?.message || err);
+    return false;
+  }
+};
+
 export const unloadStreamingStt = async () => {
   if (!activeEngine) return;
   const eng = activeEngine;
@@ -158,6 +170,7 @@ export const captureAndStreamEn = async ({
   let endpointHit = false;
   let manualCut = false;
   let errorMsg = "";
+  let speechStartMs = 0;
   let speechEndMs = 0;
 
   const emitPartial = (txt) => {
@@ -183,6 +196,7 @@ export const captureAndStreamEn = async ({
         const res = await stream.processAudioChunk(batch, PCM_SAMPLE_RATE);
         const txt = String(res?.result?.text || "").trim();
         if (txt) {
+          if (!speechStartMs) speechStartMs = Date.now();
           latestText = txt;
           emitPartial(txt);
         }
@@ -316,7 +330,7 @@ export const captureAndStreamEn = async ({
 
   return {
     ok: true, text, sttSrc: "sherpa_stream_en",
-    sttMs: finalizeMs, recordMs, speechEndMs, trimPct: 0, deduped,
+    sttMs: finalizeMs, recordMs, speechStartMs: speechStartMs || tCaptureStart, speechEndMs, trimPct: 0, deduped,
     endpoint: endpointHit || manualCut, reason: "",
   };
 };

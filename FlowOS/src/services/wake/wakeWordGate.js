@@ -3,7 +3,17 @@
  * Pure JS (zero React/native imports) so both client offline loop & tests share it.
  */
 
-export const DEFAULT_FOLLOWUP_MS = 10000;
+export const DEFAULT_FOLLOWUP_MS = 7000;
+
+// Detects multi-speaker Whisper dialogue dashes like "- No, dad is going to the house. - No, no."
+const DIALOGUE_DASH_RE = /^(?:[-–—]\s+\S)|(?:\s+[-–—]\s+\S+.*){1,}/;
+export const isDialogueSideTalk = (text = "") => {
+  const s = String(text || "").trim();
+  if (!s) return false;
+  if (/^[-–—]\s+\S/.test(s)) return true;
+  const dashHits = s.match(/\s+[-–—]\s+/g);
+  return Boolean(dashHits && dashHits.length >= 1 && s.length >= 16);
+};
 
 const FILLER_PREFIX_RE = /^(?:ok(?:ay)?|uh+|um+|oh+|well|haan|acha|achha|sun(?:o)?|अरे|अच्छा|सुनो)\s+/i;
 
@@ -86,6 +96,7 @@ export const evaluateWakeGate = ({
   text = "",
   state = "AMBIENT_STANDBY",
   nowMs = Date.now(),
+  speechStartMs = 0,
   followupUntilMs = 0,
   strictness = "standard",
   hasPendingConfirm = false,
@@ -98,9 +109,11 @@ export const evaluateWakeGate = ({
   }
 
   const lowerClean = normalized.toLowerCase().replace(/[.!?,।]+/g, " ").replace(/\s+/g, " ").trim();
+  // Anchor follow-up check to speechStartMs (when user started speaking), NOT post-Whisper Date.now()
+  const anchorMs = Number(speechStartMs) > 0 ? Number(speechStartMs) : Number(nowMs);
   const isAwakeWindow =
     state === "AWAKE_LISTENING" ||
-    (state === "FOLLOWUP_WINDOW" && Number(followupUntilMs) > Number(nowMs));
+    (state === "FOLLOWUP_WINDOW" && Number(followupUntilMs) > anchorMs);
 
   // Explicit sleep phrases always return cleanly to AMBIENT_STANDBY
   if (SLEEP_RE.test(lowerClean)) {
@@ -137,7 +150,16 @@ export const evaluateWakeGate = ({
   }
 
   // Inside active awake / follow-up window -> natural multi-turn without repeating wake word
+  // Drop obvious multi-speaker dialogue side-talk (e.g. "- No, dad is going...") unless woken
   if (isAwakeWindow) {
+    if (isDialogueSideTalk(normalized)) {
+      return {
+        action: "ignore",
+        commandText: "",
+        nextState: "AMBIENT_STANDBY",
+        reason: "dialogue_side_talk",
+      };
+    }
     return {
       action: "command",
       commandText: normalized,

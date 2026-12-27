@@ -144,4 +144,5 @@ export const buildLocalSystemPrompt = (cfg = cachedConfig) =>
     hasEn: Boolean(runtimeVoiceCaps?.hasEn),
     personaStyle: cfg?.personaStyle || "concise",
     customOverride: cfg?.systemPromptOverride || "",
+    modelId: cfg?.selectedModelId || "",
   });

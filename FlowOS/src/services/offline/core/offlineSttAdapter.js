@@ -11,12 +11,14 @@ import {
   finishActiveStreamingStt,
   stopActiveStreamingStt,
   unloadStreamingStt,
+  warmStreamingSttEngine,
 } from "../sherpa/sherpaStreamingStt";
 import {
   captureAndTranscribePcm,
   finishActivePcmCapture,
   stopActivePcmCapture,
   unloadNeuralStt,
+  warmSttEngine,
 } from "../sherpa/sherpaVoiceEngine";
 import { listenOnceOffline, stopOfflineStt } from "../voice/localSttService";
 import { isWhisperHallucination } from "../voice/pcmVadHelper";
@@ -25,31 +27,67 @@ const STREAMING_MODEL_ID = "streaming-zipformer-en-20m";
 const WHISPER_FALLBACK_ID = "whisper-tiny";
 
 let activeBackend = "none"; // "sherpa_stream_en" | "sherpa_whisper" | "android_offline_stt"
+let cachedResolvedStt = null;
+let loggedSttModeOnce = false;
 
 export const getActiveOfflineSttMode = () => activeBackend;
 
-export const resolvePreferredSttEngine = async (voiceModels = null) => {
+export const resetResolvedSttCache = () => {
+  cachedResolvedStt = null;
+  loggedSttModeOnce = false;
+};
+
+export const resolvePreferredSttEngine = async (voiceModels = null, forceRefresh = false) => {
   const vm = voiceModels || getLocalConfigSync().voiceModels || {};
   const lang = vm.sttLanguage || "auto";
   const selectedId = vm.sttModelId || WHISPER_FALLBACK_ID;
+  const key = `${lang}|${selectedId}`;
+  if (!forceRefresh && cachedResolvedStt && cachedResolvedStt.key === key) {
+    return cachedResolvedStt;
+  }
 
+  let picked = { engine: "android_offline_stt", modelId: "system", reason: "sherpa_unavailable" };
   if (isSherpaNativeAvailable()) {
     const streamPath = lang === "en" ? await getInstalledModelPath(STREAMING_MODEL_ID) : null;
     if (streamPath && (selectedId === STREAMING_MODEL_ID || lang === "en")) {
-      return { engine: "sherpa_stream_en", modelId: STREAMING_MODEL_ID };
-    }
-    const whisperId = selectedId === STREAMING_MODEL_ID ? WHISPER_FALLBACK_ID : selectedId;
-    const whisperPath = await getInstalledModelPath(whisperId);
-    if (whisperPath) {
-      return { engine: "sherpa_whisper", modelId: whisperId };
-    }
-    // If user only downloaded streaming model, allow it for English/auto
-    const anyStream = await getInstalledModelPath(STREAMING_MODEL_ID);
-    if (anyStream && lang !== "hi") {
-      return { engine: "sherpa_stream_en", modelId: STREAMING_MODEL_ID };
+      picked = { engine: "sherpa_stream_en", modelId: STREAMING_MODEL_ID, reason: "lang_en_stream_installed" };
+    } else {
+      const whisperId = selectedId === STREAMING_MODEL_ID ? WHISPER_FALLBACK_ID : selectedId;
+      const whisperPath = await getInstalledModelPath(whisperId);
+      if (whisperPath) {
+        picked = { engine: "sherpa_whisper", modelId: whisperId, reason: lang === "en" ? "stream_not_downloaded" : `lang_${lang}_whisper` };
+      } else {
+        const anyStream = await getInstalledModelPath(STREAMING_MODEL_ID);
+        if (anyStream && lang !== "hi") {
+          picked = { engine: "sherpa_stream_en", modelId: STREAMING_MODEL_ID, reason: "only_stream_installed" };
+        } else {
+          picked = { engine: "android_offline_stt", modelId: "system", reason: "no_sherpa_stt_downloaded" };
+        }
+      }
     }
   }
-  return { engine: "android_offline_stt", modelId: "system" };
+  cachedResolvedStt = { ...picked, key };
+  activeBackend = picked.engine;
+  if (!loggedSttModeOnce) {
+    loggedSttModeOnce = true;
+    console.log(`[offline:stt_mode] active=${picked.engine} model=${picked.modelId} reason=${picked.reason}`);
+  }
+  return cachedResolvedStt;
+};
+
+/** Pre-warms the exact active STT engine during BOOT_WARMING (zero cold Turn 1 inside follow-up window). */
+export const warmPreferredOfflineStt = async () => {
+  const vm = getLocalConfigSync().voiceModels || {};
+  const picked = await resolvePreferredSttEngine(vm, true);
+  if (picked.engine === "sherpa_stream_en") {
+    await unloadNeuralStt();
+    return warmStreamingSttEngine(picked.modelId);
+  }
+  if (picked.engine === "sherpa_whisper") {
+    await unloadStreamingStt();
+    return warmSttEngine(picked.modelId, vm.sttLanguage || "auto");
+  }
+  return false;
 };
 
 export const captureOfflineStt = async ({ onPartial = null } = {}) => {
@@ -86,6 +124,7 @@ export const captureOfflineStt = async ({ onPartial = null } = {}) => {
       filtered: isNoise,
       sttSrc: "sherpa_whisper",
       recordMs: Number(res?.recordMs) || 0,
+      speechStartMs: Number(res?.speechStartMs) || 0,
       speechEndMs: Number(res?.speechEndMs) || 0,
       sttMs: Number(res?.sttMs) || 0,
       trimPct: Number(res?.trimPct) || 0,
@@ -106,6 +145,7 @@ export const captureOfflineStt = async ({ onPartial = null } = {}) => {
     aborted: false,
     sttSrc: "android_offline_stt",
     recordMs: recMs,
+    speechStartMs: t0,
     speechEndMs: Date.now(),
     sttMs: 0,
     trimPct: 0,

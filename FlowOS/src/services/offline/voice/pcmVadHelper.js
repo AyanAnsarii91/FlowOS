@@ -3,6 +3,25 @@
  * and Whisper repetition/loop deduplicator (pure JS, zero deps).
  */
 
+export const BARGE_IN_MIN_DB = -16; // Hard floor so fans/claps/TV chatter don't cut TTS mid-sentence
+export const BARGE_IN_FLOOR_MARGIN_DB = 22;
+export const BARGE_IN_CONSECUTIVE_HITS = 4; // ~880ms sustained loud user speech required
+
+/**
+ * Pure barge-in gate: rejects brief room spikes/fans/TV bleed while keeping
+ * sustained loud speech interruption responsive.
+ */
+export const shouldTriggerBargeIn = ({ db, ambientFloorDb = -50, hits = 0 } = {}) => {
+  if (typeof db !== "number" || !Number.isFinite(db)) return { trigger: false, nextHits: 0, thresholdDb: BARGE_IN_MIN_DB };
+  const floor = Number.isFinite(ambientFloorDb) ? Math.max(-75, Math.min(-32, ambientFloorDb)) : -50;
+  const thresholdDb = Math.max(BARGE_IN_MIN_DB, floor + BARGE_IN_FLOOR_MARGIN_DB);
+  if (db > thresholdDb) {
+    const nextHits = hits + 1;
+    return { trigger: nextHits >= BARGE_IN_CONSECUTIVE_HITS, nextHits, thresholdDb };
+  }
+  return { trigger: false, nextHits: 0, thresholdDb };
+};
+
 export const dbToLinear = (db) => Math.pow(10, Number(db) / 20);
 
 export const chunkRmsDb = (floatChunk) => {

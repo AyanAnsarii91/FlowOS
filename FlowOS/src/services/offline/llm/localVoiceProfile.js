@@ -88,34 +88,41 @@ export const trimToCompleteSentence = (text = "") => {
 /**
  * Minimal plain-text system prompt (~25-35 tokens) for fast TTFT across ANY local LLM.
  */
+export const isSmallEnglishModel = (modelId = "") =>
+  /(?:lfm.*1\.2b|0\.5b|0\.6b|tiny|mini)/i.test(String(modelId || ""));
+
 export const buildPlainVoiceSystemPrompt = ({
   hasHi = false,
   hasEn = false,
   personaStyle = "concise",
   customOverride = "",
+  modelId = "",
 } = {}) => {
   const custom = String(customOverride || "").trim();
   if (custom) return custom;
 
   const tone =
     personaStyle === "friendly"
-      ? "Be warm."
+      ? "Be warm and natural."
       : personaStyle === "coder"
         ? "Be direct and technical."
-        : "";
+        : "Be warm, natural, and helpful (never robotic like 'I understand you.').";
 
-  let langRule = "You speak both English and Hindi. Reply in ONE language only — match the user's language. Never translate your answer. Never write 'In English:' or 'In Hindi:'.";
+  const smallEn = isSmallEnglishModel(modelId);
+  let langRule = smallEn
+    ? "Reply in clear natural English (1 helpful sentence, 8-18 words). If asked to speak complex Hindi offline, answer honestly in simple English that offline Hindi quality is limited on this small model."
+    : "You speak both English and Hindi. Reply in ONE language only — match the user's language. Never translate your answer. Never write 'In English:' or 'In Hindi:'.";
   if (hasHi && !hasEn) {
     langRule = `Reply ONLY in simple Devanagari Hindi. No English words or translations. ${HINDI_EXAMPLE}`;
   } else if (!hasHi && hasEn) {
-    langRule = "Reply ONLY in clear simple English. Never translate your answer.";
+    langRule = "Reply ONLY in clear, natural English. Never translate your answer.";
   }
 
   return [
-    "You are FlowOS, a concise voice companion.",
+    "You are FlowOS, a helpful voice companion.",
     tone,
     langRule,
-    "Maximum 1 short sentence (under 14 words), plain text only, no JSON, no markdown.",
+    "1 crisp spoken sentence (8-18 words), plain text only, no JSON, no markdown.",
   ].filter(Boolean).join(" ");
 };
 

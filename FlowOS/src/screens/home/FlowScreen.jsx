@@ -28,7 +28,7 @@ import StatusPill from "../../components/common/StatusPill";
 import { clearPendingAction, executeDeviceAction, getPendingAction } from "../../services/actions/actionExecutor";
 import { subscribeHudUpdates } from "../../services/hudBridge";
 import { isOfflineOnlySync } from "../../services/offline/core/offlineModeStore";
-import { finishOfflineListeningNow, isOfflineLoopActive } from "../../services/offline/core/offlineTurnLoop";
+import { finishOfflineListeningNow, isOfflineLoopActive, markExplicitEndSession } from "../../services/offline/core/offlineTurnLoop";
 import { getWakeSnapshot, subscribeWakeState } from "../../services/wake/wakeSessionController";
 
 const TEST_UTTERANCE = "Dost bol raha hai 4 baje movie chalte hain";
@@ -126,6 +126,7 @@ export default function FlowScreen() {
   useEffect(() => () => { stopSpeaking(); stopChunkRecording(); stopBackgroundSession(); }, []);
 
   const handleOverlayStop = useCallback(async () => {
+    markExplicitEndSession();
     await stopChunkRecording();
     await stopSpeaking();
     await stopBackgroundSession();
@@ -190,6 +191,7 @@ export default function FlowScreen() {
     setLocalError(null);
     if (isActive) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      markExplicitEndSession();
       await stopChunkRecording();
       await stopSpeaking();
       await stopBackgroundSession();

@@ -13,7 +13,7 @@ import { tryLocalFastPath } from "../utils/localIntentRouter";
 import { DEFAULT_CHARACTER_ID } from "../avatar/characters";
 
 const DEFAULT_DURATION_SECONDS = 30 * 60;
-const DEFAULT_AWAKE_WINDOW_MS = 10 * 1000;
+const DEFAULT_AWAKE_WINDOW_MS = 7 * 1000;
 const MAX_TIMELINE_EVENTS = 30;
 const CONFLICT_REGEX = /conflict|overlap|clash|already have|busy|cricket|movie/i;
 

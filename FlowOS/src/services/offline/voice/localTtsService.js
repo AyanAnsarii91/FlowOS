@@ -22,6 +22,7 @@ const SILENT_SKIP_MS = 200;
 
 let cachedVoices = null;
 let speakingNow = false;
+let duckHeld = false;
 let currentToken = 0;
 let activeWavPlayer = null;
 let activeWavSub = null;
@@ -84,7 +85,10 @@ export const stopLocalSpeech = async (isBargeIn = false) => {
   try { await stopActiveAudioTrack(); } catch { /* safe ignore */ }
   try { await Speech.stop(); } catch { /* safe ignore */ }
   try { await nativeStopFallback(); } catch { /* safe ignore */ }
-  try { await abandonDuckFocus(); } catch { /* safe ignore */ }
+  if (duckHeld) {
+    duckHeld = false;
+    try { await abandonDuckFocus(); } catch { /* safe ignore */ }
+  }
 };
 
 export const isLocalTtsSpeaking = () => speakingNow;
@@ -182,13 +186,18 @@ const playWavSegment = (wavUri, { text, durationMs, envelope, emotion, token, on
     }
   });
 
-const trySherpaNeuralSpeech = async (clean, localCfg, emotion, token, onFirstAudioStart) => {
+const trySherpaNeuralSpeech = async (clean, localCfg, emotion, token, onFirstAudioStart, cachedVoicePaths = null) => {
   if (!isSherpaAvailable()) return { used: false };
+  const tPre = Date.now();
   const vm = localCfg.voiceModels || {};
-  const [hiPath, enPath] = await Promise.all([
-    getInstalledModelPath(vm.hindiVoiceId || "hi_IN-rohan-medium"),
-    getInstalledModelPath(vm.englishVoiceId || "en_US-ryan-medium"),
-  ]);
+  let hiPath = cachedVoicePaths?.hiPath;
+  let enPath = cachedVoicePaths?.enPath;
+  if (hiPath === undefined && enPath === undefined) {
+    [hiPath, enPath] = await Promise.all([
+      getInstalledModelPath(vm.hindiVoiceId || "hi_IN-rohan-medium"),
+      getInstalledModelPath(vm.englishVoiceId || "en_US-ryan-medium"),
+    ]);
+  }
   if (!hiPath && !enPath) return { used: false };
   if (token !== currentToken) return { used: true, ok: false, aborted: true, synthMs: 0, bufMs: 0, playMs: 0 };
 
@@ -205,7 +214,14 @@ const trySherpaNeuralSpeech = async (clean, localCfg, emotion, token, onFirstAud
   let tier0Status = "miss";
   let ttsMode = "audiotrack";
   speakingNow = true;
-  requestDuckFocus().catch(() => {});
+  if (!duckHeld) {
+    duckHeld = true;
+    requestDuckFocus().catch(() => {});
+  }
+  const preMs = Date.now() - tPre;
+  if (typeof __DEV__ !== "undefined" && __DEV__) {
+    console.log(`[localTts:pre] pre_ms=${preMs} cached_paths=${Boolean(cachedVoicePaths)} segs=${segments.length}`);
+  }
 
   for (let i = 0; i < segments.length; i += 1) {
     if (token !== currentToken) break;
@@ -237,6 +253,11 @@ const trySherpaNeuralSpeech = async (clean, localCfg, emotion, token, onFirstAud
         };
         emitExternalSpeechState({ phase: "prepare", ...builtCache.prep });
       },
+      onExtendLipSync: ({ offsetMs, totalDurationMs, clause2DurationMs, appendEnvelope, appendText }) => {
+        const ext = buildAccurateVisemeTimeline({ text: appendText || "", durationMs: clause2DurationMs || 0 });
+        const shifted = (ext.timeline || []).map((f) => ({ ...f, t: (Number(f.t) || 0) + (Number(offsetMs) || 0) }));
+        emitExternalSpeechState({ phase: "extend", durationMs: totalDurationMs, appendEnv: appendEnvelope || null, appendTimeline: shifted });
+      },
       onFirstAudio: () => {
         if (builtCache.prep) {
           emitExternalSpeechState({ isSpeaking: true, positionMs: 0, ...builtCache.prep });
@@ -256,7 +277,7 @@ const trySherpaNeuralSpeech = async (clean, localCfg, emotion, token, onFirstAud
       lastDriftMs = trackRes.endDriftMs || 0;
       if (trackRes.aborted || token !== currentToken) {
         speakingNow = false;
-        abandonDuckFocus().catch(() => {});
+        if (duckHeld) { duckHeld = false; abandonDuckFocus().catch(() => {}); }
         return { used: true, ok: false, aborted: true, ttsMode, synthMs: totalSynthMs, bufMs: totalBufMs, playMs: totalPlayMs, endDriftMs: lastDriftMs, ttsCache: cacheStatus, tier0Cache: tier0Status };
       }
       continue;
@@ -295,8 +316,8 @@ const trySherpaNeuralSpeech = async (clean, localCfg, emotion, token, onFirstAud
   }
 
   speakingNow = false;
-  abandonDuckFocus().catch(() => {});
-  console.log(`[localTts:sherpa] done mode=${ttsMode} segments=${segments.length} cache=${cacheStatus} tier0=${tier0Status} synth_ms=${totalSynthMs} buf_ms=${totalBufMs} play_ms=${totalPlayMs} end_drift_ms=${lastDriftMs} cloud_calls=0`);
+  if (duckHeld) { duckHeld = false; abandonDuckFocus().catch(() => {}); }
+  console.log(`[localTts:sherpa] done mode=${ttsMode} segments=${segments.length} cache=${cacheStatus} tier0=${tier0Status} pre_ms=${preMs} synth_ms=${totalSynthMs} buf_ms=${totalBufMs} play_ms=${totalPlayMs} end_drift_ms=${lastDriftMs} cloud_calls=0`);
   return { used: true, ok: true, ttsMode, synthMs: totalSynthMs, bufMs: totalBufMs, playMs: totalPlayMs, endDriftMs: lastDriftMs, segments: segments.length, ttsCache: cacheStatus, tier0Cache: tier0Status };
 };
 
@@ -306,7 +327,7 @@ const trySherpaNeuralSpeech = async (clean, localCfg, emotion, token, onFirstAud
  * 2. expo-speech (with silent-skip retry + full diagnostics)
  * 3. FlowTtsFallbackModule.speakFallback() (offline mode ONLY)
  */
-export const speakLocalOffline = async (text, { emotion = "neutral", onStart, onDone, onError, isAborted = null, skipPreStop = false } = {}) => {
+export const speakLocalOffline = async (text, { emotion = "neutral", onStart, onDone, onError, isAborted = null, skipPreStop = false, voicePaths = null } = {}) => {
   const clean = cleanSpokenText(text);
   if (!clean) { onDone?.({ engine: "none", ttsMode: "none", synthMs: 0, bufMs: 0, playMs: 0, endDriftMs: 0 }); return { ok: false, reason: "empty_text", startMs: 0 }; }
   if (isAborted?.()) { onDone?.({ engine: "none", ttsMode: "none", aborted: true, synthMs: 0, bufMs: 0, playMs: 0, endDriftMs: 0 }); return { ok: false, aborted: true }; }
@@ -320,7 +341,7 @@ export const speakLocalOffline = async (text, { emotion = "neutral", onStart, on
   const cfg = localCfg.tts || {};
 
   // Priority 1: sherpa-onnx neural HI/EN voices when installed
-  const neural = await trySherpaNeuralSpeech(clean, localCfg, emotion, token, () => onStart?.(0, "sherpa"));
+  const neural = await trySherpaNeuralSpeech(clean, localCfg, emotion, token, () => onStart?.(0, "sherpa"), voicePaths);
   if (neural.used) {
     const info = {
       ok: Boolean(neural.ok),

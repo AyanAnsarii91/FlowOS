@@ -2,15 +2,15 @@ import { useEffect, useRef } from "react";
 
 import { getRecorderMeteringDb } from "../../services/audio/audioService";
 import { stopSpeaking } from "../../services/audio/speechService";
+import { shouldTriggerBargeIn } from "../../services/offline/voice/pcmVadHelper";
 
 const POLL_INTERVAL_MS = 220;
-const SPEECH_THRESHOLD_DB = -28;
-const SUSTAINED_HITS_REQUIRED = 2; // ~440ms sustained speech to ignore taps/bleed
 
 /**
- * Lightweight hands-free VAD barge-in monitor.
- * While FlowOS is speaking TTS, polls recorder metering and interrupts playback
- * immediately when sustained real user speech (> -28 dB) is detected.
+ * Noise-resistant hands-free VAD barge-in monitor.
+ * Requires sustained loud speech (> -16 dB and +22 dB above room floor for ~880ms)
+ * so fans, claps, TV chatter, or speaker bleed never abort TTS mid-sentence.
+ * Manual orb tap / Stop button remains instant (0ms).
  */
 export const useVoiceBargeIn = ({
   isActive,
@@ -28,18 +28,13 @@ export const useVoiceBargeIn = ({
 
     const timer = setInterval(async () => {
       const db = getRecorderMeteringDb(recorder);
-      if (typeof db !== "number") return;
-
-      if (db > SPEECH_THRESHOLD_DB) {
-        hitsRef.current += 1;
-        if (hitsRef.current >= SUSTAINED_HITS_REQUIRED) {
-          hitsRef.current = 0;
-          console.log(`[bargeIn] User speech detected (${db.toFixed(1)} dB) — interrupting TTS.`);
-          await stopSpeaking();
-          bargeRef.current?.();
-        }
-      } else {
+      const check = shouldTriggerBargeIn({ db, hits: hitsRef.current });
+      hitsRef.current = check.nextHits;
+      if (check.trigger) {
         hitsRef.current = 0;
+        console.log(`[bargeIn] Sustained user speech (${db.toFixed(1)} dB > ${check.thresholdDb.toFixed(1)} dB) — interrupting TTS.`);
+        await stopSpeaking();
+        bargeRef.current?.();
       }
     }, POLL_INTERVAL_MS);
 

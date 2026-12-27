@@ -10,11 +10,16 @@ import { getTelemetrySnapshot, subscribeTelemetry } from "../../services/offline
  */
 export default function LocalEnginePill() {
   const [mode, setMode] = useState(() => getLocalConfigSync().engineMode);
-  const [tps, setTps] = useState(() => getTelemetrySnapshot().liveTokPerSec || 0);
+  const [tel, setTel] = useState(() => {
+    const t = getTelemetrySnapshot();
+    return { generating: Boolean(t.generating), tps: t.liveTokPerSec || 0, lastTs: t.lastTurn?.ts || 0 };
+  });
 
   useEffect(() => {
     const u1 = subscribeLocalConfig((c) => setMode(c.engineMode));
-    const u2 = subscribeTelemetry((t) => setTps(t.liveTokPerSec || 0));
+    const u2 = subscribeTelemetry((t) =>
+      setTel({ generating: Boolean(t.generating), tps: t.liveTokPerSec || 0, lastTs: t.lastTurn?.ts || 0 })
+    );
     return () => { u1?.(); u2?.(); };
   }, []);
 
@@ -22,9 +27,11 @@ export default function LocalEnginePill() {
 
   const isOffline = mode === "offline_only";
   const color = isOffline ? "#10b981" : "#f59e0b";
+  // Only show tok/s while actively generating or within 12s of an LLM turn (avoid stale standby flicker!)
+  const showTps = tel.tps > 0 && (tel.generating || (tel.lastTs > 0 && Date.now() - tel.lastTs < 12000));
   const label = isOffline
-    ? (tps > 0 ? `OFFLINE · ${tps} t/s` : "OFFLINE")
-    : (tps > 0 ? `LOCAL · ${tps} t/s` : "HYBRID");
+    ? (showTps ? `OFFLINE · ${tel.tps} t/s` : "OFFLINE")
+    : (showTps ? `LOCAL · ${tel.tps} t/s` : "HYBRID");
 
   return (
     <View style={[styles.pill, { backgroundColor: `${color}1F`, borderColor: `${color}66` }]}>

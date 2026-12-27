@@ -7,10 +7,13 @@ import { matchOfflineIntent } from "../../../utils/localIntentRouter";
 import { getFocusContextSnippet } from "../../focus/focusRagEngine";
 import { getBatteryInfo } from "../../native/system/device/deviceUtilsService";
 import { getLocalConfigSync, getRuntimeVoiceCaps, setRuntimeVoiceCaps } from "./offlineModeStore";
-import { retrieveAmbientContext } from "../../wake/ambientMemoryBuffer";
+import { hydrateAmbientBuffer, retrieveAmbientContextSync } from "../../wake/ambientMemoryBuffer";
 import { getWakeSnapshot, hydrateWakeSettings, setWakeSessionState } from "../../wake/wakeSessionController";
 import {
+  cancelPendingPrewarm,
   handleOfflineLoopError,
+  markOfflineSessionStarted,
+  resetOfflineGreetingDedupe,
   runOfflineBootGreeting,
   runOfflineWakeCheck,
   scheduleOfflineGreetingPrewarm,
@@ -21,7 +24,7 @@ import { buildCompactVoiceContext, inferMoodFromText, trimToCompleteSentence } f
 import { speakLocalOffline, stopLocalSpeech } from "../voice/localTtsService";
 import { getTelemetrySnapshot } from "./localTelemetry";
 import { warmTtsEngines } from "../sherpa/sherpaVoiceEngine";
-import { captureOfflineStt, finishActiveOfflineCapture, stopActiveOfflineCapture } from "./offlineSttAdapter";
+import { captureOfflineStt, finishActiveOfflineCapture, stopActiveOfflineCapture, warmPreferredOfflineStt } from "./offlineSttAdapter";
 import { cleanSpokenText } from "../voice/ttsClauseBuffer";
 
 const POST_TTS_TAIL_MS = 320;
@@ -38,7 +41,14 @@ let loopToken = 0;
 let nextTurnTimer = null;
 let activeRecorder = null;
 let ttsWarmedOnce = false;
+let sttWarmedOnce = false;
+let pendingExplicitStop = false;
+let cachedVoicePaths = null; // { hiPath, enPath, hasHi, hasEn }
 let currentPhase = "IDLE";
+
+export const markExplicitEndSession = () => {
+  pendingExplicitStop = true;
+};
 
 const setPhase = (nextPhase) => {
   if (currentPhase === nextPhase) return;
@@ -99,6 +109,7 @@ const speakClauseAwait = (text, emotion = "neutral", token, onFirstAudio, skipPr
     speakLocalOffline(text, {
       emotion,
       skipPreStop,
+      voicePaths: cachedVoicePaths,
       isAborted: () => token !== loopToken,
       onStart: (_ms, eng) => {
         setPhase("SPEAKING");
@@ -155,28 +166,40 @@ const createSerialTtsQueue = (token, speechEndMs, reportSpeaking, reportSynthesi
   };
 };
 
-const refreshRuntimeVoiceCaps = async () => {
+const refreshRuntimeVoiceCaps = async (force = false) => {
+  if (!force && cachedVoicePaths) {
+    return { hasHi: cachedVoicePaths.hasHi, hasEn: cachedVoicePaths.hasEn };
+  }
   const vm = getLocalConfigSync().voiceModels || {};
   const [hiPath, enPath] = await Promise.all([
     getInstalledModelPath(vm.hindiVoiceId || "hi_IN-rohan-medium"),
     getInstalledModelPath(vm.englishVoiceId || "en_US-ryan-medium"),
   ]);
-  const caps = { hasHi: Boolean(hiPath), hasEn: Boolean(enPath) };
-  setRuntimeVoiceCaps(caps);
-  return caps;
+  cachedVoicePaths = { hiPath, enPath, hasHi: Boolean(hiPath), hasEn: Boolean(enPath) };
+  setRuntimeVoiceCaps({ hasHi: cachedVoicePaths.hasHi, hasEn: cachedVoicePaths.hasEn });
+  return { hasHi: cachedVoicePaths.hasHi, hasEn: cachedVoicePaths.hasEn };
 };
 
-const ensureVoicesWarmedBeforeMic = async () => {
-  if (ttsWarmedOnce) return;
-  ttsWarmedOnce = true;
+const ensureEnginesWarmedBeforeMic = async () => {
+  await hydrateAmbientBuffer().catch(() => {});
   const vm = getLocalConfigSync().voiceModels || {};
-  const hiPath = await getInstalledModelPath(vm.hindiVoiceId || "hi_IN-rohan-medium");
-  const enPath = await getInstalledModelPath(vm.englishVoiceId || "en_US-ryan-medium");
-  const toWarm = [enPath ? vm.englishVoiceId || "en_US-ryan-medium" : null, hiPath ? vm.hindiVoiceId || "hi_IN-rohan-medium" : null].filter(Boolean);
-  if (!toWarm.length) return;
-  setPhase("BOOT_WARMING");
-  setStatus("Warming offline voice…", "thinking", true);
-  await warmTtsEngines(toWarm).catch(() => {});
+  if (!cachedVoicePaths) await refreshRuntimeVoiceCaps(true);
+  const toWarm = [
+    cachedVoicePaths?.enPath ? vm.englishVoiceId || "en_US-ryan-medium" : null,
+    cachedVoicePaths?.hiPath ? vm.hindiVoiceId || "hi_IN-rohan-medium" : null,
+  ].filter(Boolean);
+  if (toWarm.length && !ttsWarmedOnce) {
+    ttsWarmedOnce = true;
+    setPhase("BOOT_WARMING");
+    setStatus("Warming offline voice…", "thinking", true);
+    await warmTtsEngines(toWarm).catch(() => {});
+  }
+  if (!sttWarmedOnce) {
+    sttWarmedOnce = true;
+    setPhase("BOOT_WARMING");
+    setStatus("Warming speech engine…", "thinking", true);
+    await warmPreferredOfflineStt().catch(() => {});
+  }
 };
 
 export const runSingleOfflineMicTurn = async ({ onStatus, token = loopToken } = {}) => {
@@ -186,7 +209,12 @@ export const runSingleOfflineMicTurn = async ({ onStatus, token = loopToken } = 
   };
 
   setPhase("LISTENING");
-  report("Offline · Listening…", "listening", false);
+  const initWake = getWakeSnapshot();
+  const listenLabel =
+    initWake.state === "AMBIENT_STANDBY" && initWake.settings?.wakeGateEnabled
+      ? 'Standby · Say "Hey Flow"'
+      : "Offline · Listening…";
+  report(listenLabel, initWake.state === "AMBIENT_STANDBY" ? "idle" : "listening", false);
   const stt = await captureOfflineStt({
     onPartial: (partial) => {
       if (token !== loopToken || !partial) return;
@@ -222,6 +250,7 @@ export const runSingleOfflineMicTurn = async ({ onStatus, token = loopToken } = 
   );
   const wakeRes = await runOfflineWakeCheck({
     text: stt.text,
+    speechStartMs: Number(stt.speechStartMs) || 0,
     wakeSnap,
     voiceCaps,
     ttsQueue,
@@ -275,7 +304,7 @@ export const runSingleOfflineMicTurn = async ({ onStatus, token = loopToken } = 
     let focusSnippet = "";
     try { focusSnippet = getFocusContextSnippet({ query: commandText, maxChars: 140 }); } catch { /* optional */ }
     const ambientSnippet = wakeCfg.ambientMemoryEnabled
-      ? await retrieveAmbientContext(commandText, { maxItems: 2, maxChars: 180 }).catch(() => "")
+      ? retrieveAmbientContextSync(commandText, { maxItems: 2, maxChars: 180 })
       : "";
     const combinedContext = [focusSnippet, ambientSnippet ? `Heard: ${ambientSnippet}` : ""].filter(Boolean).join(" | ");
     const promptText = buildCompactVoiceContext(commandText, { focusSnippet: combinedContext, recentTurns: [] });
@@ -327,10 +356,14 @@ export const runSingleOfflineMicTurn = async ({ onStatus, token = loopToken } = 
 /** Tap-to-stop shortcut: ends recording immediately and transcribes/finalizes (0ms wait). */
 export const finishOfflineListeningNow = () => finishActiveOfflineCapture();
 
-export const stopOfflineTurnLoop = async (isBargeIn = true) => {
+export const stopOfflineTurnLoop = async (isBargeIn = true, explicitStop = false) => {
+  const isUserEnd = Boolean(explicitStop || pendingExplicitStop);
+  pendingExplicitStop = false;
+  if (isUserEnd) resetOfflineGreetingDedupe();
   loopActive = false;
   loopToken += 1;
   clearLoopTimers();
+  cancelPendingPrewarm(cancelLocalGeneration);
   try { cancelLocalGeneration(); } catch { /* ignore */ }
   try { await stopActiveOfflineCapture(); } catch { /* ignore */ }
   try { await stopLocalSpeech(isBargeIn); } catch { /* ignore */ }
@@ -342,6 +375,8 @@ export const stopOfflineTurnLoop = async (isBargeIn = true) => {
   emitHudUpdate({ ephemeralAction: null, orbState: "idle" });
   const stoppedToken = loopToken;
   scheduleOfflineGreetingPrewarm({
+    explicitStop: isUserEnd,
+    delayMs: 1500,
     caps: getRuntimeVoiceCaps(),
     isModelLoadedFn: isModelLoaded,
     generateReplyFn: generateStreamingReply,
@@ -349,6 +384,7 @@ export const stopOfflineTurnLoop = async (isBargeIn = true) => {
     userName: useAuthStore.getState().user?.name || useSessionStore.getState().userName || "",
     audioSource: useSessionStore.getState().audioInputSource || "phone",
     sessionGreetingEnabled: getWakeSnapshot().settings.sessionGreetingEnabled,
+    cancelLlmFn: cancelLocalGeneration,
     shouldAbortFn: () => loopActive || stoppedToken !== loopToken,
   });
 };
@@ -358,6 +394,7 @@ export const startOfflineTurnLoop = ({ recorder = null, onStatus, onRecordingCha
   if (loopActive) return;
   loopActive = true;
   loopToken += 1;
+  markOfflineSessionStarted(cancelLocalGeneration);
   const myToken = loopToken;
   let consecutiveFails = 0;
 
@@ -411,8 +448,8 @@ export const startOfflineTurnLoop = ({ recorder = null, onStatus, onRecordingCha
 
   (async () => {
     await hydrateWakeSettings().catch(() => {});
-    const caps = await refreshRuntimeVoiceCaps().catch(() => ({ hasHi: false, hasEn: false }));
-    await ensureVoicesWarmedBeforeMic().catch(() => {});
+    const caps = await refreshRuntimeVoiceCaps(true).catch(() => ({ hasHi: false, hasEn: false }));
+    await ensureEnginesWarmedBeforeMic().catch(() => {});
     if (!loopActive || myToken !== loopToken) return;
     await runOfflineBootGreeting({
       myToken,

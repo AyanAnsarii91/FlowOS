@@ -216,9 +216,11 @@ export const loadSelectedModel = async (overrideModelId = null, overrideBackend 
     });
 
     // Run 1-token smoke/XNNPACK kernel warm-up (eliminates Turn 1's 15.2s cold TTFT!)
+    const tWarm = Date.now();
     try {
       await inst.execute([{ type: "text", text: "ok" }], () => {}, { maxOutputTokens: 1 });
       inst.resetConversation(undefined, sysPrompt);
+      console.log(`[litertManager] warmup_ms=${Date.now() - tWarm} backend=${chosenBackend}`);
       if (isGpuProbe) await markGpuProbeSucceeded();
     } catch (smokeErr) {
       if (isGpuProbe) {
@@ -353,7 +355,7 @@ export const generateStreamingReply = async (userText, { onToken, sttMs = 0, int
     try { contextUsed = llm.getContextTokenCount?.(); } catch { /* ignore */ }
   }
   const statsMs = Date.now() - tStats;
-  if (typeof __DEV__ !== "undefined" && __DEV__ && statsMs > 40) {
+  if (typeof __DEV__ !== "undefined" && __DEV__ && statsMs > 20) {
     console.log(`[litertManager] stats_ms=${statsMs}`);
   }
   if (stopReason === "eos" && stats?.completionTokens >= voiceMaxTokens) {

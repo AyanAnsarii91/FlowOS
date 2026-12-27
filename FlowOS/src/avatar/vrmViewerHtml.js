@@ -227,6 +227,10 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           if (msg.energy) gestureEngine.setEnergy(msg.energy);
           break;
         }
+        case "extend": {
+          lipSyncEngine.extend(msg);
+          break;
+        }
         case "start": {
           lipSyncEngine.start(msg);
           if (msg.energy) gestureEngine.setEnergy(msg.energy);

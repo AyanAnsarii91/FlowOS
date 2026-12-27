@@ -108,7 +108,12 @@ export const recordAmbientCandidate = async (text, { enabled = true, canSyncOnli
   // Online standby transcripts are saved server-side by liveVoiceWs.js — prevent double-save!
   if (mode === "online") return { kept: false, reason: "online_handled_server_side" };
   const verdict = scoreAmbientSnippet(text);
-  if (!verdict.keep) return { kept: false, reason: verdict.reason, score: verdict.score };
+  if (!verdict.keep) {
+    if (typeof __DEV__ !== "undefined" && __DEV__) {
+      console.log(`[ambient:rag] dropped=true reason=${verdict.reason} score=${verdict.score} chars=${String(text || "").length}`);
+    }
+    return { kept: false, reason: verdict.reason, score: verdict.score };
+  }
 
   const items = await loadBuffer();
   const normKey = verdict.sanitized.toLowerCase().replace(/[^a-z0-9\u0900-\u097F]+/g, " ").trim();
@@ -181,6 +186,14 @@ export const retrieveAmbientContext = async (query, opts = {}) => {
   const items = await loadBuffer();
   return rankAmbientItems(items, query, opts);
 };
+
+/** Zero-I/O synchronous lookup from RAM cache for hot STT -> LLM turns. */
+export const retrieveAmbientContextSync = (query, opts = {}) => {
+  if (!bufferCache || !bufferCache.length) return "";
+  return rankAmbientItems(bufferCache, query, opts);
+};
+
+export const hydrateAmbientBuffer = () => loadBuffer();
 
 export const getTopPendingAmbientItem = async () => {
   const items = await loadBuffer();

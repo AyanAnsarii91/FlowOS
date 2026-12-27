@@ -12,6 +12,33 @@ import {
 import { buildBootGreetingText, setWakeSessionState } from "./wakeSessionController";
 
 let prewarming = false;
+let prewarmTimer = null;
+let activeSessionId = 0;
+let lastGreetingPlayedAt = 0;
+const GREETING_DEDUPE_MS = 60 * 1000;
+
+export const getActiveSessionId = () => activeSessionId;
+
+export const cancelPendingPrewarm = (cancelLlmFn = null) => {
+  if (prewarmTimer) {
+    clearTimeout(prewarmTimer);
+    prewarmTimer = null;
+  }
+  if (prewarming) {
+    prewarming = false;
+    try { cancelLlmFn?.(); } catch { /* safe ignore */ }
+  }
+};
+
+export const markOfflineSessionStarted = (cancelLlmFn = null) => {
+  activeSessionId += 1;
+  cancelPendingPrewarm(cancelLlmFn);
+  return activeSessionId;
+};
+
+export const resetOfflineGreetingDedupe = () => {
+  lastGreetingPlayedAt = 0;
+};
 
 const buildPrewarmPrompt = ({ language = "en", userName = "", batteryPct = -1, isCharging = false, audioSource = "phone", topPendingText = "" }) => {
   const hour = new Date().getHours();
@@ -36,12 +63,13 @@ const buildPrewarmPrompt = ({ language = "en", userName = "", batteryPct = -1, i
  * Evaluates offline STT text against the wake gate before invoking intents or LLM.
  * Returns { proceed: true, commandText, action } or { proceed: false, result }.
  */
-export const runOfflineWakeCheck = async ({ text, wakeSnap, voiceCaps, ttsQueue, sttSrc }) => {
+export const runOfflineWakeCheck = async ({ text, speechStartMs = 0, wakeSnap, voiceCaps, ttsQueue, sttSrc }) => {
   const wakeCfg = wakeSnap.settings;
   const gate = evaluateWakeGate({
     text,
     state: wakeSnap.state,
     nowMs: Date.now(),
+    speechStartMs,
     followupUntilMs: wakeSnap.followupUntilMs,
     strictness: wakeCfg.wakeStrictness,
     wakeGateEnabled: wakeCfg.wakeGateEnabled,
@@ -53,7 +81,7 @@ export const runOfflineWakeCheck = async ({ text, wakeSnap, voiceCaps, ttsQueue,
       canSyncOnline: false,
       mode: "offline",
     }).catch(() => {});
-    setWakeSessionState("AMBIENT_STANDBY", { mode: "offline", action: "ignore" });
+    setWakeSessionState("AMBIENT_STANDBY", { mode: "offline", action: gate.reason || "ignore" });
     return { proceed: false, result: { ok: true, ignored: true, sttSrc, route: "ambient" } };
   }
 
@@ -90,6 +118,11 @@ export const runOfflineBootGreeting = async ({
   createQueue,
   setStatus,
 }) => {
+  // Suppress duplicate greeting on background->foreground bounce or abrupt restart within 60s
+  if (lastGreetingPlayedAt > 0 && Date.now() - lastGreetingPlayedAt < GREETING_DEDUPE_MS) {
+    console.log(`[wake:greet] skipped duplicate greeting (${Date.now() - lastGreetingPlayedAt}ms since last)`);
+    return null;
+  }
   const language = caps.hasHi && !caps.hasEn ? "hi" : "en";
   const greeting = await buildBootGreetingText({
     mode: "offline",
@@ -102,6 +135,7 @@ export const runOfflineBootGreeting = async ({
     fallbackMemory,
   });
   if (!greeting?.text || !isStillActive()) return null;
+  lastGreetingPlayedAt = Date.now();
   console.log(`[wake:greet] mode=offline source=${greeting.source || "template_fallback"} lang=${language}`);
   const gq = createQueue(
     myToken,
@@ -165,14 +199,31 @@ export const prewarmNextOfflineGreeting = async ({
 };
 
 export const scheduleOfflineGreetingPrewarm = ({
-  delayMs = 180,
+  explicitStop = false,
+  sessionToken = activeSessionId,
+  delayMs = 1500,
   shouldAbortFn,
+  cancelLlmFn = null,
   ...rest
 } = {}) => {
-  setTimeout(() => {
-    if (shouldAbortFn?.()) return;
-    prewarmNextOfflineGreeting({ shouldAbortFn, ...rest }).catch(() => {});
+  cancelPendingPrewarm(cancelLlmFn);
+  // NEVER prewarm on abrupt restart / appState bounce — only on genuine End Session
+  if (!explicitStop) {
+    console.log("[wake:greet] prewarm skipped (not explicit End Session)");
+    return false;
+  }
+  prewarmTimer = setTimeout(() => {
+    prewarmTimer = null;
+    if (sessionToken !== activeSessionId || shouldAbortFn?.()) {
+      console.log("[wake:greet] prewarm cancelled (new session started)");
+      return;
+    }
+    prewarmNextOfflineGreeting({
+      shouldAbortFn: () => sessionToken !== activeSessionId || Boolean(shouldAbortFn?.()),
+      ...rest,
+    }).catch(() => {});
   }, delayMs);
+  return true;
 };
 
 export const handleOfflineLoopError = ({
