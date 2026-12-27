@@ -185,6 +185,9 @@ class FlowMediaStoreModule : Module() {
         ?: return@AsyncFunction mapOf("ok" to false, "items" to emptyList<Map<String, Any?>>(), "reason" to "no_context")
       val kind = (opts?.get("kind") as? String) ?: "image"
       val query = ((opts?.get("query") as? String) ?: "").trim().lowercase()
+      val folderFilter = ((opts?.get("folder") as? String) ?: "").trim().trim('/')
+      val sinceMs = (opts?.get("sinceMs") as? Number)?.toLong()?.takeIf { it > 0L }
+      val sortBy = ((opts?.get("sortBy") as? String) ?: "date_desc").trim().lowercase()
       val limit = ((opts?.get("limit") as? Number)?.toInt() ?: 25).coerceIn(1, 100)
       val collection = resolveCollection(kind)
 
@@ -197,6 +200,13 @@ class FlowMediaStoreModule : Module() {
         MediaStore.MediaColumns.WIDTH,
         MediaStore.MediaColumns.HEIGHT
       )
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        proj.add(MediaStore.MediaColumns.DATE_TAKEN)
+        proj.add(MediaStore.MediaColumns.IS_PENDING)
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        proj.add(MediaStore.MediaColumns.IS_TRASHED)
+      }
       if (kind.startsWith("video") || kind.startsWith("audio")) {
         proj.add(MediaStore.MediaColumns.DURATION)
       }
@@ -208,8 +218,28 @@ class FlowMediaStoreModule : Module() {
       }
       proj.add(pathCol)
 
-      val selection = if (query.isNotEmpty()) "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?" else null
-      val selArgs = if (query.isNotEmpty()) arrayOf("%$query%") else null
+      val clauses = mutableListOf<String>()
+      val argsList = mutableListOf<String>()
+      if (query.isNotEmpty()) {
+        clauses.add("${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?")
+        argsList.add("%$query%")
+      }
+      if (folderFilter.isNotEmpty()) {
+        clauses.add("$pathCol LIKE ?")
+        argsList.add("%$folderFilter%")
+      }
+      if (sinceMs != null) {
+        clauses.add("${MediaStore.MediaColumns.DATE_MODIFIED} >= ?")
+        argsList.add((sinceMs / 1000L).toString())
+      }
+      val selection = if (clauses.isNotEmpty()) clauses.joinToString(" AND ") else null
+      val selArgs = if (argsList.isNotEmpty()) argsList.toTypedArray() else null
+      val sortOrder = when (sortBy) {
+        "date_asc" -> "${MediaStore.MediaColumns.DATE_MODIFIED} ASC"
+        "size_desc" -> "${MediaStore.MediaColumns.SIZE} DESC"
+        "name_asc" -> "${MediaStore.MediaColumns.DISPLAY_NAME} ASC"
+        else -> "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+      }
 
       return@AsyncFunction try {
         val items = mutableListOf<Map<String, Any?>>()
@@ -218,13 +248,16 @@ class FlowMediaStoreModule : Module() {
           proj.toTypedArray(),
           selection,
           selArgs,
-          "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+          sortOrder
         )?.use { c ->
           val idIdx = c.getColumnIndex(MediaStore.MediaColumns._ID)
           val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
           val sizeIdx = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
           val mimeIdx = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
           val dateIdx = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+          val takenIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) c.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN) else -1
+          val pendingIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) c.getColumnIndex(MediaStore.MediaColumns.IS_PENDING) else -1
+          val trashedIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) c.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED) else -1
           val wIdx = c.getColumnIndex(MediaStore.MediaColumns.WIDTH)
           val hIdx = c.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
           val durIdx = c.getColumnIndex(MediaStore.MediaColumns.DURATION)
@@ -242,6 +275,9 @@ class FlowMediaStoreModule : Module() {
                 "sizeBytes" to (if (sizeIdx >= 0) c.getLong(sizeIdx) else 0L),
                 "mimeType" to (if (mimeIdx >= 0) c.getString(mimeIdx).orEmpty() else ""),
                 "dateModified" to (if (dateIdx >= 0) c.getLong(dateIdx) * 1000L else 0L),
+                "dateTaken" to (if (takenIdx >= 0 && !c.isNull(takenIdx)) c.getLong(takenIdx) else 0L),
+                "isPending" to (pendingIdx >= 0 && c.getInt(pendingIdx) == 1),
+                "isTrashed" to (trashedIdx >= 0 && c.getInt(trashedIdx) == 1),
                 "width" to (if (wIdx >= 0) c.getInt(wIdx) else 0),
                 "height" to (if (hIdx >= 0) c.getInt(hIdx) else 0),
                 "durationMs" to (if (durIdx >= 0) c.getLong(durIdx) else 0L)
@@ -253,6 +289,26 @@ class FlowMediaStoreModule : Module() {
       } catch (err: Throwable) {
         mapOf("ok" to false, "items" to emptyList<Map<String, Any?>>(), "reason" to (err.message ?: "mediastore_query_error"))
       }
+    }
+
+    AsyncFunction("getThumbnailBase64") { uriStr: String, maxPx: Int?, quality: Int? ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "reason" to "no_context")
+      return@AsyncFunction FlowMediaStoreHelpers.getThumbnailBase64(context, uriStr, maxPx ?: 288, quality ?: 50)
+    }
+
+    AsyncFunction("requestMediaTrash") { uris: List<String> ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "reason" to "no_context")
+      return@AsyncFunction FlowMediaStoreHelpers.launchConsentRequest(appContext.currentActivity, context, uris, "trash")
+    }
+
+    AsyncFunction("requestMediaDelete") { uris: List<String> ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "reason" to "no_context")
+      return@AsyncFunction FlowMediaStoreHelpers.launchConsentRequest(appContext.currentActivity, context, uris, "delete")
+    }
+
+    AsyncFunction("requestMediaWrite") { uris: List<String> ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "reason" to "no_context")
+      return@AsyncFunction FlowMediaStoreHelpers.launchConsentRequest(appContext.currentActivity, context, uris, "write")
     }
 
     AsyncFunction("saveMediaToGallery") { opts: Map<String, Any?> ->

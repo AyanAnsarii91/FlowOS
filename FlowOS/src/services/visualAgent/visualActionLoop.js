@@ -14,7 +14,7 @@ import {
   tapAt,
   typeText,
 } from "../native/system/accessibility/accessibilityService";
-import { addPanicStopListener, performImeAction, typeTextWithClipboardFallback } from "../native/system/accessibility/skydiveControlService";
+import { addPanicStopListener, addUserTouchOverrideListener, performImeAction, typeTextWithClipboardFallback } from "../native/system/accessibility/skydiveControlService";
 import { addOverlayStopListener, captureScreenBase64 } from "../native/ui/skydiveExtrasService";
 import { animatePointer, clearAnnotations, showAnnotations } from "../native/ui/annotationOverlayService";
 import { MAX_FRAME_AGE_MS, getActiveSource, getLatestLiveFrame } from "../ai/liveFrameCache";
@@ -144,6 +144,8 @@ export const runVisualTask = async ({
 
   const unsubPanic = deps.skipNativeListeners ? () => {} : addPanicStopListener(() => { aborted = true; });
   const unsubStop = deps.skipNativeListeners ? () => {} : addOverlayStopListener(() => { aborted = true; });
+  let touchOverride = false;
+  const unsubTouch = deps.skipNativeListeners ? () => {} : addUserTouchOverrideListener(() => { touchOverride = true; aborted = true; });
 
   const history = [];
   let prevSig = "";
@@ -154,7 +156,7 @@ export const runVisualTask = async ({
 
   try {
     for (let i = 0; i < Math.max(1, Number(maxSteps) || DEFAULT_MAX_STEPS); i += 1) {
-      if (aborted) return { ok: false, status: "aborted", stepsTaken, summary: "Stopped by user." };
+      if (aborted) return { ok: false, status: touchOverride ? "user_override" : "aborted", stepsTaken, summary: touchOverride ? "Paused — you touched the screen." : "Stopped by user." };
 
       let { shot, rawNodes } = await observe();
       if (shot?.isBlankOrBlack) {
@@ -216,7 +218,7 @@ export const runVisualTask = async ({
         language,
       });
 
-      if (aborted) return { ok: false, status: "aborted", stepsTaken, summary: "Stopped by user." };
+      if (aborted) return { ok: false, status: touchOverride ? "user_override" : "aborted", stepsTaken, summary: touchOverride ? "Paused — you touched the screen." : "Stopped by user." };
       if (!step?.ok) {
         const msg = step?.offline
           ? "Cross-app visual control ke liye internet aur Cloud mode chahiye."
@@ -288,7 +290,7 @@ export const runVisualTask = async ({
         await waitMs(220);
       }
 
-      if (aborted) return { ok: false, status: "aborted", stepsTaken, summary: "Stopped by user." };
+      if (aborted) return { ok: false, status: touchOverride ? "user_override" : "aborted", stepsTaken, summary: touchOverride ? "Paused — you touched the screen." : "Stopped by user." };
 
       prevSig = tree.screenSignature;
       prevActionKey = `${step.action}:${step.nodeId ?? ""}:${step.x ?? ""}:${step.y ?? ""}`;
@@ -308,6 +310,7 @@ export const runVisualTask = async ({
     if (abortSignal?.removeEventListener) abortSignal.removeEventListener("abort", onAbort);
     try { unsubPanic?.(); } catch { /* safe ignore */ }
     try { unsubStop?.(); } catch { /* safe ignore */ }
+    try { unsubTouch?.(); } catch { /* safe ignore */ }
     try { clearAll(); } catch { /* safe ignore */ }
   }
 };

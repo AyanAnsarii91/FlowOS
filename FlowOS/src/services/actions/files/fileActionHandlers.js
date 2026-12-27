@@ -24,7 +24,7 @@ import {
   writeTextFileSafe,
 } from "../../native/system/files/fileManagerService";
 import { emitFileHud } from "./fileHudBus";
-import { readFile } from "../../native/system/files/filesService";
+import { computePartialHash, readFile } from "../../native/system/files/filesService";
 import { moveToTrash, requiresBulkDeleteConfirm, restoreFromTrash } from "../../media/mediaTrashService";
 import { scanDuplicateMedia } from "../../media/mediaDuplicateScanner";
 import {
@@ -318,7 +318,7 @@ export const runFileActionHandler = async (params = {}) => {
       if (!norm.ok) return { ok: false, code: "FILE_ERROR", message: friendlyErr(norm.reason) };
       emitFileHud({ mode: "scanning", title: "Duplicate scan", subtitle: getBaseName(norm.path) });
       const listed = await listFiles(norm.path);
-      const scan = await scanDuplicateMedia(listed?.items || [], { readBase64Fn: readFile });
+      const scan = await scanDuplicateMedia(listed?.items || [], { readBase64Fn: readFile, partialHashFn: computePartialHash });
       const msg = scan.duplicateFileCount > 0
         ? `${scan.groups.length} duplicate groups mile (${scan.duplicateFileCount} extra files).`
         : "Koi duplicate file nahi mili.";

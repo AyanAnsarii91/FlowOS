@@ -22,7 +22,7 @@ const computePartialFingerprint = (b64 = "", sizeBytes = 0) => {
  * Finds duplicate groups among file items [{ path, name, sizeBytes, isDirectory }].
  * Returns { ok, groups: [{ fingerprint, sizeBytes, items }], skippedLarge, scannedCount }.
  */
-export const scanDuplicateMedia = async (items = [], { readBase64Fn = null } = {}) => {
+export const scanDuplicateMedia = async (items = [], { readBase64Fn = null, partialHashFn = null } = {}) => {
   const list = (Array.isArray(items) ? items : []).filter((it) => {
     if (!it || it.isDirectory || !it.path) return false;
     if (Number(it.sizeBytes) <= 0) return false;
@@ -43,12 +43,13 @@ export const scanDuplicateMedia = async (items = [], { readBase64Fn = null } = {
 
   for (const [sz, bucket] of bySize.entries()) {
     if (bucket.length < 2) continue;
-    if (sz > MAX_HASH_FILE_BYTES) {
+    const useNativeHash = typeof partialHashFn === "function";
+    if (!useNativeHash && sz > MAX_HASH_FILE_BYTES) {
       skippedLarge += bucket.length;
       continue;
     }
-    if (typeof readBase64Fn !== "function") {
-      // Size-only fallback when no base64 reader is provided
+    if (!useNativeHash && typeof readBase64Fn !== "function") {
+      // Size-only fallback when no reader/hasher is provided
       groups.push({ fingerprint: `size:${sz}`, sizeBytes: sz, items: bucket, exactMatch: false });
       continue;
     }
@@ -57,10 +58,17 @@ export const scanDuplicateMedia = async (items = [], { readBase64Fn = null } = {
     for (const item of bucket) {
       scannedCount += 1;
       try {
-        const res = await readBase64Fn(item.path, "base64");
-        const content = typeof res === "string" ? res : res?.content || "";
-        if (!content) continue;
-        const fp = computePartialFingerprint(content, sz);
+        let fp = "";
+        if (useNativeHash) {
+          const hRes = await partialHashFn(item.path);
+          if (hRes?.ok && hRes?.hash) fp = `sha256:${sz}:${hRes.hash}`;
+        }
+        if (!fp && typeof readBase64Fn === "function" && sz <= MAX_HASH_FILE_BYTES) {
+          const res = await readBase64Fn(item.path, "base64");
+          const content = typeof res === "string" ? res : res?.content || "";
+          if (content) fp = computePartialFingerprint(content, sz);
+        }
+        if (!fp) continue;
         if (!byFp.has(fp)) byFp.set(fp, []);
         byFp.get(fp).push(item);
       } catch { /* skip unreadable */ }

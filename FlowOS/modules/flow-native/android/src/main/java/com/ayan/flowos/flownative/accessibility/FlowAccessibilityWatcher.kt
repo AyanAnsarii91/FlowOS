@@ -31,11 +31,13 @@ object FlowAccessibilityWatcher {
 
   private val handler = Handler(Looper.getMainLooper())
   private var lastVolDownMs = 0L
+  private var lastTouchOverrideEmitMs = 0L
   private var pendingWindowRunnable: Runnable? = null
   private var lastEmittedSig = ""
 
   @Volatile var onPanicStop: ((Long) -> Unit)? = null
   @Volatile var onWindowChanged: ((Map<String, Any?>) -> Unit)? = null
+  @Volatile var onUserTouchOverride: ((Map<String, Any?>) -> Unit)? = null
 
   fun handleKeyEvent(event: KeyEvent?): Boolean {
     if (event == null || event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN || event.action != KeyEvent.ACTION_DOWN) {
@@ -176,10 +178,30 @@ object FlowAccessibilityWatcher {
     return now
   }
 
+  /** Emits a non-blocking manual touch override signal when the user physically interacts mid-loop. */
+  fun handleTouchOverride(service: FlowAccessibilityService, event: AccessibilityEvent?) {
+    if (event == null || service.isAutomationGestureActive) return
+    val type = event.eventType
+    if (type != AccessibilityEvent.TYPE_VIEW_CLICKED &&
+      type != AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+      type != AccessibilityEvent.TYPE_TOUCH_INTERACTION_START
+    ) return
+    val now = System.currentTimeMillis()
+    if (now - service.lastAutomatedGestureAtMs < 450L) return
+    if (now - lastTouchOverrideEmitMs < 250L) return
+    val pkg = event.packageName?.toString()?.trim().orEmpty()
+    if (pkg == service.packageName || pkg == "com.android.systemui") return
+    lastTouchOverrideEmitMs = now
+    try {
+      onUserTouchOverride?.invoke(mapOf("packageName" to pkg, "eventType" to type, "timestamp" to now))
+    } catch (_: Throwable) {}
+  }
+
   fun cleanup() {
     pendingWindowRunnable?.let { handler.removeCallbacks(it) }
     pendingWindowRunnable = null
     onPanicStop = null
     onWindowChanged = null
+    onUserTouchOverride = null
   }
 }

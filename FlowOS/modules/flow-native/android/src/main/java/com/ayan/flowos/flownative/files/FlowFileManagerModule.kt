@@ -13,6 +13,9 @@ import androidx.core.content.ContextCompat
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 
 /**
  * Background file manager module with Android 11+ All Files Access helpers,
@@ -74,6 +77,15 @@ class FlowFileManagerModule : Module() {
         ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
       }
       return@AsyncFunction mapOf("ok" to true, "granted" to granted)
+    }
+
+    AsyncFunction("hasAllFilesAccess") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      return@AsyncFunction if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+      } else {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+      }
     }
 
     AsyncFunction("openStoragePermissionSettings") {
@@ -259,6 +271,42 @@ class FlowFileManagerModule : Module() {
         mapOf("ok" to true, "path" to target.absolutePath)
       } catch (err: Throwable) {
         mapOf("ok" to false, "reason" to (err.message ?: "scan_error"))
+      }
+    }
+
+    /**
+     * Streaming partial SHA-256 over file size + head + middle + tail chunks via RandomAccessFile.
+     * Zero full-file RAM load even on multi-GB videos!
+     */
+    AsyncFunction("computePartialHash") { path: String, chunkBytes: Int? ->
+      return@AsyncFunction try {
+        val file = resolvePath(path)
+        if (!file.exists() || !file.isFile) {
+          return@AsyncFunction mapOf("ok" to false, "hash" to "", "reason" to "not_a_file")
+        }
+        val size = file.length()
+        val chunk = (chunkBytes ?: 65536).coerceIn(4096, 262144)
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update(ByteBuffer.allocate(8).putLong(size).array())
+        val buf = ByteArray(chunk)
+        RandomAccessFile(file, "r").use { raf ->
+          val offsets = if (size <= chunk.toLong()) {
+            listOf(0L)
+          } else {
+            val mid = ((size - chunk.toLong()) / 2L).coerceAtLeast(0L)
+            val tail = (size - chunk.toLong()).coerceAtLeast(0L)
+            listOf(0L, mid, tail).distinct()
+          }
+          for (off in offsets) {
+            raf.seek(off)
+            val n = raf.read(buf, 0, minOf(chunk.toLong(), size - off).toInt())
+            if (n > 0) md.update(buf, 0, n)
+          }
+        }
+        val hex = md.digest().joinToString("") { "%02x".format(it) }
+        mapOf("ok" to true, "hash" to hex, "sizeBytes" to size, "chunkBytes" to chunk)
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "hash" to "", "reason" to (err.message ?: "hash_error"))
       }
     }
   }

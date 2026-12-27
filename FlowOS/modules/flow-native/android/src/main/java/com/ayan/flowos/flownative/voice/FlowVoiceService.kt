@@ -18,7 +18,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.util.Base64
 import androidx.core.app.NotificationCompat
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -28,9 +27,6 @@ import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
@@ -52,7 +48,10 @@ class FlowVoiceService : Service() {
   @Volatile private var isPlayingReply = false
   private var serverUrl: String = ""
   private var authToken: String = ""
+  private var initialSkipTts: Boolean? = null
+  private var initialTtsLang: String = ""
   private var sessionEndAtMs: Long = 0L
+  private lateinit var audioQueue: FlowVoiceAudioQueue
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,6 +66,9 @@ class FlowVoiceService : Service() {
 
     serverUrl = intent?.getStringExtra(EXTRA_SERVER_URL).orEmpty()
     authToken = intent?.getStringExtra(EXTRA_TOKEN).orEmpty()
+    initialSkipTts = if (intent?.hasExtra(EXTRA_SKIP_TTS) == true) intent.getBooleanExtra(EXTRA_SKIP_TTS, false) else null
+    initialTtsLang = intent?.getStringExtra(EXTRA_TTS_LANG).orEmpty()
+    if (!::audioQueue.isInitialized) audioQueue = FlowVoiceAudioQueue(cacheDir)
     val durationMs = intent?.getLongExtra(EXTRA_DURATION_MS, 30L * 60L * 1000L) ?: (30L * 60L * 1000L)
     sessionEndAtMs = System.currentTimeMillis() + durationMs
     activeInstance = this
@@ -169,6 +171,12 @@ class FlowVoiceService : Service() {
     webSocket = httpClient?.newWebSocket(request, object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
         wsReconnectDelayMs = 2000L
+        if (initialSkipTts != null || initialTtsLang.isNotBlank()) {
+          val cfg = JSONObject().put("type", "wake_config")
+          initialSkipTts?.let { cfg.put("skipTts", it) }
+          if (initialTtsLang.isNotBlank()) cfg.put("replyLangOverride", initialTtsLang)
+          try { webSocket.send(cfg.toString()) } catch (_: Throwable) {}
+        }
         eventCallback?.invoke("onServiceState", mapOf("running" to running, "wsConnected" to true))
       }
       override fun onMessage(webSocket: WebSocket, text: String) {
@@ -238,48 +246,80 @@ class FlowVoiceService : Service() {
         }
         "audio" -> {
           val b64 = msg.optString("data")
-          if (b64.isNotBlank()) playBase64Mp3(b64)
+          if (b64.isNotBlank()) {
+            val idx = msg.optInt("chunkIndex", 0)
+            val total = msg.optInt("totalChunks", 1)
+            enqueueAndPlayAudio(b64, idx, total)
+          }
+        }
+        "wake_state", "visual_step", "habit_nudge" -> {
+          val evType = msg.optString("type")
+          eventCallback?.invoke(evType, FlowVoiceAudioQueue.jsonToMap(msg))
         }
       }
     } catch (_: Throwable) {}
   }
 
-  private fun playBase64Mp3(b64: String) {
-    stopReplyPlayback()
+  private fun enqueueAndPlayAudio(b64: String, chunkIndex: Int, totalChunks: Int) {
+    if (!::audioQueue.isInitialized) audioQueue = FlowVoiceAudioQueue(cacheDir)
+    val shouldReplace = totalChunks <= 1 || chunkIndex == 0
+    if (shouldReplace) stopReplyPlayback(clearQueue = true)
+    val (_, chunk) = audioQueue.enqueue(b64, chunkIndex, totalChunks)
+    if (chunk == null) return
+    if (!isPlayingReply && mediaPlayer == null) {
+      playNextQueuedChunk()
+    }
+  }
+
+  private fun playNextQueuedChunk() {
+    if (!::audioQueue.isInitialized) return
+    val next = audioQueue.pollNext() ?: run {
+      if (isPlayingReply) {
+        isPlayingReply = false
+        eventCallback?.invoke("onPlaybackEnd", emptyMap<String, Any?>())
+      }
+      return
+    }
+    val emitStart = !isPlayingReply
     try {
-      val bytes = Base64.decode(b64, Base64.DEFAULT)
-      val tmp = File(cacheDir, "flowos-ws-reply.mp3")
-      tmp.writeBytes(bytes)
       mediaPlayer = MediaPlayer().apply {
-        setDataSource(tmp.absolutePath)
+        setDataSource(next.file.absolutePath)
         setOnPreparedListener { mp ->
           val dur = try { mp.duration } catch (_: Throwable) { 0 }
           isPlayingReply = true
           mp.start()
-          eventCallback?.invoke("onPlaybackStart", mapOf("durationMs" to dur))
+          if (emitStart) {
+            eventCallback?.invoke("onPlaybackStart", mapOf("durationMs" to dur, "chunkIndex" to next.index, "totalChunks" to next.total))
+          }
           attachVisualizer(mp.audioSessionId)
         }
-        setOnCompletionListener {
+        setOnCompletionListener { mp ->
           releaseVisualizer()
-          if (isPlayingReply) {
+          try { mp.release() } catch (_: Throwable) {}
+          mediaPlayer = null
+          if (audioQueue.hasPending()) {
+            playNextQueuedChunk()
+          } else if (isPlayingReply) {
             isPlayingReply = false
             eventCallback?.invoke("onPlaybackEnd", emptyMap<String, Any?>())
           }
         }
-        setOnErrorListener { _, _, _ ->
-          releaseVisualizer()
-          if (isPlayingReply) {
-            isPlayingReply = false
-            eventCallback?.invoke("onPlaybackEnd", emptyMap<String, Any?>())
-          }
+        setOnErrorListener { mp, _, _ ->
+          releaseVisualizer(); try { mp.release() } catch (_: Throwable) {}; mediaPlayer = null
+          if (audioQueue.hasPending()) playNextQueuedChunk()
+          else if (isPlayingReply) { isPlayingReply = false; eventCallback?.invoke("onPlaybackEnd", emptyMap<String, Any?>()) }
           true
         }
         prepareAsync()
       }
     } catch (_: Throwable) {
       releaseVisualizer()
-      isPlayingReply = false
-      eventCallback?.invoke("onPlaybackEnd", emptyMap<String, Any?>())
+      mediaPlayer = null
+      if (audioQueue.hasPending()) playNextQueuedChunk()
+      else {
+        isPlayingReply = false
+        eventCallback?.invoke("onPlaybackEnd", emptyMap<String, Any?>())
+      }
     }
   }
 
@@ -319,9 +359,10 @@ class FlowVoiceService : Service() {
     visualizer = null
   }
 
-  private fun stopReplyPlayback() {
+  private fun stopReplyPlayback(clearQueue: Boolean = true) {
     val wasPlaying = isPlayingReply
     isPlayingReply = false
+    if (clearQueue && ::audioQueue.isInitialized) audioQueue.clear()
     releaseVisualizer()
     try { mediaPlayer?.stop() } catch (_: Throwable) {}
     try { mediaPlayer?.release() } catch (_: Throwable) {}
@@ -366,7 +407,7 @@ class FlowVoiceService : Service() {
           val read = recorder.read(frame, 0, frame.size)
           if (read <= 0) continue
 
-          val rms = computeRms(frame, read)
+          val rms = FlowVoiceAudioQueue.computeRms(frame, read)
           val now = System.currentTimeMillis()
 
           if (isPlayingReply) {
@@ -397,7 +438,7 @@ class FlowVoiceService : Service() {
             val totalMs = now - speechStartMs
             if (silenceMs >= 550L || totalMs >= 8000L) {
               if (totalMs >= 400L) {
-                val wavBytes = wrapPcmAsWav(pcmBuffer.toByteArray(), sampleRate)
+                val wavBytes = FlowVoiceAudioQueue.wrapPcmAsWav(pcmBuffer.toByteArray(), sampleRate)
                 webSocket?.send(wavBytes.toByteString())
               }
               speechActive = false
@@ -413,37 +454,6 @@ class FlowVoiceService : Service() {
     }
   }
 
-  private fun computeRms(buffer: ByteArray, length: Int): Double {
-    var sum = 0.0
-    var count = 0
-    var i = 0
-    while (i + 1 < length) {
-      val sample = ((buffer[i + 1].toInt() shl 8) or (buffer[i].toInt() and 0xFF)).toShort()
-      sum += (sample * sample).toDouble()
-      count += 1
-      i += 2
-    }
-    return if (count > 0) sqrt(sum / count) else 0.0
-  }
-
-  private fun wrapPcmAsWav(pcm: ByteArray, sampleRate: Int): ByteArray {
-    val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-    header.put("RIFF".toByteArray())
-    header.putInt(36 + pcm.size)
-    header.put("WAVE".toByteArray())
-    header.put("fmt ".toByteArray())
-    header.putInt(16)
-    header.putShort(1) // PCM
-    header.putShort(1) // Mono
-    header.putInt(sampleRate)
-    header.putInt(sampleRate * 2)
-    header.putShort(2)
-    header.putShort(16)
-    header.put("data".toByteArray())
-    header.putInt(pcm.size)
-    return header.array() + pcm
-  }
-
   companion object {
     const val CHANNEL_ID = "flowos_voice_channel"
     const val NOTIF_ID = 9001
@@ -451,6 +461,8 @@ class FlowVoiceService : Service() {
     const val EXTRA_SERVER_URL = "serverUrl"
     const val EXTRA_TOKEN = "token"
     const val EXTRA_DURATION_MS = "sessionDurationMs"
+    const val EXTRA_SKIP_TTS = "skipTts"
+    const val EXTRA_TTS_LANG = "ttsLang"
     private const val SPEECH_RMS_THRESHOLD = 900.0
     private const val BARGE_IN_RMS = 1800.0
     private val SENSITIVE_ACTIONS = setOf("WHATSAPP_SEND", "WHATSAPP_MSG", "PLAYSTORE_INSTALL", "PLAY_STORE", "CALL_PHONE")

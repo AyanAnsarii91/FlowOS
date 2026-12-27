@@ -82,7 +82,7 @@ class FlowAccessibilityModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("FlowAccessibility")
 
-    Events("onPackageInstalled", "onPanicStop", "onWindowChanged")
+    Events("onPackageInstalled", "onPanicStop", "onWindowChanged", "onUserTouchOverride")
 
     OnCreate {
       appContext.reactContext?.applicationContext?.let { registerPackageListener(it) }
@@ -91,6 +91,9 @@ class FlowAccessibilityModule : Module() {
       }
       FlowAccessibilityWatcher.onWindowChanged = { payload ->
         try { sendEvent("onWindowChanged", payload) } catch (_: Throwable) {}
+      }
+      FlowAccessibilityWatcher.onUserTouchOverride = { payload ->
+        try { sendEvent("onUserTouchOverride", payload) } catch (_: Throwable) {}
       }
     }
 
@@ -145,10 +148,44 @@ class FlowAccessibilityModule : Module() {
     AsyncFunction("tapAt") { x: Double, y: Double ->
       try {
         val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
-        return@AsyncFunction service.tapAt(x.toFloat(), y.toFloat())
+        return@AsyncFunction service.tapAt(x.toFloat(), y.toFloat(), 100L)
       } catch (_: Throwable) {
         return@AsyncFunction false
       }
+    }
+
+    AsyncFunction("tapAtWithResult") { x: Double, y: Double, durationMs: Double?, promise: Promise ->
+      val service = FlowAccessibilityService.instance
+      if (service == null) {
+        promise.resolve(mapOf("ok" to false, "completed" to false, "cancelled" to false, "reason" to "accessibility_disabled"))
+        return@AsyncFunction null
+      }
+      service.tapAtWithResult(x.toFloat(), y.toFloat(), (durationMs ?: 100.0).toLong()) { res ->
+        promise.resolve(res)
+      }
+      null
+    }
+
+    AsyncFunction("getDisplayInsets") {
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("width" to 0, "height" to 0, "hasCutout" to false, "insets" to mapOf("top" to 0, "bottom" to 0, "left" to 0, "right" to 0))
+      return@AsyncFunction FlowAccessibilityHelpers.getDisplayMetricsAndCutout(context)
+    }
+
+    AsyncFunction("captureFrameAndTree") { maxNodes: Int?, quality: Int?, maxWidth: Int?, promise: Promise ->
+      val service = FlowAccessibilityService.instance
+      if (service == null) {
+        promise.resolve(mapOf("ok" to false, "base64" to "", "tree" to "[]", "reason" to "accessibility_disabled"))
+        return@AsyncFunction null
+      }
+      FlowAccessibilityHelpers.captureFrameAndTree(service, maxNodes ?: 120, quality ?: 50, maxWidth ?: 540) { res ->
+        promise.resolve(res)
+      }
+      null
+    }
+
+    AsyncFunction("pasteText") { text: String ->
+      val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
+      return@AsyncFunction FlowAccessibilityWatcher.typeWithClipboardFallback(service, text)
     }
 
     AsyncFunction("swipe") { x1: Double, y1: Double, x2: Double, y2: Double, durationMs: Double ->

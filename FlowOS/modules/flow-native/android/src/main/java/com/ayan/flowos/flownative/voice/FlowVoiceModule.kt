@@ -8,7 +8,7 @@ class FlowVoiceModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("FlowVoice")
 
-    Events("onTranscript", "onAction", "onBargeIn", "onServiceState", "onPlaybackStart", "onPlaybackEnd", "onPlaybackRms")
+    Events("onTranscript", "onAction", "onBargeIn", "onServiceState", "onPlaybackStart", "onPlaybackEnd", "onPlaybackRms", "wake_state", "visual_step", "habit_nudge")
 
     OnCreate {
       FlowVoiceService.eventCallback = { eventName, payload ->
@@ -31,6 +31,8 @@ class FlowVoiceModule : Module() {
           putExtra(FlowVoiceService.EXTRA_SERVER_URL, serverUrl)
           putExtra(FlowVoiceService.EXTRA_TOKEN, token)
           putExtra(FlowVoiceService.EXTRA_DURATION_MS, durationMs)
+          (config["skipTts"] as? Boolean)?.let { putExtra(FlowVoiceService.EXTRA_SKIP_TTS, it) }
+          (config["ttsLang"] as? String)?.takeIf { it.isNotBlank() }?.let { putExtra(FlowVoiceService.EXTRA_TTS_LANG, it) }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

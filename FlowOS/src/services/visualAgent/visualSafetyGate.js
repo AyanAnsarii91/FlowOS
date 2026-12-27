@@ -92,10 +92,10 @@ export const checkSensitiveScreen = ({
       isSettingsLockScreen = true;
       break;
     }
-    if (n.isEditable && (SENSITIVE_FIELD_RE.test(textBlob) || /password|pin|otp|cvv/i.test(String(n.viewIdResourceName || "")))) {
+    if (n.isPassword === true || (n.isEditable && (SENSITIVE_FIELD_RE.test(textBlob) || /password|pin|otp|cvv/i.test(String(n.viewIdResourceName || ""))))) {
       return {
         blocked: true,
-        reason: "sensitive_input_field",
+        reason: n.isPassword === true ? "password_field_flag" : "sensitive_input_field",
         userMessage: "Password, OTP, ya UPI PIN field dikh raha hai — security ke liye aap khud enter karein.",
       };
     }
@@ -127,7 +127,7 @@ export const redactSensitiveNodes = (nodes = []) =>
     if (!n) return n;
     const meta = `${n.contentDescription || ""} ${n.viewIdResourceName || ""}`;
     const text = String(n.text || "");
-    if (SENSITIVE_FIELD_RE.test(meta) || (n.isEditable && SENSITIVE_VALUE_RE.test(text))) {
+    if (n.isPassword === true || SENSITIVE_FIELD_RE.test(meta) || (n.isEditable && SENSITIVE_VALUE_RE.test(text))) {
       return { ...n, text: "[REDACTED]" };
     }
     return n;

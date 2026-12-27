@@ -139,5 +139,38 @@ class FlowUsageStatsModule : Module() {
         mapOf("ok" to false, "apps" to emptyList<Map<String, Any>>(), "reason" to (err.message ?: "recent_error"))
       }
     }
+
+    AsyncFunction("getRecentLaunchEvents") { hours: Int?, limit: Int? ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf("ok" to false, "events" to emptyList<Map<String, Any>>())
+      if (!hasAccess(context)) return@AsyncFunction mapOf("ok" to false, "needsPermission" to "USAGE_STATS", "events" to emptyList<Map<String, Any>>())
+      return@AsyncFunction try {
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val end = System.currentTimeMillis()
+        val safeHours = (hours ?: 24).coerceIn(1, 168)
+        val safeLimit = (limit ?: 100).coerceIn(1, 300)
+        val start = end - safeHours * 3600L * 1000L
+        val ue = usm.queryEvents(start, end)
+        val event = android.app.usage.UsageEvents.Event()
+        val raw = mutableListOf<Map<String, Any>>()
+        while (ue.hasNextEvent()) {
+          ue.getNextEvent(event)
+          val et = event.eventType
+          val isResume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            et == android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED
+          } else {
+            @Suppress("DEPRECATION")
+            et == android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND
+          }
+          if (!isResume) continue
+          val pkg = event.packageName.orEmpty()
+          if (pkg.isEmpty() || pkg == context.packageName) continue
+          raw.add(mapOf("packageName" to pkg, "timestamp" to event.timeStamp))
+        }
+        val tail = if (raw.size > safeLimit) raw.takeLast(safeLimit) else raw
+        mapOf("ok" to true, "events" to tail.reversed(), "count" to tail.size)
+      } catch (err: Throwable) {
+        mapOf("ok" to false, "events" to emptyList<Map<String, Any>>(), "reason" to (err.message ?: "events_error"))
+      }
+    }
   }
 }

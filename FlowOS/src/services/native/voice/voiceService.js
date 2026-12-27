@@ -13,10 +13,13 @@ const NativeTtsFallback =
 export const isNativeVoiceAvailable = () =>
   Boolean(NativeVoice?.startVoiceService);
 
-export const startVoiceService = async ({ serverUrl, token = "", sessionDurationMs = 30 * 60 * 1000 }) => {
+export const startVoiceService = async ({ serverUrl, token = "", sessionDurationMs = 30 * 60 * 1000, skipTts, ttsLang }) => {
   if (!NativeVoice?.startVoiceService) return false;
   try {
-    return Boolean(await NativeVoice.startVoiceService({ serverUrl, token, sessionDurationMs }));
+    const cfg = { serverUrl, token, sessionDurationMs };
+    if (typeof skipTts === "boolean") cfg.skipTts = skipTts;
+    if (ttsLang) cfg.ttsLang = String(ttsLang);
+    return Boolean(await NativeVoice.startVoiceService(cfg));
   } catch (err) {
     console.warn("[FlowVoice] start failed:", err?.message || String(err));
     return false;

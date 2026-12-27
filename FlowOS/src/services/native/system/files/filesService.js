@@ -124,3 +124,34 @@ export const saveFileUriToDownloads = (opts = {}) =>
   MediaStoreNative?.saveFileUriToDownloads
     ? safeCall(() => MediaStoreNative.saveFileUriToDownloads(opts), { ok: false, reason: "error" })
     : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+// --- Phase 2 Native Helpers (feature-detected for older dev builds) ---
+export const hasAllFilesAccess = () =>
+  FileManagerNative?.hasAllFilesAccess
+    ? safeCall(() => FileManagerNative.hasAllFilesAccess(), false)
+    : hasStoragePermission().then((r) => Boolean(r?.granted));
+
+export const computePartialHash = (path = "", chunkBytes = 65536) =>
+  FileManagerNative?.computePartialHash
+    ? safeCall(() => FileManagerNative.computePartialHash(String(path), Number(chunkBytes) || 65536), { ok: false, hash: "", reason: "error" })
+    : Promise.resolve({ ok: false, hash: "", reason: "native_unavailable" });
+
+export const getThumbnailBase64 = (uri = "", { maxPx = 288, quality = 50 } = {}) =>
+  MediaStoreNative?.getThumbnailBase64
+    ? safeCall(() => MediaStoreNative.getThumbnailBase64(String(uri), Number(maxPx), Number(quality)), { ok: false, reason: "error" })
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+export const requestMediaTrash = (uris = []) =>
+  MediaStoreNative?.requestMediaTrash
+    ? safeCall(() => MediaStoreNative.requestMediaTrash(Array.isArray(uris) ? uris.map(String) : []), { ok: false, reason: "error" })
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+export const requestMediaDelete = (uris = []) =>
+  MediaStoreNative?.requestMediaDelete
+    ? safeCall(() => MediaStoreNative.requestMediaDelete(Array.isArray(uris) ? uris.map(String) : []), { ok: false, reason: "error" })
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });
+
+export const requestMediaWrite = (uris = []) =>
+  MediaStoreNative?.requestMediaWrite
+    ? safeCall(() => MediaStoreNative.requestMediaWrite(Array.isArray(uris) ? uris.map(String) : []), { ok: false, reason: "error" })
+    : Promise.resolve({ ok: false, reason: "native_unavailable" });

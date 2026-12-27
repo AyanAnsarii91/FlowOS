@@ -45,3 +45,8 @@ export const getRecentApps = (limit = 10) =>
   UsageStatsNative?.getRecentApps
     ? safeCall(() => UsageStatsNative.getRecentApps(Number(limit) || 10), { ok: false, apps: [] })
     : Promise.resolve({ ok: false, apps: [], reason: "native_unavailable" });
+
+export const getRecentLaunchEvents = (hours = 24, limit = 100) =>
+  UsageStatsNative?.getRecentLaunchEvents
+    ? safeCall(() => UsageStatsNative.getRecentLaunchEvents(Number(hours) || 24, Number(limit) || 100), { ok: false, events: [] })
+    : Promise.resolve({ ok: false, events: [], reason: "native_unavailable" });

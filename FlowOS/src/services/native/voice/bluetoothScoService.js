@@ -51,3 +51,25 @@ export const stopBluetoothSco = async () => {
     console.warn("[BluetoothSco] stop failed:", err?.message || String(err));
   }
 };
+
+/** Accurate Android 12-14+ BT headset check (guarded for older dev builds). */
+export const isBluetoothHeadsetConnected = async () => {
+  if (!NativeBluetoothSco?.isBluetoothHeadsetConnected) return false;
+  try {
+    return Boolean(await NativeBluetoothSco.isBluetoothHeadsetConnected());
+  } catch {
+    return false;
+  }
+};
+
+/** Detailed BT routing diagnostics (deviceName, commActive, scoOn, hasPermission). */
+export const getBluetoothAudioStatus = async () => {
+  if (!NativeBluetoothSco?.getBluetoothAudioStatus) {
+    return { connected: false, reason: "native_unavailable" };
+  }
+  try {
+    return await NativeBluetoothSco.getBluetoothAudioStatus();
+  } catch (err) {
+    return { connected: false, reason: err?.message || "status_error" };
+  }
+};

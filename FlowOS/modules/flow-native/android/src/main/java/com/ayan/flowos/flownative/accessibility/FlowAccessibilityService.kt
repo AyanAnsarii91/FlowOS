@@ -1,4 +1,5 @@
 package com.ayan.flowos.flownative.accessibility
+
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
@@ -13,9 +14,21 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import org.json.JSONArray
-import org.json.JSONObject
 
 class FlowAccessibilityService : AccessibilityService() {
+  @Volatile var isAutomationGestureActive: Boolean = false
+  @Volatile var lastAutomatedGestureAtMs: Long = 0L
+
+  fun markAutomatedGestureStart() {
+    isAutomationGestureActive = true
+    lastAutomatedGestureAtMs = System.currentTimeMillis()
+  }
+
+  fun markAutomatedGestureEnd() {
+    lastAutomatedGestureAtMs = System.currentTimeMillis()
+    isAutomationGestureActive = false
+  }
+
   override fun onServiceConnected() {
     super.onServiceConnected()
     instance = this
@@ -23,6 +36,7 @@ class FlowAccessibilityService : AccessibilityService() {
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     FlowAccessibilityWatcher.handleWindowEvent(this, event)
+    FlowAccessibilityWatcher.handleTouchOverride(this, event)
   }
 
   override fun onKeyEvent(event: KeyEvent?): Boolean =
@@ -40,20 +54,12 @@ class FlowAccessibilityService : AccessibilityService() {
     super.onDestroy()
   }
 
-  private fun safeRecycle(node: AccessibilityNodeInfo?) {
-    if (node == null) return
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-      @Suppress("DEPRECATION")
-      try { node.recycle() } catch (_: Throwable) {}
-    }
-  }
-
   fun getScreenTreeJson(maxNodes: Int = 120): String {
     val arr = JSONArray()
     try {
       val root = try { rootInActiveWindow } catch (_: Throwable) { null }
       if (root != null) {
-        try { collectNodes(root, arr, maxNodes) } finally { safeRecycle(root) }
+        try { FlowAccessibilityHelpers.collectNodes(root, arr, maxNodes) } finally { FlowAccessibilityHelpers.safeRecycle(root) }
       }
       if (arr.length() == 0) {
         val winList = try { windows?.sortedByDescending { it.layer } } catch (_: Throwable) { null }
@@ -61,8 +67,8 @@ class FlowAccessibilityService : AccessibilityService() {
           if (win == null || win.type == AccessibilityWindowInfo.TYPE_SYSTEM) continue
           val winRoot = try { win.root } catch (_: Throwable) { null } ?: continue
           val pkg = winRoot.packageName?.toString().orEmpty()
-          if (pkg == "com.android.systemui") { safeRecycle(winRoot); continue }
-          try { collectNodes(winRoot, arr, maxNodes) } finally { safeRecycle(winRoot) }
+          if (pkg == "com.android.systemui") { FlowAccessibilityHelpers.safeRecycle(winRoot); continue }
+          try { FlowAccessibilityHelpers.collectNodes(winRoot, arr, maxNodes) } finally { FlowAccessibilityHelpers.safeRecycle(winRoot) }
           if (arr.length() > 0) break
         }
       }
@@ -72,65 +78,26 @@ class FlowAccessibilityService : AccessibilityService() {
     }
   }
 
-  private fun collectNodes(node: AccessibilityNodeInfo?, out: JSONArray, maxNodes: Int) {
-    if (node == null || out.length() >= maxNodes) return
-
-    val visible = node.isVisibleToUser
-    val text = node.text?.toString()?.trim().orEmpty()
-    val desc = node.contentDescription?.toString()?.trim().orEmpty()
-    val editable = node.isEditable
-    val clickable = node.isClickable
-    val scrollable = node.isScrollable
-
-    // Only emit visible, non-zero-area meaningful nodes so complex apps don't exhaust maxNodes
-    if (visible && (text.isNotEmpty() || desc.isNotEmpty() || editable || clickable || scrollable)) {
-      val rect = Rect()
-      node.getBoundsInScreen(rect)
-      val width = rect.right - rect.left
-      val height = rect.bottom - rect.top
-      if (width > 0 && height > 0) {
-        val obj = JSONObject()
-          .put("text", text)
-          .put("contentDescription", desc)
-          .put("viewIdResourceName", node.viewIdResourceName.orEmpty())
-          .put("packageName", node.packageName?.toString().orEmpty())
-          .put("className", node.className?.toString().orEmpty())
-          .put("isVisibleToUser", visible)
-          .put("isEditable", editable)
-          .put("isClickable", clickable)
-          .put("isScrollable", scrollable)
-          .put("isEnabled", node.isEnabled)
-          .put("isChecked", node.isChecked)
-          .put("cx", (rect.left + rect.right) / 2)
-          .put("cy", (rect.top + rect.bottom) / 2)
-          .put(
-            "bounds",
-            JSONObject()
-              .put("left", rect.left)
-              .put("top", rect.top)
-              .put("right", rect.right)
-              .put("bottom", rect.bottom)
-          )
-        out.put(obj)
-      }
-    }
-
-    for (i in 0 until node.childCount) {
-      if (out.length() >= maxNodes) break
-      val child = node.getChild(i) ?: continue
-      try {
-        collectNodes(child, out, maxNodes)
-      } finally {
-        safeRecycle(child)
-      }
-    }
+  fun tapAt(x: Float, y: Float, durationMs: Long = 100L): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+    val safeDur = durationMs.coerceIn(40L, 400L)
+    val path = Path().apply { moveTo(x, y) }
+    val stroke = GestureDescription.StrokeDescription(path, 0L, safeDur)
+    markAutomatedGestureStart()
+    val accepted = dispatchGesture(
+      GestureDescription.Builder().addStroke(stroke).build(),
+      object : GestureResultCallback() {
+        override fun onCompleted(gestureDescription: GestureDescription?) { markAutomatedGestureEnd() }
+        override fun onCancelled(gestureDescription: GestureDescription?) { markAutomatedGestureEnd() }
+      },
+      null
+    )
+    if (!accepted) markAutomatedGestureEnd()
+    return accepted
   }
 
-  fun tapAt(x: Float, y: Float): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-    val path = Path().apply { moveTo(x, y) }
-    val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
-    return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+  fun tapAtWithResult(x: Float, y: Float, durationMs: Long = 100L, callback: (Map<String, Any?>) -> Unit) {
+    FlowAccessibilityHelpers.dispatchTapWithResult(this, x, y, durationMs, callback)
   }
 
   fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 280L): Boolean {
@@ -141,17 +108,30 @@ class FlowAccessibilityService : AccessibilityService() {
       lineTo(x2, y2)
     }
     val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
-    return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    markAutomatedGestureStart()
+    val accepted = dispatchGesture(
+      GestureDescription.Builder().addStroke(stroke).build(),
+      object : GestureResultCallback() {
+        override fun onCompleted(gestureDescription: GestureDescription?) { markAutomatedGestureEnd() }
+        override fun onCancelled(gestureDescription: GestureDescription?) { markAutomatedGestureEnd() }
+      },
+      null
+    )
+    if (!accepted) markAutomatedGestureEnd()
+    return accepted
   }
 
   fun performScroll(direction: String): Boolean {
     val dir = direction.trim().lowercase()
     val root = rootInActiveWindow
     if (root != null && (dir == "down" || dir == "up")) {
-      val scrollNode = findScrollableNode(root)
+      val scrollNode = FlowAccessibilityHelpers.findScrollableNode(root)
       if (scrollNode != null) {
         val action = if (dir == "down") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        if (scrollNode.performAction(action)) return true
+        markAutomatedGestureStart()
+        val ok = scrollNode.performAction(action)
+        markAutomatedGestureEnd()
+        if (ok) return true
       }
     }
 
@@ -166,41 +146,24 @@ class FlowAccessibilityService : AccessibilityService() {
     }
   }
 
-  private fun findScrollableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-    if (node == null) return null
-    if (node.isScrollable) return node
-    for (i in 0 until node.childCount) {
-      val found = findScrollableNode(node.getChild(i))
-      if (found != null) return found
-    }
-    return null
-  }
-
   fun clickNodeByLabels(labels: List<String>, skipEditable: Boolean = false): Boolean {
     val root = rootInActiveWindow ?: return false
     val targets = labels.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
     if (targets.isEmpty()) return false
     val matched = findMatchingNode(root, targets, skipEditable) ?: return false
-    return clickNodeOrParent(matched)
+    markAutomatedGestureStart()
+    return try { FlowAccessibilityHelpers.clickNodeOrParent(matched) } finally { markAutomatedGestureEnd() }
   }
 
-  private fun findMatchingNode(
-    node: AccessibilityNodeInfo?,
-    targets: List<String>,
-    skipEditable: Boolean
-  ): AccessibilityNodeInfo? {
+  private fun findMatchingNode(node: AccessibilityNodeInfo?, targets: List<String>, skipEditable: Boolean): AccessibilityNodeInfo? {
     if (node == null) return null
     val cls = node.className?.toString()?.lowercase().orEmpty()
     val isEditNode = node.isEditable || cls.contains("edittext")
-
     if (!(skipEditable && isEditNode)) {
       val nodeText = node.text?.toString()?.trim()?.lowercase().orEmpty()
       val nodeDesc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
-      if (targets.any { t -> nodeText == t || nodeDesc == t || nodeText.contains(t) || nodeDesc.contains(t) }) {
-        return node
-      }
+      if (targets.any { t -> nodeText == t || nodeDesc == t || nodeText.contains(t) || nodeDesc.contains(t) }) return node
     }
-
     for (i in 0 until node.childCount) {
       val found = findMatchingNode(node.getChild(i), targets, skipEditable)
       if (found != null) return found
@@ -208,60 +171,18 @@ class FlowAccessibilityService : AccessibilityService() {
     return null
   }
 
-  private fun clickNodeOrParent(node: AccessibilityNodeInfo): Boolean {
-    var current: AccessibilityNodeInfo? = node
-    var depth = 0
-    val toRecycle = mutableListOf<AccessibilityNodeInfo>()
-    try {
-      while (current != null && depth < 5) {
-        if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-          return true
-        }
-        val parent = current.parent
-        if (parent != null) toRecycle.add(parent)
-        current = parent
-        depth += 1
-      }
-      return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-    } finally {
-      toRecycle.forEach { safeRecycle(it) }
-    }
-  }
-
-  private fun longClickNodeOrParent(node: AccessibilityNodeInfo): Boolean {
-    var current: AccessibilityNodeInfo? = node
-    var depth = 0
-    val toRecycle = mutableListOf<AccessibilityNodeInfo>()
-    try {
-      while (current != null && depth < 5) {
-        if (current.isLongClickable && current.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
-          return true
-        }
-        val parent = current.parent
-        if (parent != null) toRecycle.add(parent)
-        current = parent
-        depth += 1
-      }
-      return node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
-    } finally {
-      toRecycle.forEach { safeRecycle(it) }
-    }
-  }
-
   private fun findNodeByViewId(node: AccessibilityNodeInfo?, viewId: String): AccessibilityNodeInfo? {
     if (node == null) return null
     val id = node.viewIdResourceName.orEmpty()
-    if (id.equals(viewId, ignoreCase = true) || id.endsWith(":id/$viewId", ignoreCase = true)) {
-      return node
-    }
+    if (id.equals(viewId, ignoreCase = true) || id.endsWith(":id/$viewId", ignoreCase = true)) return node
     for (i in 0 until node.childCount) {
       val child = node.getChild(i) ?: continue
       val found = findNodeByViewId(child, viewId)
       if (found != null) {
-        if (found !== child) safeRecycle(child)
+        if (found !== child) FlowAccessibilityHelpers.safeRecycle(child)
         return found
       }
-      safeRecycle(child)
+      FlowAccessibilityHelpers.safeRecycle(child)
     }
     return null
   }
@@ -271,11 +192,13 @@ class FlowAccessibilityService : AccessibilityService() {
     if (clean.isEmpty()) return false
     val root = rootInActiveWindow ?: return false
     val matched = findNodeByViewId(root, clean)
+    markAutomatedGestureStart()
     return try {
-      if (matched != null) clickNodeOrParent(matched) else false
+      if (matched != null) FlowAccessibilityHelpers.clickNodeOrParent(matched) else false
     } finally {
-      if (matched !== root) safeRecycle(matched)
-      safeRecycle(root)
+      markAutomatedGestureEnd()
+      if (matched !== root) FlowAccessibilityHelpers.safeRecycle(matched)
+      FlowAccessibilityHelpers.safeRecycle(root)
     }
   }
 
@@ -283,69 +206,57 @@ class FlowAccessibilityService : AccessibilityService() {
     val clean = query.trim()
     if (clean.isEmpty()) return false
     val root = rootInActiveWindow ?: return false
-    val matched = if (isViewId) {
-      findNodeByViewId(root, clean)
-    } else {
-      findMatchingNode(root, listOf(clean.lowercase()), skipEditable = false)
-    }
+    val matched = if (isViewId) findNodeByViewId(root, clean) else findMatchingNode(root, listOf(clean.lowercase()), skipEditable = false)
+    markAutomatedGestureStart()
     return try {
-      if (matched != null) longClickNodeOrParent(matched) else false
+      if (matched != null) FlowAccessibilityHelpers.longClickNodeOrParent(matched) else false
     } finally {
-      if (matched !== root) safeRecycle(matched)
-      safeRecycle(root)
+      markAutomatedGestureEnd()
+      if (matched !== root) FlowAccessibilityHelpers.safeRecycle(matched)
+      FlowAccessibilityHelpers.safeRecycle(root)
     }
   }
 
-  fun typeTextIntoFocusedOrEditable(text: String): Boolean {
-    return typeTextIntoTarget(text, null, false)
-  }
+  fun typeTextIntoFocusedOrEditable(text: String): Boolean = typeTextIntoTarget(text, null, false)
 
   fun typeTextIntoTarget(text: String, target: String? = null, byViewId: Boolean = false): Boolean {
     val root = rootInActiveWindow ?: return false
     val cleanTarget = target?.trim().orEmpty()
     val node = if (cleanTarget.isNotEmpty()) {
-      if (byViewId) findNodeByViewId(root, cleanTarget)
-      else findEditableByQuery(root, cleanTarget.lowercase())
+      if (byViewId) findNodeByViewId(root, cleanTarget) else findEditableByQuery(root, cleanTarget.lowercase())
     } else {
       root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditable(root)
     }
+    markAutomatedGestureStart()
     return try {
       if (node == null) return false
       node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-      val args = Bundle().apply {
-        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-      }
+      val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
       node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     } finally {
-      if (node !== root) safeRecycle(node)
-      safeRecycle(root)
+      markAutomatedGestureEnd()
+      if (node !== root) FlowAccessibilityHelpers.safeRecycle(node)
+      FlowAccessibilityHelpers.safeRecycle(root)
     }
   }
 
   private fun findEditableByQuery(node: AccessibilityNodeInfo?, query: String): AccessibilityNodeInfo? {
     if (node == null) return null
     val cls = node.className?.toString()?.lowercase().orEmpty()
-    val isEditNode = node.isEditable || cls.contains("edittext")
-    if (isEditNode) {
+    if (node.isEditable || cls.contains("edittext")) {
       val text = node.text?.toString()?.lowercase().orEmpty()
       val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
-      val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        node.hintText?.toString()?.lowercase().orEmpty()
-      } else {
-        ""
-      }
-      if (text.contains(query) || desc.contains(query) || hint.contains(query)) {
-        return node
-      }
+      val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString()?.lowercase().orEmpty() else ""
+      if (text.contains(query) || desc.contains(query) || hint.contains(query)) return node
     }
     for (i in 0 until node.childCount) {
       val child = node.getChild(i) ?: continue
       val found = findEditableByQuery(child, query)
       if (found != null) {
-        if (found !== child) safeRecycle(child)
+        if (found !== child) FlowAccessibilityHelpers.safeRecycle(child)
         return found
       }
-      safeRecycle(child)
+      FlowAccessibilityHelpers.safeRecycle(child)
     }
     return null
   }
@@ -370,13 +281,7 @@ class FlowAccessibilityService : AccessibilityService() {
       "QUICK_SETTINGS" -> GLOBAL_ACTION_QUICK_SETTINGS
       "POWER_DIALOG" -> GLOBAL_ACTION_POWER_DIALOG
       "LOCK_SCREEN" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_LOCK_SCREEN else return false
-      "SCREENSHOT", "TAKE_SCREENSHOT" -> {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-          AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT
-        } else {
-          return false
-        }
-      }
+      "SCREENSHOT", "TAKE_SCREENSHOT" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_TAKE_SCREENSHOT else return false
       else -> return false
     }
     return performGlobalAction(code)
@@ -389,10 +294,6 @@ class FlowAccessibilityService : AccessibilityService() {
     return true
   }
 
-  /**
-   * Native Handler-based delayed smart tapper (independent of JS timers).
-   * Checks package guard, skips banners/ads/FlowOS UI, clicks real matching node.
-   */
   fun performDelayedSmartTap(
     targetPackage: String,
     queryKeywords: List<String>,
@@ -413,7 +314,6 @@ class FlowAccessibilityService : AccessibilityService() {
         attempt += 1
         val root = rootInActiveWindow
         val currentPkg = root?.packageName?.toString().orEmpty()
-
         if (root != null && currentPkg == targetPackage) {
           val match = findSmartNode(root, normQuery, normSkip)
           if (match != null) {
@@ -422,53 +322,39 @@ class FlowAccessibilityService : AccessibilityService() {
             val cx = (rect.left + rect.right) / 2
             val cy = (rect.top + rect.bottom) / 2
             val label = (match.text?.toString() ?: match.contentDescription?.toString() ?: "").trim().take(60)
-            val clicked = clickNodeOrParent(match) || tapAt(cx.toFloat(), cy.toFloat())
+            markAutomatedGestureStart()
+            val clicked = try {
+              FlowAccessibilityHelpers.clickNodeOrParent(match) || tapAt(cx.toFloat(), cy.toFloat())
+            } finally {
+              markAutomatedGestureEnd()
+            }
             if (clicked) {
               callback(mapOf("ok" to true, "label" to label, "x" to cx, "y" to cy, "attempt" to attempt))
               return
             }
           }
         }
-
-        if (attempt < safeAttempts) {
-          handler.postDelayed(this, intervalMs.coerceAtLeast(200L))
-        } else {
-          val reason = if (currentPkg != targetPackage) "target_package_not_foreground:$currentPkg" else "no_matching_node"
-          callback(mapOf("ok" to false, "reason" to reason, "attempt" to attempt))
-        }
+        if (attempt < safeAttempts) handler.postDelayed(this, intervalMs.coerceAtLeast(200L))
+        else callback(mapOf("ok" to false, "reason" to (if (currentPkg != targetPackage) "target_package_not_foreground:$currentPkg" else "no_matching_node"), "attempt" to attempt))
       }
     }
-
     handler.postDelayed(pollRunnable, initialDelayMs.coerceAtLeast(0L))
   }
 
-  private fun findSmartNode(
-    node: AccessibilityNodeInfo?,
-    queryKeywords: List<String>,
-    skipKeywords: List<String>
-  ): AccessibilityNodeInfo? {
+  private fun findSmartNode(node: AccessibilityNodeInfo?, queryKeywords: List<String>, skipKeywords: List<String>): AccessibilityNodeInfo? {
     if (node == null) return null
     val cls = node.className?.toString()?.lowercase().orEmpty()
-    val isEditNode = node.isEditable || cls.contains("edittext")
     val rawText = node.text?.toString()?.trim().orEmpty()
     val rawDesc = node.contentDescription?.toString()?.trim().orEmpty()
     val combined = "$rawText $rawDesc".trim().lowercase()
-
-    val isSkipped = skipKeywords.any { kw ->
-      if (kw == "ad") Regex("\\bad\\b").containsMatchIn(combined) else combined.contains(kw)
-    }
-
-    if (!isEditNode && node.isClickable && !isSkipped && combined.isNotEmpty()) {
+    val isSkipped = skipKeywords.any { kw -> if (kw == "ad") Regex("\\bad\\b").containsMatchIn(combined) else combined.contains(kw) }
+    if (!(node.isEditable || cls.contains("edittext")) && node.isClickable && !isSkipped && combined.isNotEmpty()) {
       val rect = Rect()
       node.getBoundsInScreen(rect)
-      val height = rect.bottom - rect.top
-      val matchesQuery = queryKeywords.any { kw -> combined.contains(kw) }
-      val longEnough = rawText.length > 18 || rawDesc.length > 18
-      if (rect.top > 350 && height > 120 && (matchesQuery || longEnough)) {
+      if (rect.top > 350 && (rect.bottom - rect.top) > 120 && (queryKeywords.any { combined.contains(it) } || rawText.length > 18 || rawDesc.length > 18)) {
         return node
       }
     }
-
     for (i in 0 until node.childCount) {
       val found = findSmartNode(node.getChild(i), queryKeywords, skipKeywords)
       if (found != null) return found
