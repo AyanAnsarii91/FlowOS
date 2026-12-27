@@ -5,6 +5,7 @@ import { sendControlFrame, stopNativeSpeech } from "../../services/native/voice/
 import { speakReply } from "../../services/audio/speechService";
 import { sanitizeSpokenNarration, shouldSuppressDuplicateNarration } from "../../services/visualAgent/visualVoiceBridge";
 import { getLocalSherpaVoiceReadiness, speakWithLocalSherpa, stopLocalSherpa } from "../../services/offline/hybrid/hybridSherpaSpeaker";
+import { getCompanionProfileSync } from "../../services/personalization/companionProfileStore";
 
 export const getHybridVoiceFlags = async () => {
   if (useSessionStore.getState().voiceOutputMode !== "local_sherpa") {
@@ -20,8 +21,10 @@ export const getHybridVoiceFlags = async () => {
 
 export const pushHybridWakeConfig = async () => {
   const { skipTts, replyLangOverride } = await getHybridVoiceFlags();
-  sendControlFrame({ type: "wake_config", skipTts, replyLangOverride }).catch(() => {});
-  return { skipTts, replyLangOverride };
+  const p = getCompanionProfileSync();
+  const companionPrefs = { defaultDepth: p.defaultDepth, tone: p.tone, languageStyle: p.languageStyle };
+  sendControlFrame({ type: "wake_config", skipTts, replyLangOverride, companionPrefs }).catch(() => {});
+  return { skipTts, replyLangOverride, companionPrefs };
 };
 
 export const playWithHybridSherpa = async (text, { onPostDone = null } = {}) => {

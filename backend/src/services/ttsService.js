@@ -96,10 +96,11 @@ const runTtsAttempt = async (cleaned, voice) => {
         };
     })();
 
+    const timeoutMs = Math.max(TTS_TIMEOUT_MS, Math.min(25000, Math.round(cleaned.length * 14)));
     const timeout = new Promise((_, reject) => {
         timeoutId = setTimeout(
-            () => reject(new Error(`TTS timed out after ${TTS_TIMEOUT_MS}ms`)),
-            TTS_TIMEOUT_MS
+            () => reject(new Error(`TTS timed out after ${timeoutMs}ms`)),
+            timeoutMs
         );
     });
 

@@ -9,7 +9,7 @@ import { createStepTimer } from "../utils/stepTimer.js";
 import { clearAmbientForUser, flushAmbientBatchForUser } from "./ambientSyncHelper.js";
 import { generateSessionGreeting, respondFromAudio } from "./geminiService.js";
 import { synthesizeSpeechWithMeta } from "./ttsService.js";
-import { splitSpeechChunks } from "./companion/responsePolicy.js";
+import { classifyResponseDepth, splitSpeechChunks } from "./companion/responsePolicy.js";
 
 const DEV_USER_ID = "dev-user-01";
 const WS_PATH = "/ws/live-voice";
@@ -145,6 +145,7 @@ export const attachLiveVoiceWs = (server) => {
             language: "en",
             skipTts: false,
             replyLangOverride: null,
+            companionPrefs: null,
         };
         const ambientBatch = [];
         let wsClosed = false;
@@ -262,6 +263,7 @@ export const attachLiveVoiceWs = (server) => {
                             language: msg.language === "hi" ? "hi" : (msg.language === "en" ? "en" : wakeConfig.language),
                             skipTts: msg.skipTts !== undefined ? Boolean(msg.skipTts) : wakeConfig.skipTts,
                             replyLangOverride: msg.replyLangOverride === "en" ? "en" : (msg.replyLangOverride === null ? null : wakeConfig.replyLangOverride),
+                            companionPrefs: msg.companionPrefs && typeof msg.companionPrefs === "object" ? msg.companionPrefs : wakeConfig.companionPrefs,
                         };
                         if (resolveFirstConfig) { resolveFirstConfig(); resolveFirstConfig = null; }
                     } else if (msg?.type === "context") {
@@ -348,7 +350,8 @@ export const attachLiveVoiceWs = (server) => {
                     activePending,
                     activeContext && Date.now() - activeContext.ts < 120000 ? activeContext : null,
                     recentTurns,
-                    wakeConfig.replyLangOverride
+                    wakeConfig.replyLangOverride,
+                    wakeConfig.companionPrefs
                 );
                 if (isStale() || !shot.transcript || shot.intent === "noise") return;
 
@@ -444,17 +447,18 @@ export const attachLiveVoiceWs = (server) => {
                     ...(wakeConfig.skipTts ? { ttsSkipped: true } : {}),
                 });
                 const ttsStep = turnTimer.mark();
+                const depthInfo = classifyResponseDepth({ text: shot.transcript, hasAction: Boolean(action?.type), defaultDepth: wakeConfig.companionPrefs?.defaultDepth });
+                const replyWords = String(shot.reply || "").split(/\s+/).filter(Boolean).length;
+                const chunkCount = wakeConfig.skipTts ? splitSpeechChunks(shot.reply).length : 1;
                 let ttsMs = 0;
+                // FlowVoiceService.kt calls stopReplyPlayback() per "audio" frame — send ONE full MP3 in cloud_neural so essays never self-cut!
                 if (!skipPreTts && shot.reply) {
-                    const chunks = splitSpeechChunks(shot.reply);
-                    for (let ci = 0; ci < chunks.length; ci += 1) {
-                        if (isStale()) return;
-                        const cRes = await synthesizeSpeechWithMeta(chunks[ci], undefined, { action: action?.type });
-                        if (isStale()) return;
-                        if (cRes?.audioBase64) safeSend(ws, { type: "audio", data: cRes.audioBase64, lipSync: cRes.lipSync || null, chunkIndex: ci, totalChunks: chunks.length });
-                        if (ci === 0) ttsMs = turnTimer.mark().dt;
-                    }
+                    const cRes = await synthesizeSpeechWithMeta(shot.reply, undefined, { action: action?.type });
+                    if (isStale()) return;
+                    if (cRes?.audioBase64) safeSend(ws, { type: "audio", data: cRes.audioBase64, lipSync: cRes.lipSync || null });
+                    ttsMs = turnTimer.mark().dt;
                 }
+                console.log(`[ws:reply] depth=${depthInfo.mode} target_words=${depthInfo.targetWords ?? "auto"} reply_words=${replyWords} chunks=${chunkCount} tts_skipped=${Boolean(wakeConfig.skipTts)}`);
                 const sendMs = turnTimer.mark().dt;
                 lastReplyAt = Date.now();
                 console.log(`[ws:timing] turn=#${requestId} reqId=${requestId} bytes=${buffer.length} frame_gap_ms=${frameGapMs} auth_ctx_ms=${authCtxMs} db_ms=${dbMs} gemini_ms=${shot.geminiMs} tts_ms=${ttsMs}${wakeConfig.skipTts ? " tts_skipped=true" : ""} send_ms=${sendMs} dt=${sendMs}ms total=${turnTimer.elapsed()}ms action=${action?.type || "none"}`);

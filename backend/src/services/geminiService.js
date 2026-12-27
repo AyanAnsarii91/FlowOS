@@ -1,6 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { runWithHedgedChain } from "./hedgedRunner.js";
-import { classifyResponseDepth } from "./companion/responsePolicy.js";
+import { buildAudioShotDepthRule, classifyResponseDepth } from "./companion/responsePolicy.js";
 import {
     TEXT_MODEL_FALLBACKS,
     TEXT_MODEL_PRIMARY,
@@ -33,7 +33,7 @@ const SYSTEM_INSTRUCTION = [
     "- Match the user's CURRENT turn language using ROMAN/LATIN script only (English→crisp English; Hindi/Hinglish→natural Roman Hinglish like 'Main WhatsApp khol raha hoon'). NEVER output Devanagari script so fast en-IN-NeerjaNeural TTS stays active.",
     "- Transliterate ALL contactName values to clean Roman/English script (e.g., 'प्रीतम चौहान' -> 'Pritam Chauhan'). A fresh corrected contact name in the latest utterance ALWAYS overrides stale pendingAction.contact.",
     "- Plain spoken text only: never use markdown, bullets, asterisks, or emojis.",
-    "- Strict brevity: maximum 18–22 words (1 short, crisp, natural sentence).",
+    "- Adaptive length: follow the turn's depth instruction (short for actions, full natural length for essays, stories, explanations, or explicit word counts).",
     "Behavioral rules:",
     "1. Do NOT repeat saved reminders/plans on casual greetings or unrelated questions. ONLY cite a memory when asked about plans/schedule/personal info OR on a real time conflict.",
     '2. Proactive check-ins: NEVER give random trivia/geography facts. Never repeat time, temperature, or recent topics.',
@@ -224,7 +224,8 @@ export const respondFromAudio = async (
     pendingAction = null,
     activeContext = null,
     recentTurns = [],
-    replyLangOverride = null
+    replyLangOverride = null,
+    companionPrefs = null
 ) => {
     if (!buffer || buffer.length === 0) {
         return { transcript: "", intent: "noise", important_memory: null, reply: "", action: null, silent: true, model: null, geminiMs: 0 };
@@ -280,8 +281,7 @@ export const respondFromAudio = async (
     '  * If user asks to search inside the currently active app (e.g. "search X" while ACTIVE APP is Play Store), emit the in-app action (PLAYSTORE_INSTALL / PLAY_YOUTUBE / etc.) — NEVER OPEN_APP("Google").',
     '  * If you emit SCREEN_QUERY, NEVER guess what is on screen (no "home screen", no app name) — return reply: "" so Vision answers accurately without contradicting itself.',
         'important_memory: concise 1-sentence fact ONLY if speech contains plans, deadlines, tasks, preferences, decisions, or names/dates worth remembering; else null.',
-        'reply: populate ONLY when intent="addressed_to_ai". Dynamic depth: 1-2 short neutral sentences for device actions; 1-4 natural sentences for casual chat; THOROUGH, structured conversational explanation (NO short word cap!) for learning/concept/why/how/detail questions (Astronomy, AI/ML, Science, Coding, English). Use Roman English or Roman Hinglish (no Devanagari).',
-        ...(replyLangOverride === "en" ? ["LANGUAGE OVERRIDE: Reply in clear, natural ENGLISH only (no Roman Hinglish) for an English-only local TTS voice."] : []),
+        'reply: populate ONLY when intent="addressed_to_ai". ' + buildAudioShotDepthRule({ companionPrefs, replyLangOverride }),
         ACTION_SCHEMA_HINT,
         `Saved Memories (${memories.length}, cite ONLY if relevant or conflict):`,
         formatMemories(memories),
@@ -290,8 +290,8 @@ export const respondFromAudio = async (
     const { output, modelName, geminiMs } = await runWithHedgedChain({
         models: buildModelChain(true),
         label: "audio-shot",
-        timeoutsMs: [4000, 4500],
-        hedgeDelayMs: 1800,
+        timeoutsMs: [7500, 8500],
+        hedgeDelayMs: 2600,
         bytes: buffer.length,
         signal,
         isFallbackError,
@@ -301,7 +301,7 @@ export const respondFromAudio = async (
             const model = genAI.getGenerativeModel({
                 model: modelName,
                 systemInstruction: SYSTEM_INSTRUCTION,
-                generationConfig: { maxOutputTokens: 1536, temperature: 0.25 },
+                generationConfig: { maxOutputTokens: 2048, temperature: 0.35 },
             });
             const result = await model.generateContent(
                 [{ text: prompt }, { inlineData: { mimeType: mimeType || "audio/m4a", data: base64Audio } }],

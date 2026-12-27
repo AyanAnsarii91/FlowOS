@@ -196,7 +196,7 @@ const createLipSyncEngine = ({ cfg, post } = {}) => {
     if (isSpeaking && typeof post === "function") {
       post("log", {
         level: "warn",
-        message: "[lipSync] duration_ms=" + metaDurationMs + " words=" + (timeline ? timeline.length : 0) +
+        message: "[lipSync] duration_ms=" + metaDurationMs + " visemes=" + (timeline ? timeline.length : 0) +
           " env_pts=" + (energyEnv ? energyEnv.length : 0) + " source=" + metaSource +
           " start_drift_ms=" + startDriftMs + " end_drift_ms=" + endDrift +
           " mood=" + metaMood + (isBargeIn ? " barge_in=true" : ""),
