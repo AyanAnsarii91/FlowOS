@@ -9,7 +9,10 @@ import {
   stopContextWatch,
 } from "../../services/native/system/telemetry/contextService";
 import { addHeadsetEventListener, addPowerEventListener } from "../../services/native/system/accessibility/triggersService";
-import { getForegroundAppFallback, hasUsagePermission } from "../../services/native/system/telemetry/usageStatsService";
+import { addUserUnlockListener } from "../../services/native/system/telemetry/contextService";
+import { getForegroundAppFallback, getRecentApps, hasUsagePermission } from "../../services/native/system/telemetry/usageStatsService";
+import { evaluateHabitNudge, hydrateHabits, recordAppOpen, seedFromUsageStats } from "../../services/habits/habitOrchestrator";
+import { isVisualTaskRunning } from "../../services/visualAgent/visualActionLoop";
 import { sendControlFrame } from "../../services/native/voice/voiceService";
 import { getActiveInputSource, setAudioSourceListener } from "../../services/audio/audioService";
 import { useSessionStore } from "../../store/useSessionStore";
@@ -33,9 +36,25 @@ export const useDeviceContextSync = (isActive, { onPanicStop } = {}) => {
       if (!clean || clean === lastActiveApp || clean === "com.ayan.flowos" || clean === "com.android.systemui") return;
       lastActiveApp = clean;
       sendControlFrame({ type: "context", activeApp: clean }).catch(() => {});
+      recordAppOpen({ packageName: clean, dedupeMs: 5 * 60 * 1000 }).catch(() => {});
+    };
+
+    const maybeSuggestHabit = (reason) => {
+      const st = useSessionStore.getState();
+      const voiceState = st.isSpeaking || st.isThinking ? "THINKING" : (st.isAwake ? "AWAKE_LISTENING" : "AMBIENT_STANDBY");
+      evaluateHabitNudge({
+        voiceState,
+        isVisualBusy: isVisualTaskRunning(),
+        onPresent: (sug) => {
+          if (sug?.prompt) setHudStatus(sug.appLabel ? `Open ${sug.appLabel}?` : "Habit", "idle", 4500);
+          if (typeof __DEV__ !== "undefined" && __DEV__) console.log(`[habit] nudge(${reason}) app=${sug?.appLabel}`);
+        },
+      }).catch(() => {});
     };
 
     startContextWatch().catch(() => {});
+    hydrateHabits().catch(() => {});
+    const unsubUnlock = addUserUnlockListener(() => maybeSuggestHabit("user_unlock"));
 
     const unsubPanic = addPanicStopListener(() => {
       console.warn("[context] PANIC STOP triggered — clearing annotations & halting HUD");
@@ -56,6 +75,7 @@ export const useDeviceContextSync = (isActive, { onPanicStop } = {}) => {
 
     const appStateSub = AppState.addEventListener("change", (next) => {
       if (next === "active") {
+        maybeSuggestHabit("app_resume");
         // Preserve explicit user selection (e.g. manual "Buds" toggle) across app resume
         const st = useSessionStore.getState();
         if (st.audioInputSourceReason === "manual_toggle") return;
@@ -95,10 +115,11 @@ export const useDeviceContextSync = (isActive, { onPanicStop } = {}) => {
       }
     });
 
-    // Gentle UsageStats fallback only when granted & app is in background (every 15s)
+    // Gentle UsageStats seeding + background foreground fallback only when granted
     hasUsagePermission()
       .then((granted) => {
         if (!granted) return;
+        seedFromUsageStats(getRecentApps).catch(() => {});
         fgTimer = setInterval(() => {
           if (AppState.currentState === "background") {
             getForegroundAppFallback()
@@ -115,6 +136,7 @@ export const useDeviceContextSync = (isActive, { onPanicStop } = {}) => {
       if (fgTimer) clearInterval(fgTimer);
       setAudioSourceListener(null);
       appStateSub?.remove?.();
+      unsubUnlock?.();
       unsubPanic?.();
       unsubWindow?.();
       unsubAudio?.();

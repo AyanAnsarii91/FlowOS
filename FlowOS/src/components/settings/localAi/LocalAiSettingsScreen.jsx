@@ -38,6 +38,7 @@ import GenerationConfigCard from "./cards/GenerationConfigCard";
 import LocalTtsCard from "./cards/LocalTtsCard";
 import LocalVoiceModelsSection from "./LocalVoiceModelsSection";
 import ProactiveAlertsCard from "./ProactiveAlertsCard";
+import HabitAndCoreCard from "./HabitAndCoreCard";
 import TelemetryCard from "./cards/TelemetryCard";
 
 export default function LocalAiSettingsScreen({ onBack }) {
@@ -277,6 +278,8 @@ export default function LocalAiSettingsScreen({ onBack }) {
             setTestOutput("Promises & ambient buffer cleared (local + cloud).");
           }}
         />
+
+        <HabitAndCoreCard theme={theme} onStatus={(msg) => setTestOutput(msg)} />
 
         <LocalTtsCard
           ttsConfig={config.tts}

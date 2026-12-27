@@ -326,7 +326,7 @@ export const useAmbientLoop = ({
             onNarrate: (msg) => { if (msg) speakActionOutcome(msg, lastUserTranscript).catch(() => {}); },
             confirmAction: async ({ prompt }) => { if (prompt) await speakActionOutcome(prompt, lastUserTranscript); return false; },
           };
-          const res = await executeDeviceAction({ type: rawType, payload }, { callbacks });
+          const res = await executeDeviceAction({ type: rawType, payload }, { callbacks, autoSendExplicitMessage: useSessionStore.getState().autoSendExplicitMessage ?? true });
           const execMs = Date.now() - execStart;
           let narrateMs = "skip";
           let visionExtra = "";

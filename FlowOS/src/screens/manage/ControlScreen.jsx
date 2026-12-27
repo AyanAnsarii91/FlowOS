@@ -35,6 +35,8 @@ export default function ControlScreen({ onOpenProfile }) {
   const toggleMediaDucking = useSessionStore((s) => s.toggleMediaDucking);
   const selectedCharacterId = useSessionStore((s) => s.selectedCharacterId) || DEFAULT_CHARACTER_ID;
   const setSelectedCharacterId = useSessionStore((s) => s.setSelectedCharacterId);
+  const focusMateEnabled = useSessionStore((s) => Boolean(s.focusMateEnabled));
+  const palmShareEnabled = useSessionStore((s) => Boolean(s.palmShareEnabled));
 
   const [subScreen, setSubScreen] = useState(null); // null | "personalize" | "storage" | "voice" | "automation"
   const [storageSubtitle, setStorageSubtitle] = useState("Tap to view usage");
@@ -136,8 +138,8 @@ export default function ControlScreen({ onOpenProfile }) {
 
   const menuRows = [
     { key: "local_ai", icon: Sparkles, color: "#10b981", title: "Offline Local AI", sub: "LiteRT-LM, local TTS, zero-Gemini & telemetry", onPress: () => setSubScreen("local_ai") },
-    { key: "palmshare", icon: WifiOff, color: "#38bdf8", title: "PalmShare", sub: "Offline P2P file share · No internet", onPress: () => setSubScreen("palmshare") },
-    { key: "focusmate", icon: Target, color: "#f59e0b", title: "FocusMate AI", sub: "Proactive focus coach · Hybrid RAG", onPress: () => setSubScreen("focusmate") },
+    { key: "palmshare", icon: WifiOff, color: "#38bdf8", title: "PalmShare", sub: palmShareEnabled ? "Offline P2P file share · Active" : "Parked (Lean Core) — tap to configure", onPress: () => setSubScreen("palmshare") },
+    { key: "focusmate", icon: Target, color: "#f59e0b", title: "FocusMate AI", sub: focusMateEnabled ? "Proactive focus coach · Active" : "Parked (Lean Core) — tap to configure", onPress: () => setSubScreen("focusmate") },
     { key: "personalize", icon: Sparkles, color: theme.accent, title: "Personalize FlowOS", sub: "18-step quiz for tone, vibe & goals", onPress: () => setSubScreen("personalize") },
     { key: "storage", icon: Database, color: "#10b981", title: "Memory & Storage", sub: storageSubtitle, onPress: () => setSubScreen("storage") },
     { key: "voice", icon: Volume2, color: "#a78bfa", title: "Voice & Audio", sub: "Voiceprint, duration, ducking & theme", onPress: () => setSubScreen("voice") },

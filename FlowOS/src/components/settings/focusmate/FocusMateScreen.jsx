@@ -6,6 +6,7 @@ import * as Haptics from "expo-haptics";
 import { ArrowLeft, CheckCircle2, Pause, Play, Square, Timer } from "lucide-react-native";
 
 import { useAppTheme } from "../../../store/useThemeStore";
+import { useSessionStore } from "../../../store/useSessionStore";
 import { useResponsive } from "../../../utils/responsive";
 import { hasUsageAccess, openUsageAccessSettings } from "../../../services/native/system/telemetry/usageStatsService";
 import { openExactAlarmSettings } from "../../../services/native/system/personal/exactAlarmService";
@@ -57,15 +58,18 @@ export default function FocusMateScreen({ onBack }) {
     } catch { /* safe ignore */ }
   };
 
+  const focusMateEnabled = useSessionStore((s) => Boolean(s.focusMateEnabled));
+
   useEffect(() => {
     hydrateFocusStore().then((snap) => {
       setStore(snap);
-      if (snap.activeBlock?.status === "active") startFocusMonitor();
+      if (focusMateEnabled && snap.activeBlock?.status === "active") startFocusMonitor();
+      else stopFocusMonitor();
     });
     refreshPerms();
     const unsub = subscribeFocusStore((snap) => {
       setStore(snap);
-      if (snap.activeBlock?.status === "active") startFocusMonitor();
+      if (focusMateEnabled && snap.activeBlock?.status === "active") startFocusMonitor();
       else stopFocusMonitor();
     });
     const tick = setInterval(() => {
@@ -75,7 +79,7 @@ export default function FocusMateScreen({ onBack }) {
       unsub?.();
       clearInterval(tick);
     };
-  }, []);
+  }, [focusMateEnabled]);
 
   const handleFinish = async (completed) => {
     Haptics.selectionAsync();

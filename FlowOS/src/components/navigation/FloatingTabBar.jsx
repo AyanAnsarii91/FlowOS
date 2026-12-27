@@ -14,10 +14,11 @@ const TABS = [
   { key: "control", label: "Control", icon: SlidersHorizontal },
 ];
 
-export default function FloatingTabBar({ activeTab, onSelectTab }) {
+export default function FloatingTabBar({ activeTab, onSelectTab, showAvatar = true }) {
   const { theme } = useAppTheme();
   const { isCompact } = useResponsive();
   const insets = useSafeAreaInsets();
+  const visibleTabs = showAvatar ? TABS : TABS.filter((t) => t.key !== "avatar");
 
   const handlePress = (key) => {
     if (key === activeTab) return;
@@ -43,7 +44,7 @@ export default function FloatingTabBar({ activeTab, onSelectTab }) {
         ]}
       >
         <BlurView intensity={45} tint={theme.blurTint} style={styles.blurRow}>
-          {TABS.map(({ key, label, icon: Icon }) => {
+          {visibleTabs.map(({ key, label, icon: Icon }) => {
             const isActive = activeTab === key;
             const color = isActive ? theme.accent : theme.textMuted;
 

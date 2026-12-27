@@ -24,9 +24,14 @@ export default function AppNavigator() {
   const isHydrating = useAuthStore((s) => s.isHydrating);
   const hydrateAuth = useAuthStore((s) => s.hydrateAuth);
   const hasCompletedSetup = useSessionStore((s) => s.hasCompletedSetup);
+  const avatarEnabled = useSessionStore((s) => Boolean(s.avatarEnabled));
 
   const [activeTab, setActiveTab] = useState("flow");
   const [showProfile, setShowProfile] = useState(false);
+
+  useEffect(() => {
+    if (!avatarEnabled && activeTab === "avatar") setActiveTab("flow");
+  }, [avatarEnabled, activeTab]);
 
   useEffect(() => {
     hydrateAuth();
@@ -87,9 +92,11 @@ export default function AppNavigator() {
           <FlowScreen />
         </View>
 
-        <View style={[styles.screen, activeTab !== "avatar" && styles.hidden]}>
-          <AvatarScreen />
-        </View>
+        {avatarEnabled && activeTab === "avatar" ? (
+          <View style={styles.screen}>
+            <AvatarScreen />
+          </View>
+        ) : null}
 
         <View style={[styles.screen, activeTab !== "memory" && styles.hidden]}>
           <MemoryScreen />
@@ -99,7 +106,7 @@ export default function AppNavigator() {
           <ControlScreen onOpenProfile={() => setShowProfile(true)} />
         </View>
 
-        <FloatingTabBar activeTab={activeTab} onSelectTab={setActiveTab} />
+        <FloatingTabBar activeTab={activeTab} onSelectTab={setActiveTab} showAvatar={avatarEnabled} />
       </View>
     </NavigationContainer>
   );

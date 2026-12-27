@@ -9,6 +9,7 @@ import { isOfflineOnlySync } from "../offline/core/offlineModeStore";
 import { recordBlockedCloudCall } from "../offline/core/localTelemetry";
 import { getScreenSignature } from "../actions/recipeUtils";
 
+const IS_DEV = typeof __DEV__ !== "undefined" && Boolean(__DEV__);
 const DEFAULT_QUALITY = 50;
 const DEFAULT_MAX_WIDTH = 540;
 const REQUEST_TIMEOUT_MS = 10000;
@@ -197,7 +198,9 @@ export const locateAndTap = async (instruction, options = {}) => {
       }
     }
 
-    console.log(`[vision] locateAndTap ok label="${res.label || cleanInstruction}" (${px}, ${py}) capture_frame_ms=${captureFrameMs} locate_http_ms=${locateHttpMs} tap_ms=${tapMs} ${timer.mark().fmt}`);
+    if (IS_DEV) {
+      console.log(`[vision] locateAndTap ok label="${res.label || cleanInstruction}" (${px}, ${py}) capture_frame_ms=${captureFrameMs} locate_http_ms=${locateHttpMs} tap_ms=${tapMs} ${timer.mark().fmt}`);
+    }
     return { ok: true, x: px, y: py, label: res.label || "", reason: res.reason || "located" };
   } catch (err) {
     const reason = err?.response?.data?.reason || err?.message || "network_error";
@@ -242,7 +245,9 @@ export const askAboutScreen = async (question, options = {}) => {
       { timeout: options.timeoutMs || REQUEST_TIMEOUT_MS }
     );
     if (res?.ok && res?.answer) {
-      console.log(`[vision] askAboutScreen vision_mode=${visionMode} source=${shot.source} facing=${shot.facing || "none"} frame_bytes=${shot.frameBytes || 0} frame_age_ms=${shot.frameAgeMs ?? -1} tts_ms=${res.ttsMs || 0} ok="${String(res.answer).slice(0, 60)}"`);
+      if (IS_DEV) {
+        console.log(`[vision] askAboutScreen vision_mode=${visionMode} source=${shot.source} facing=${shot.facing || "none"} frame_bytes=${shot.frameBytes || 0} frame_age_ms=${shot.frameAgeMs ?? -1} tts_ms=${res.ttsMs || 0} ok="${String(res.answer).slice(0, 60)}"`);
+      }
       return {
         ok: true,
         answer: res.answer,

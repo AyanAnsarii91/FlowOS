@@ -29,6 +29,7 @@ import { runSystemRecipe } from "./recipes/system/systemRecipe";
 import { runMediaRecipe } from "./recipes/media/mediaRecipe";
 import { runAddToCart, runCheckoutGuard, runGetOrderStatus } from "./recipes/commerce/commerceRecipe";
 import { runVisualTask } from "../visualAgent/visualActionLoop";
+import { recordAppOpen } from "../habits/habitTracker";
 import { createStepTimer } from "../../utils/stepTimer";
 
 const APP_SCHEMES = {
@@ -244,7 +245,9 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
           content: res?.context?.content || "",
           ts: Date.now(),
         };
-        console.log(`[action:files] phase=dispatch status=waiting_for_confirm type=${pendingAction.type} path="${pendingAction.path}"`);
+          if (typeof __DEV__ !== "undefined" && __DEV__) {
+            console.log(`[action:files] phase=dispatch status=waiting_for_confirm type=${pendingAction.type} path="${pendingAction.path}"`);
+          }
       }
       if (type === "SEND_WHATSAPP" || type === "WHATSAPP_SEND") {
         if (res?.waitingForConfirm) {
@@ -308,9 +311,17 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
       let resolveMs = 0;
       let launchMs = 0;
       const finishOpen = (res) => {
-        console.log(
-          `[exec:timing] action=OPEN_APP resolve_ms=${resolveMs} launch_ms=${launchMs} verify_ms=0 fg_poll_count=0 ${openTimer.mark().fmt} ok=${Boolean(res?.ok)} code=${res?.code || "none"}`
-        );
+        if (res?.ok) {
+          recordAppOpen({
+            packageName: res?.context?.packageName || params?.packageName || "",
+            appLabel: res?.context?.appName || params?.appName || "",
+          }).catch(() => {});
+        }
+        if (typeof __DEV__ !== "undefined" && __DEV__) {
+          console.log(
+            `[exec:timing] action=OPEN_APP resolve_ms=${resolveMs} launch_ms=${launchMs} verify_ms=0 fg_poll_count=0 ${openTimer.mark().fmt} ok=${Boolean(res?.ok)} code=${res?.code || "none"}`
+          );
+        }
         return res;
       };
       const explicitPkg = String(params.packageName || "").trim();
@@ -362,8 +373,10 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
         launchMs += Date.now() - l0;
         if (launched) {
           clearPendingAction();
-          console.log(`[action:open_app] matched="${installedMatch.label}" pkg=${installedMatch.packageName}`);
-          return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: installedMatch.label || rawName } });
+          if (typeof __DEV__ !== "undefined" && __DEV__) {
+            console.log(`[action:open_app] matched="${installedMatch.label}" pkg=${installedMatch.packageName}`);
+          }
+          return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: installedMatch.label || rawName, packageName: installedMatch.packageName } });
         }
       }
 
@@ -430,7 +443,9 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
         const vRes = await locateAndTap(text, { verifyChange: true });
         ok = Boolean(vRes?.ok);
       }
-      console.log(`[exec:timing] action=TAP_TEXT target="${text}" ${tTimer.mark().fmt} ok=${ok}`);
+      if (typeof __DEV__ !== "undefined" && __DEV__) {
+        console.log(`[exec:timing] action=TAP_TEXT target="${text}" ${tTimer.mark().fmt} ok=${ok}`);
+      }
       return { ok, message: ok ? `Tapped ${text}.` : `Couldn't find "${text}".` };
     }
 
@@ -458,7 +473,7 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
         goal,
         maxSteps: Number(params?.maxSteps) || 12,
         language: params?.language === "en" ? "en" : "hinglish",
-        autoSendExplicitMessage: params?.autoSendExplicitMessage ?? true,
+        autoSendExplicitMessage: params?.autoSendExplicitMessage ?? options?.autoSendExplicitMessage ?? true,
         callbacks: mergedCallbacks,
       });
       return { ok: Boolean(vRes.ok), message: vRes.summary, status: vRes.status, stepsTaken: vRes.stepsTaken };

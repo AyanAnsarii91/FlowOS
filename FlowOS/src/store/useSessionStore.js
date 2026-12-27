@@ -79,6 +79,11 @@ export const useSessionStore = create(
         sessionDuration: DEFAULT_DURATION_SECONDS,
         mediaDucking: true,
         selectedCharacterId: DEFAULT_CHARACTER_ID,
+        leanCoreMode: true,
+        avatarEnabled: false,
+        focusMateEnabled: false,
+        palmShareEnabled: false,
+        autoSendExplicitMessage: true,
 
         // Runtime session, wake & voice state
         isActive: false,
@@ -114,6 +119,24 @@ export const useSessionStore = create(
         setAwakeWindowMs: (ms) =>
           set({ awakeWindowMs: Math.max(5000, Math.min(30000, Number(ms) || DEFAULT_AWAKE_WINDOW_MS)) }),
         toggleMediaDucking: () => set((s) => ({ mediaDucking: !s.mediaDucking })),
+        setLeanCoreMode: (enabled) =>
+          set((s) => {
+            const on = Boolean(enabled);
+            return on
+              ? { leanCoreMode: true, avatarEnabled: false, focusMateEnabled: false, palmShareEnabled: false }
+              : { leanCoreMode: false, avatarEnabled: s.avatarEnabled, focusMateEnabled: s.focusMateEnabled, palmShareEnabled: s.palmShareEnabled };
+          }),
+        setFeatureFlag: (key, value) =>
+          set((s) => {
+            const allowed = new Set(["avatarEnabled", "focusMateEnabled", "palmShareEnabled", "autoSendExplicitMessage"]);
+            if (!allowed.has(key)) return s;
+            const nextVal = Boolean(value);
+            const patch = { [key]: nextVal };
+            if (nextVal && (key === "avatarEnabled" || key === "focusMateEnabled" || key === "palmShareEnabled")) {
+              patch.leanCoreMode = false;
+            }
+            return patch;
+          }),
         wakeNow: () => set({ ...extendAwake(), lastInteractionAt: Date.now(), orbState: "listening" }),
 
         syncAwakeState: () => {
@@ -335,6 +358,11 @@ export const useSessionStore = create(
         sessionDuration: s.sessionDuration,
         mediaDucking: s.mediaDucking,
         selectedCharacterId: s.selectedCharacterId,
+        leanCoreMode: s.leanCoreMode,
+        avatarEnabled: s.avatarEnabled,
+        focusMateEnabled: s.focusMateEnabled,
+        palmShareEnabled: s.palmShareEnabled,
+        autoSendExplicitMessage: s.autoSendExplicitMessage,
       }),
     }
   )
