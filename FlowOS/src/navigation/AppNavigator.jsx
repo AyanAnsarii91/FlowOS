@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { setAvatarRuntimeState } from "../avatar/bridge/emoteDispatcher";
 import {
   DarkTheme,
   DefaultTheme,
@@ -25,6 +26,11 @@ export default function AppNavigator() {
   const hydrateAuth = useAuthStore((s) => s.hydrateAuth);
   const hasCompletedSetup = useSessionStore((s) => s.hasCompletedSetup);
   const avatarEnabled = useSessionStore((s) => Boolean(s.avatarEnabled));
+  const avatarPrefs = useSessionStore((s) => s.avatarPrefs);
+
+  useEffect(() => {
+    setAvatarRuntimeState({ enabled: avatarEnabled, prefs: avatarPrefs });
+  }, [avatarEnabled, avatarPrefs]);
 
   const [activeTab, setActiveTab] = useState("flow");
   const [showProfile, setShowProfile] = useState(false);
@@ -103,7 +109,10 @@ export default function AppNavigator() {
         </View>
 
         <View style={[styles.screen, activeTab !== "control" && styles.hidden]}>
-          <ControlScreen onOpenProfile={() => setShowProfile(true)} />
+          <ControlScreen
+            onOpenProfile={() => setShowProfile(true)}
+            onOpenAvatar={() => setActiveTab("avatar")}
+          />
         </View>
 
         <FloatingTabBar activeTab={activeTab} onSelectTab={setActiveTab} showAvatar={avatarEnabled} />

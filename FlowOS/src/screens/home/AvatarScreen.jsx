@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
@@ -6,6 +6,7 @@ import { Mic, MicOff, RotateCcw, Sparkles, Volume2 } from "lucide-react-native";
 
 import AvatarView from "../../avatar/AvatarView";
 import { getCharacterById } from "../../avatar/characters";
+import EmotesModal from "../../components/settings/avatar/EmotesModal";
 import { useSessionStore } from "../../store/useSessionStore";
 import { useAppTheme } from "../../store/useThemeStore";
 import { useResponsive } from "../../utils/responsive";
@@ -15,6 +16,7 @@ import { startBackgroundSession, stopBackgroundSession } from "../../services/se
 
 export default function AvatarScreen() {
   const avatarRef = useRef(null);
+  const [emotesOpen, setEmotesOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const { isDark } = useAppTheme();
   const { horizontalPadding } = useResponsive();
@@ -126,7 +128,32 @@ export default function AvatarScreen() {
             {isActive ? "Mute Session" : "Listen Live"}
           </Text>
         </Pressable>
+
+        <Pressable
+          onPress={() => {
+            Haptics.selectionAsync();
+            setEmotesOpen(true);
+          }}
+          style={({ pressed }) => [
+            styles.emotesBtn,
+            { backgroundColor: surfaceColor, borderColor },
+            pressed && { opacity: 0.82 },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Open avatar emotes"
+        >
+          <Sparkles size={15} color="#f472b6" />
+          <Text style={[styles.emotesText, { color: textColor }]}>Emotes</Text>
+        </Pressable>
       </View>
+
+      <EmotesModal
+        visible={emotesOpen}
+        onClose={() => setEmotesOpen(false)}
+        onPlayEmote={(id, opts) => {
+          avatarRef.current?.playEmote(id, opts);
+        }}
+      />
     </View>
   );
 }
@@ -164,8 +191,21 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 0,
     right: 0,
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
   },
+  emotesBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  emotesText: { fontSize: 13, fontWeight: "700" },
   listenBtn: {
     flexDirection: "row",
     alignItems: "center",

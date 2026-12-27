@@ -4,6 +4,8 @@ import { useSessionStore } from "../../store/useSessionStore";
 import { useAuthStore } from "../../store/useAuthStore";
 import { API_BASE_URL } from "../../config/apiConfig";
 import { executeDeviceAction, setPendingAction } from "../../services/actions/actionExecutor";
+import { dispatchAvatarEmote } from "../../avatar/bridge/emoteDispatcher";
+import { pickAutoEmoteForReply } from "../../avatar/emotes/casualEmoteMapper";
 import { matchLocalFastPath } from "../../services/actions/localFastPath";
 import { clearPendingInstall, getPendingInstall } from "../../services/actions/recipes/playstore";
 import { addPackageInstalledListener } from "../../services/native/system/accessibility/accessibilityService";
@@ -219,7 +221,12 @@ export const useAmbientLoop = ({
           }
         }
         if (e?.isReply && e?.text) {
-          if (useSessionStore.getState().voiceOutputMode === "local_sherpa") {
+          const st = useSessionStore.getState();
+          if (st.avatarEnabled) {
+            const ae = pickAutoEmoteForReply({ userText: lastUserTranscript, replyText: e.text, prefs: st.avatarPrefs });
+            if (ae) dispatchAvatarEmote(ae, { physicsPreset: st.avatarPrefs?.physicsPreset, speed: st.avatarPrefs?.emoteSpeed });
+          }
+          if (st.voiceOutputMode === "local_sherpa") {
             playWithHybridSherpa(e.text, { onPostDone: () => setWakeSessionState("FOLLOWUP_WINDOW", { mode: "online", action: "post_playback" }) }).catch(() => {});
             return;
           }
@@ -314,7 +321,8 @@ export const useAmbientLoop = ({
             confirmAction: ({ prompt }) => waitForVoiceConfirmation({ prompt, onSpeak: speakNeuralPlainText }),
           };
           const { skipTts, replyLangOverride } = await getHybridVoiceFlags();
-          const res = await executeDeviceAction({ type: rawType, payload }, { callbacks, skipTts, replyLangOverride, autoSendExplicitMessage: useSessionStore.getState().autoSendExplicitMessage ?? true });
+          const s = useSessionStore.getState();
+          const res = await executeDeviceAction({ type: rawType, payload }, { callbacks, skipTts, replyLangOverride, autoSendExplicitMessage: s.autoSendExplicitMessage ?? true, isAvatarEnabled: Boolean(s.avatarEnabled), avatarPrefs: s.avatarPrefs });
           const execMs = Date.now() - execStart;
           let narrateMs = "skip";
           let visionExtra = "";

@@ -4,6 +4,9 @@ import { IDLE_MOTION_ENGINE_JS } from "./engine/scene/idleMotionEngine";
 import { GESTURE_ENGINE_JS } from "./engine/scene/gestureEngine";
 import { HAND_FINGER_RIG_JS } from "./engine/scene/handFingerRig";
 import { LIP_SYNC_ENGINE_JS } from "./engine/lipsync/lipSyncEngine";
+import { EMOTE_PHYSICS_JS } from "./emotes/emotePhysics";
+import { EMOTE_CATALOG_META_JS } from "./emotes/emoteCatalog";
+import { EMOTE_RUNNER_JS } from "./emotes/emoteRunner";
 
 /**
  * Generates self-contained HTML/CSS/JS for the 3D VRM avatar WebView.
@@ -101,12 +104,17 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     ${GESTURE_ENGINE_JS}
     ${HAND_FINGER_RIG_JS}
     ${LIP_SYNC_ENGINE_JS}
+    ${EMOTE_PHYSICS_JS}
+    ${EMOTE_CATALOG_META_JS}
+    ${EMOTE_RUNNER_JS}
 
     const avatarStage = createAvatarStage({ THREE, scene, cfg: AVATAR_CONFIG });
     const idleEngine = createIdleMotionEngine({ THREE, getBone, cfg: AVATAR_CONFIG });
     const gestureEngine = createGestureEngine({ cfg: AVATAR_CONFIG });
     const fingerRig = createHandFingerRig({ getBone });
     const lipSyncEngine = createLipSyncEngine({ cfg: AVATAR_CONFIG, post });
+    const emotePhysics = createEmotePhysics();
+    const emoteRunner = createEmoteRunner({ THREE, getBone, cfg: AVATAR_CONFIG, physics: emotePhysics });
 
     lipSyncEngine.setCueListener((cue) => {
       if (cue === "tilt") gestureEngine.trigger("tilt");
@@ -201,8 +209,9 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
 
             scene.add(vrm.scene);
             currentVrm = vrm;
-            idleEngine.init(vrm);
+            const initInfo = idleEngine.init(vrm);
             fingerRig.init(vrm);
+            emoteRunner.init(vrm, initInfo && initInfo.armDirSign);
             lipSyncEngine.probeRig(vrm);
             avatarStage.groundToVrm(vrm);
             frameCameraFullBody(vrm);
@@ -264,6 +273,18 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           gestureEngine.trigger(msg.name, msg.intensity || 1.0);
           break;
         }
+        case "PLAY_EMOTE": {
+          emoteRunner.play(msg.emoteId || msg.name, msg.opts || {});
+          break;
+        }
+        case "STOP_EMOTE": {
+          emoteRunner.stop();
+          break;
+        }
+        case "SET_AVATAR_PREFS": {
+          emoteRunner.setPrefs(msg.prefs || {});
+          break;
+        }
         case "renderRate": {
           const fps = Number(msg.fps);
           if (Number.isFinite(fps)) {
@@ -308,6 +329,9 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
       setExpression: (name, value) => lipSyncEngine.setExpression(name, value),
       setTalkingState: (talking) => dispatch({ type: talking ? "start" : "stop" }),
       setEmotion: (emotion, weight) => dispatch({ type: "emotion", name: emotion, weight }),
+      playEmote: (emoteId, opts) => dispatch({ type: "PLAY_EMOTE", emoteId, opts }),
+      stopEmote: () => dispatch({ type: "STOP_EMOTE" }),
+      setAvatarPrefs: (prefs) => dispatch({ type: "SET_AVATAR_PREFS", prefs }),
       resetCamera() {
         if (currentVrm) frameCameraFullBody(currentVrm);
         else {
@@ -323,11 +347,12 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     let lastRenderTs = 0;
     const animate = (nowTs) => {
       requestAnimationFrame(animate);
-      if (targetFps <= 0) { clock.getDelta(); return; }
-      const minInterval = 1000 / targetFps;
+      const effectiveFps = emoteRunner.isPhysicsActive() ? Math.max(targetFps, 45) : emoteRunner.isActive() ? Math.max(targetFps, 30) : targetFps;
+      if (effectiveFps <= 0) { clock.getDelta(); return; }
+      const minInterval = 1000 / effectiveFps;
       if (lastRenderTs > 0 && nowTs - lastRenderTs < minInterval) return;
       lastRenderTs = nowTs;
-      const dt = Math.min(clock.getDelta(), 0.1);
+      const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
 
       if (currentVrm) {
@@ -338,6 +363,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           mode: avatarMode,
           exprTarget: lipSyncEngine.exprTarget,
           hasBlinkLR: lipSyncEngine.getHasBlinkLR(),
+          blinkLocks: emoteRunner.getBlinkLocks(),
         });
         const gRes = gestureEngine.update({
           dt,
@@ -355,10 +381,18 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           idleBones: idle.bones,
           armDirSign: idle.armDirSign,
         });
+        const eRes = emoteRunner.update({
+          vrm: currentVrm,
+          dt,
+          t,
+          mode: avatarMode,
+          isSpeaking: lipSyncEngine.getIsSpeaking(),
+          exprTarget: lipSyncEngine.exprTarget,
+        });
         lipSyncEngine.update({ vrm: currentVrm, dt, t });
         avatarStage.update({
           hipsOffsetX: idle.hipsOffsetX || 0,
-          heightOffset: (gRes && gRes.hipsYOffset) || 0,
+          heightOffset: (eRes && eRes.active ? eRes.hipsYOffset : (gRes && gRes.hipsYOffset)) || 0,
         });
         currentVrm.update(dt);
       }

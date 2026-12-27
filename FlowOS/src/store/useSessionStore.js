@@ -85,6 +85,14 @@ export const useSessionStore = create(
         palmShareEnabled: false,
         autoSendExplicitMessage: true,
         voiceOutputMode: "cloud_neural", // "cloud_neural" | "local_sherpa"
+        avatarPrefs: {
+          flirtyLevel: "subtle", // "off" | "subtle" | "playful"
+          idleEnergy: "alive", // "calm" | "alive" | "energetic"
+          autoEmoteOnReply: true,
+          physicsPreset: "realistic", // "realistic" | "anime_snappy"
+          favoriteEmotes: ["wave", "wink_left", "salute", "jump", "backflip", "dance_groove"],
+          emoteSpeed: 1.0,
+        },
 
         // Runtime session, wake & voice state
         isActive: false,
@@ -122,6 +130,16 @@ export const useSessionStore = create(
         toggleMediaDucking: () => set((s) => ({ mediaDucking: !s.mediaDucking })),
         setVoiceOutputMode: (mode) =>
           set({ voiceOutputMode: mode === "local_sherpa" ? "local_sherpa" : "cloud_neural" }),
+        setAvatarPrefs: (patch) =>
+          set((s) => ({ avatarPrefs: { ...(s.avatarPrefs || {}), ...(patch || {}) } })),
+        toggleFavoriteEmote: (emoteId) =>
+          set((s) => {
+            const cur = Array.isArray(s.avatarPrefs?.favoriteEmotes) ? s.avatarPrefs.favoriteEmotes : [];
+            const id = String(emoteId || "").toLowerCase();
+            if (!id) return s;
+            const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+            return { avatarPrefs: { ...(s.avatarPrefs || {}), favoriteEmotes: next } };
+          }),
         setLeanCoreMode: (enabled) =>
           set((s) => {
             const on = Boolean(enabled);
@@ -367,6 +385,7 @@ export const useSessionStore = create(
         palmShareEnabled: s.palmShareEnabled,
         autoSendExplicitMessage: s.autoSendExplicitMessage,
         voiceOutputMode: s.voiceOutputMode,
+        avatarPrefs: s.avatarPrefs,
       }),
     }
   )

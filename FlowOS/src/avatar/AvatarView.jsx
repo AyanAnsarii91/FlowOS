@@ -8,6 +8,7 @@ import { AlertTriangle, RotateCw } from "lucide-react-native";
 import { buildVrmViewerHtml } from "./vrmViewerHtml";
 import { useLipSync } from "./useLipSync";
 import { getCharacterById } from "./characters";
+import { consumePendingAvatarEmote, subscribeAvatarCommands } from "./bridge/emoteDispatcher";
 import { useSessionStore } from "../store/useSessionStore";
 
 const CHUNK_SIZE = 512 * 1024; // 512 KB base64 chunks to keep bridge responsive
@@ -38,6 +39,7 @@ const AvatarView = forwardRef(function AvatarView({ bgColor = "#0d1117", onStatu
   const webViewRef = useRef(null);
   const loadedCharIdRef = useRef(null);
   const selectedCharacterId = useSessionStore((s) => s.selectedCharacterId);
+  const avatarPrefs = useSessionStore((s) => s.avatarPrefs);
   const character = useMemo(() => getCharacterById(selectedCharacterId), [selectedCharacterId]);
   const [viewerReady, setViewerReady] = useState(false);
   const [modelLoaded, setModelLoaded] = useState(false);
@@ -50,6 +52,18 @@ const AvatarView = forwardRef(function AvatarView({ bgColor = "#0d1117", onStatu
 
   useLipSync({ webViewRef, isReady: modelLoaded });
 
+  const injectDispatch = useCallback((msg) => {
+    webViewRef.current?.injectJavaScript(`window.FlowAvatar && window.FlowAvatar.dispatch(${JSON.stringify(msg)}); true;`);
+  }, []);
+
+  useEffect(() => {
+    if (!modelLoaded) return undefined;
+    if (avatarPrefs) injectDispatch({ type: "SET_AVATAR_PREFS", prefs: avatarPrefs });
+    const pending = consumePendingAvatarEmote();
+    if (pending) injectDispatch(pending);
+    return subscribeAvatarCommands((cmd) => injectDispatch(cmd));
+  }, [modelLoaded, avatarPrefs, injectDispatch]);
+
   useImperativeHandle(ref, () => ({
     resetCamera: () => {
       webViewRef.current?.injectJavaScript("window.FlowAvatar && window.FlowAvatar.resetCamera(); true;");
@@ -57,6 +71,8 @@ const AvatarView = forwardRef(function AvatarView({ bgColor = "#0d1117", onStatu
     setEmotion: (emotion) => {
       webViewRef.current?.injectJavaScript(`window.FlowAvatar && window.FlowAvatar.setEmotion(${JSON.stringify(emotion)}); true;`);
     },
+    playEmote: (emoteId, opts = {}) => injectDispatch({ type: "PLAY_EMOTE", emoteId, opts }),
+    stopEmote: () => injectDispatch({ type: "STOP_EMOTE" }),
   }));
 
   const streamVrmIntoWebView = useCallback(async () => {

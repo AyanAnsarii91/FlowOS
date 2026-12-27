@@ -22,11 +22,12 @@ import OfflineModelCard from "../../components/settings/OfflineModelCard";
 import LocalAiSettingsScreen from "../../components/settings/localAi/LocalAiSettingsScreen";
 import PalmShareSettingsScreen from "../../components/settings/palmshare/PalmShareSettingsScreen";
 import FocusMateScreen from "../../components/settings/focusmate/FocusMateScreen";
+import AvatarCustomizationScreen from "../../components/settings/avatar/AvatarCustomizationScreen";
 
 const DURATION_OPTIONS = [15, 30, 45];
 const formatBytes = (b = 0) => (b / 1024 >= 1024 ? `${(b / 1048576).toFixed(2)} MB` : `${(b / 1024).toFixed(1)} KB`);
 
-export default function ControlScreen({ onOpenProfile }) {
+export default function ControlScreen({ onOpenProfile, onOpenAvatar }) {
   const { theme, isDark, toggleTheme } = useAppTheme();
   const user = useAuthStore((s) => s.user);
   const { horizontalPadding, contentMaxWidth } = useResponsive();
@@ -40,6 +41,8 @@ export default function ControlScreen({ onOpenProfile }) {
   const setSelectedCharacterId = useSessionStore((s) => s.setSelectedCharacterId);
   const focusMateEnabled = useSessionStore((s) => Boolean(s.focusMateEnabled));
   const palmShareEnabled = useSessionStore((s) => Boolean(s.palmShareEnabled));
+  const avatarEnabled = useSessionStore((s) => Boolean(s.avatarEnabled));
+  const avatarPrefs = useSessionStore((s) => s.avatarPrefs) || {};
   const voiceOutputMode = useSessionStore((s) => s.voiceOutputMode || "cloud_neural");
   const setVoiceOutputMode = useSessionStore((s) => s.setVoiceOutputMode);
 
@@ -78,6 +81,10 @@ export default function ControlScreen({ onOpenProfile }) {
 
   if (subScreen === "focusmate") {
     return <FocusMateScreen onBack={() => setSubScreen(null)} />;
+  }
+
+  if (subScreen === "avatar") {
+    return <AvatarCustomizationScreen onBack={() => setSubScreen(null)} onOpenAvatar={onOpenAvatar} />;
   }
 
   const renderBackHeader = (title) => (
@@ -178,6 +185,7 @@ export default function ControlScreen({ onOpenProfile }) {
 
   const menuRows = [
     { key: "local_ai", icon: Sparkles, color: "#10b981", title: "Offline Local AI", sub: "LiteRT-LM, local TTS, zero-Gemini & telemetry", onPress: () => setSubScreen("local_ai") },
+    { key: "avatar", icon: Sparkles, color: "#f472b6", title: "Avatar Customization", sub: avatarEnabled ? `Active · ${(avatarPrefs.flirtyLevel || "subtle")} vibe` : "Parked (Lean Core) — tap to customize", onPress: () => setSubScreen("avatar") },
     { key: "palmshare", icon: WifiOff, color: "#38bdf8", title: "PalmShare", sub: palmShareEnabled ? "Offline P2P file share · Active" : "Parked (Lean Core) — tap to configure", onPress: () => setSubScreen("palmshare") },
     { key: "focusmate", icon: Target, color: "#f59e0b", title: "FocusMate AI", sub: focusMateEnabled ? "Proactive focus coach · Active" : "Parked (Lean Core) — tap to configure", onPress: () => setSubScreen("focusmate") },
     { key: "personalize", icon: Sparkles, color: theme.accent, title: "Personalize FlowOS", sub: "Tone, depth, interests & quiet hours", onPress: () => setSubScreen("personalize") },

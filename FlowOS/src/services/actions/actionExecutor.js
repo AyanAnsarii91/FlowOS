@@ -31,6 +31,7 @@ import { runAddToCart, runCheckoutGuard, runGetOrderStatus } from "./recipes/com
 import { runVisualTask } from "../visualAgent/visualActionLoop";
 import { abortActiveVisualTask } from "../visualAgent/visualVoiceBridge";
 import { recordAppOpen } from "../habits/habitTracker";
+import { runAvatarEmoteAction } from "../../avatar/bridge/emoteDispatcher";
 import { createStepTimer } from "../../utils/stepTimer";
 
 const APP_SCHEMES = {
@@ -389,15 +390,12 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
 
       if (rawName.includes(".")) {
         const l0 = Date.now();
-        const launched = await launchAppByPackage(rawName);
-        launchMs += Date.now() - l0;
-        if (launched) {
-          clearPendingAction();
-          return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: rawName } });
-        }
+        if (await launchAppByPackage(rawName)) { launchMs += Date.now() - l0; clearPendingAction(); return finishOpen({ ok: true, code: "APP_OPENED", context: { appName: rawName } }); }
       }
       return finishOpen({ ok: false, code: "APP_NOT_FOUND", context: { appName: rawName } });
     }
+
+    if (type === "AVATAR_EMOTE") return runAvatarEmoteAction(params, options);
 
     if (!(await isAccessibilityEnabled())) {
       return { ok: false, message: "Please enable FlowOS Accessibility for screen actions." };

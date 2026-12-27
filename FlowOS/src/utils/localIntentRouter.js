@@ -1,6 +1,7 @@
 import { matchLocalFastPath } from "../services/actions/localFastPath";
 import { matchOfflineExternalAction } from "../services/actions/offlineExternalActions";
 import { matchOfflineFileIntent } from "./localFileIntent";
+import { matchVoiceEmote } from "../avatar/emotes/casualEmoteMapper";
 
 const norm = (s) =>
   String(s || "")
@@ -99,6 +100,16 @@ export const matchOfflineIntent = (transcript, voiceCaps = null) => {
   // 2b. Offline Hinglish/English Jarvis file commands (zero Gemini)
   const fileHit = matchOfflineFileIntent(t);
   if (fileHit) return fileHit;
+
+  // 2c. Zero-LLM avatar emotes & stunts ("left aankh maaro", "backflip maro", etc.)
+  const emoteHit = matchVoiceEmote(transcript);
+  if (emoteHit) {
+    return {
+      action: { type: "AVATAR_EMOTE", payload: { emote: emoteHit.emote, ...(emoteHit.side ? { side: emoteHit.side } : {}) } },
+      reply: emoteHit.reply,
+      emotion: "happy",
+    };
+  }
 
   // 3. Return to FlowOS / navigation
   if (/\b(return to flow|open flow|flowos khol|wapas aa ja|apna app khol)\b/.test(t)) {

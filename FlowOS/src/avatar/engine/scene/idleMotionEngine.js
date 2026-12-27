@@ -92,7 +92,7 @@ const createIdleMotionEngine = ({ THREE, getBone, cfg }) => {
   const drift = (t, f1, f2, f3) =>
     Math.sin(t * f1) * 0.52 + Math.sin(t * f2 + 1.7) * 0.31 + Math.sin(t * f3 + 3.9) * 0.17;
 
-  const update = ({ vrm, dt, t, mode, exprTarget, hasBlinkLR }) => {
+  const update = ({ vrm, dt, t, mode, exprTarget, hasBlinkLR, blinkLocks }) => {
     const isCalm = mode === "thinking" || mode === "vision_looking";
     const speed = isCalm ? 0.72 : mode === "urgent" ? 1.25 : 1.0;
 
@@ -130,6 +130,7 @@ const createIdleMotionEngine = ({ THREE, getBone, cfg }) => {
     if (bones.hips) {
       bones.hips.position.x = baseHipsX + hipsOffsetX;
       bones.hips.position.y = baseHipsY;
+      bones.hips.rotation.x = 0;
       bones.hips.rotation.z = sway * 0.024 + weightBiasCurrent * 0.65;
       bones.hips.rotation.y = drift(t * speed, 0.31, 0.17, 0.61) * 0.038;
     }
@@ -172,10 +173,10 @@ const createIdleMotionEngine = ({ THREE, getBone, cfg }) => {
       blinkVal = blinkPhase > half ? 1 - (blinkPhase - half) / half : blinkPhase / half;
     }
     if (hasBlinkLR) {
-      exprTarget.blinkLeft = blinkVal;
-      exprTarget.blinkRight = blinkVal;
+      if (!(blinkLocks && blinkLocks.left)) exprTarget.blinkLeft = blinkVal;
+      if (!(blinkLocks && blinkLocks.right)) exprTarget.blinkRight = blinkVal;
       exprTarget.blink = 0;
-    } else {
+    } else if (!(blinkLocks && (blinkLocks.left || blinkLocks.right))) {
       exprTarget.blink = blinkVal;
     }
 
