@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
@@ -17,6 +17,10 @@ import { startBackgroundSession, stopBackgroundSession } from "../../services/se
 export default function AvatarScreen() {
   const avatarRef = useRef(null);
   const [emotesOpen, setEmotesOpen] = useState(false);
+
+  useEffect(() => {
+    avatarRef.current?.setCameraPreviewMode(emotesOpen);
+  }, [emotesOpen]);
   const insets = useSafeAreaInsets();
   const { isDark } = useAppTheme();
   const { horizontalPadding } = useResponsive();

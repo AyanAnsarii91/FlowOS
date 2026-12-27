@@ -126,6 +126,11 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     let avatarMode = "idle";
     let baseCamPos = DEFAULT_CAM_POS.clone();
     let baseTarget = DEFAULT_TARGET.clone();
+    let camPreviewMode = false;
+    let camZoomOffset = new THREE.Vector3();
+    let camTargetShift = new THREE.Vector3();
+    let camAppliedShift = new THREE.Vector3();
+    let camAppliedZoom = new THREE.Vector3();
     let b64Chunks = [];
     let expectedChunks = 0;
 
@@ -285,6 +290,10 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           emoteRunner.setPrefs(msg.prefs || {});
           break;
         }
+        case "SET_CAMERA_PREVIEW_MODE": {
+          camPreviewMode = Boolean(msg.active);
+          break;
+        }
         case "renderRate": {
           const fps = Number(msg.fps);
           if (Number.isFinite(fps)) {
@@ -332,6 +341,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
       playEmote: (emoteId, opts) => dispatch({ type: "PLAY_EMOTE", emoteId, opts }),
       stopEmote: () => dispatch({ type: "STOP_EMOTE" }),
       setAvatarPrefs: (prefs) => dispatch({ type: "SET_AVATAR_PREFS", prefs }),
+      setCameraPreviewMode: (active) => dispatch({ type: "SET_CAMERA_PREVIEW_MODE", active }),
       resetCamera() {
         if (currentVrm) frameCameraFullBody(currentVrm);
         else {
@@ -368,7 +378,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
         const gRes = gestureEngine.update({
           dt,
           t,
-          mode: avatarMode,
+          mode: emoteRunner.isActive() ? "idle" : avatarMode,
           idle,
           isSpeaking: lipSyncEngine.getIsSpeaking(),
           exprTarget: lipSyncEngine.exprTarget,
@@ -396,6 +406,22 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
         });
         currentVrm.update(dt);
       }
+
+      // Smooth camera framing shift for Emotes tray (upper ~60% clear) & stunt zoom-out
+      const isStunt = emoteRunner.isPhysicsActive();
+      const targetShiftY = (camPreviewMode ? -0.34 : 0) + (isStunt ? 0.16 : 0);
+      const targetZoomZ = (camPreviewMode ? 0.62 : 0) + (isStunt ? 0.78 : 0);
+      const camAlpha = Math.min(1, dt * 6.5);
+      camTargetShift.set(0, targetShiftY, 0);
+      camZoomOffset.set(0, camPreviewMode ? 0.04 : 0, targetZoomZ);
+      const prevShiftY = camAppliedShift.y;
+      const prevZoomY = camAppliedZoom.y;
+      const prevZoomZ = camAppliedZoom.z;
+      camAppliedShift.lerp(camTargetShift, camAlpha);
+      camAppliedZoom.lerp(camZoomOffset, camAlpha);
+      controls.target.y += camAppliedShift.y - prevShiftY;
+      camera.position.y += camAppliedZoom.y - prevZoomY;
+      camera.position.z += camAppliedZoom.z - prevZoomZ;
 
       controls.update();
       renderer.render(scene, camera);
