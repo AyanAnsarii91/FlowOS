@@ -14,6 +14,30 @@ const IRREVERSIBLE_RISK_RE = /\b(?:pay|transfer|buy|purchase|place\s*order|check
 
 const REVERSIBLE_TRASH_RE = /\b(?:move\s+to\s+trash|recycle\s*bin|\btrash\b|bin\s+mein)\b/i;
 const PERMANENT_DELETE_RE = /\b(?:permanent(?:ly)?|empty\s+trash|erase|forever|wipe)\b/i;
+const OVERLAY_SELF_LABEL_RE = /\b(?:live\s*[·•]\s*share|visual\s*task|camera\s*action|flowos|^stop$)\b/i;
+const OVERLAY_USER_ALLOW_RE = /\b(?:stop\s+flow|close\s+flow|stop\s+sharing|band\s+karo|ruko)\b/i;
+
+/**
+ * Prevents FlowOS from tapping its own floating top overlay pill (e.g. "Stop" at y=154/2400).
+ */
+export const isOverlaySelfTap = ({
+  yNorm01 = null,
+  y1000 = null,
+  label = "",
+  targetPackage = "",
+  goal = "",
+  screenActive = false,
+} = {}) => {
+  if (String(targetPackage || "").toLowerCase() === "com.ayan.flowos") return true;
+  if (OVERLAY_USER_ALLOW_RE.test(String(goal || ""))) return false;
+  const lbl = String(label || "").trim();
+  if (lbl && OVERLAY_SELF_LABEL_RE.test(lbl)) return true;
+  if (!screenActive) return false;
+  const normY = y1000 !== null && Number.isFinite(Number(y1000))
+    ? Number(y1000)
+    : (yNorm01 !== null && Number.isFinite(Number(yNorm01)) ? Math.round(Number(yNorm01) * 1000) : null);
+  return normY !== null && normY >= 0 && normY <= 85;
+};
 
 const SEND_ACTION_RE = /\b(?:send|bhej|bhejo|reply)\b/i;
 const EXPLICIT_SEND_GOAL_RE = /\b(?:send|bhej(?:\s*do|\s*de|\s*dena)?|bhejo|message\s+kar(?:\s*do)?|likh\s*kar\s*bhej)\b/i;

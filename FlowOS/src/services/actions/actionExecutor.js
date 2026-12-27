@@ -29,6 +29,7 @@ import { runSystemRecipe } from "./recipes/system/systemRecipe";
 import { runMediaRecipe } from "./recipes/media/mediaRecipe";
 import { runAddToCart, runCheckoutGuard, runGetOrderStatus } from "./recipes/commerce/commerceRecipe";
 import { runVisualTask } from "../visualAgent/visualActionLoop";
+import { abortActiveVisualTask } from "../visualAgent/visualVoiceBridge";
 import { recordAppOpen } from "../habits/habitTracker";
 import { createStepTimer } from "../../utils/stepTimer";
 
@@ -147,6 +148,7 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
   if (!rawAction || typeof rawAction !== "object") return { ok: true, status: "none" };
 
   const type = String(rawAction.type || rawAction.action || "").trim().toUpperCase();
+  if (type === "OPEN_APP" || type === "CAMERA_ACTION" || type === "VISUAL_TASK" || type === "CANCEL_ACTION") abortActiveVisualTask();
   const params = rawAction.payload || rawAction.params || {};
   if (NOOP_ACTION_TYPES.has(type) || type === "SAVE_MEMORY") {
     return { ok: true, status: type === "SAVE_MEMORY" ? "handled_on_server" : "none" };

@@ -11,6 +11,71 @@ let lastSpokenKey = "";
 let lastSpokenAt = 0;
 
 let pendingConfirm = null; // { resolve, timer }
+let activeTaskAbort = null; // Global single-task mutex across visual tasks & actions
+
+const RAW_ERROR_TOKENS_RE = /(?:malformed_json|step_parse_error|unverifiable_empty_tree|empty_tree|screen_unchanged|ui\s+tree\s+is\s+empty|screen\s+is\s+black|network_error|timeout|typeerror|syntaxerror|\{[^{}]*:)/i;
+const SNAKE_CODE_RE = /\b[a-z]{2,}_[a-z0-9_]{2,}\b/i;
+
+/**
+ * Strips raw internal errors, JSON fragments & snake_case codes before TTS playback.
+ */
+export const sanitizeSpokenNarration = (rawText = "") => {
+  const clean = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  if (RAW_ERROR_TOKENS_RE.test(clean) || SNAKE_CODE_RE.test(clean)) return "";
+  return clean;
+};
+
+/**
+ * Global single-task mutex: calling abortActiveVisualTask() cancels any running loop
+ * so new OPEN_APP / CAMERA ACTION / VISUAL_TASK / HOME never race each other.
+ */
+export const registerActiveVisualTask = (abortFn) => {
+  if (activeTaskAbort && activeTaskAbort !== abortFn) {
+    try { activeTaskAbort(); } catch { /* safe ignore */ }
+  }
+  activeTaskAbort = abortFn;
+  return () => {
+    if (activeTaskAbort === abortFn) activeTaskAbort = null;
+  };
+};
+
+export const abortActiveVisualTask = () => {
+  if (activeTaskAbort) {
+    const fn = activeTaskAbort;
+    activeTaskAbort = null;
+    try { fn(); } catch { /* safe ignore */ }
+    return true;
+  }
+  return false;
+};
+
+/**
+ * Non-consecutive loop breaker (catches A -> B -> A oscillation & repeated narrations).
+ */
+export const createLoopBreaker = () => {
+  const stateHits = new Map();
+  const narrationHits = new Map();
+  return {
+    recordAndCheck({ action, targetKey, pkg, screenSig, narration }) {
+      const sKey = `${action || ""}|${targetKey || ""}|${pkg || ""}|${String(screenSig || "").slice(0, 80)}`;
+      const sCount = (stateHits.get(sKey) || 0) + 1;
+      stateHits.set(sKey, sCount);
+      if (sCount >= 2 && action !== "wait") {
+        return { loopDetected: true, reason: "repeated_state_target" };
+      }
+      const nKey = String(narration || "").replace(/\s+/g, " ").trim().toLowerCase();
+      if (nKey && nKey.length >= 6) {
+        const nCount = (narrationHits.get(nKey) || 0) + 1;
+        narrationHits.set(nKey, nCount);
+        if (nCount >= 3) {
+          return { loopDetected: true, reason: "repeated_narration" };
+        }
+      }
+      return { loopDetected: false, reason: "" };
+    },
+  };
+};
 
 /**
  * Classifies a short spoken reply into "approve" | "cancel" | "unknown".

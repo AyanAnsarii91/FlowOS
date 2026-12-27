@@ -6,7 +6,8 @@ import {
 } from "../../../native/system/accessibility/accessibilityService";
 import { performImeAction } from "../../../native/system/accessibility/skydiveControlService";
 import { isSafeScreen, openUrlWithFallback } from "../../recipeUtils";
-import { locateAndTap } from "../../../ai/visionClient";
+import { captureCompactShot, locateAndTap } from "../../../ai/visionClient";
+import { runVisualTask } from "../../../visualAgent/visualActionLoop";
 import { createStepTimer } from "../../../../utils/stepTimer";
 
 const PLAY_STORE_PKG = "com.android.vending";
@@ -270,10 +271,26 @@ export const runPlayStoreRecipe = async (params = {}) => {
     const directRes = await handleActionButtons(nodes, appName, getSponsoredBands(nodes));
     if (directRes.done) return directRes.result;
 
-    // 3. Hybrid Vision fallback when ScreenTree cannot locate Install pill button
-    const visionInstruction = "the main Install button for this app (ignore Sponsored or ads)";
-    const vRes = await locateAndTap(visionInstruction);
-    console.log(`[recipe:playstore] vision_fallback instruction="${visionInstruction}" ok=${Boolean(vRes?.ok)}`);
+    // 3. Wait for non-blank loaded frame (>18KB), then hand off to visualActionLoop (no Stop-pill blind tap!)
+    let loaded = false;
+    for (let w = 0; w < 3; w += 1) {
+      const f = await captureCompactShot({ maxAgeMs: 1200 });
+      if (f?.ok && (Number(f.frameBytes) || 0) > 18000 && !f.isBlankOrBlack) {
+        loaded = true;
+        break;
+      }
+      await nativeDelay(600);
+    }
+    if (loaded) {
+      const vTask = await runVisualTask({ goal: `Tap the Install button for ${appName} in Play Store`, maxSteps: 5 });
+      if (vTask?.ok) {
+        setPendingInstall({ appName, startedAt: Date.now() });
+        return { ok: true, code: "INSTALL_STARTED", context: { app: "Play Store", appName } };
+      }
+    }
+    const visionInstruction = "the main Install button for this app (ignore Sponsored, ads, and top Stop pill)";
+    const vRes = loaded ? await locateAndTap(visionInstruction) : { ok: false, reason: "blank_loading_screen" };
+    console.log(`[recipe:playstore] vision_fallback loaded=${loaded} ok=${Boolean(vRes?.ok)}`);
     if (vRes?.ok) {
       setPendingInstall({ appName, startedAt: Date.now() });
       return { ok: true, code: "INSTALL_STARTED", context: { app: "Play Store", appName } };

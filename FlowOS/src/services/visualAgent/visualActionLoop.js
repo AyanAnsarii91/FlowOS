@@ -14,14 +14,15 @@ import {
   tapAt,
   typeText,
 } from "../native/system/accessibility/accessibilityService";
-import { addPanicStopListener } from "../native/system/accessibility/skydiveControlService";
+import { addPanicStopListener, performImeAction, typeTextWithClipboardFallback } from "../native/system/accessibility/skydiveControlService";
 import { addOverlayStopListener, captureScreenBase64 } from "../native/ui/skydiveExtrasService";
 import { animatePointer, clearAnnotations, showAnnotations } from "../native/ui/annotationOverlayService";
 import { MAX_FRAME_AGE_MS, getActiveSource, getLatestLiveFrame } from "../ai/liveFrameCache";
 import { compressUiTree, resolveTargetPoint } from "./uiTreeCompressor";
-import { checkSensitiveScreen, redactSensitiveNodes, requiresActionConfirmation } from "./visualSafetyGate";
+import { checkSensitiveScreen, isOverlaySelfTap, redactSensitiveNodes, requiresActionConfirmation } from "./visualSafetyGate";
 import { requestVisualStep } from "./visualActionClient";
-import { captureWithMaskFallback } from "../media/mediaAliasAndMask";
+import { captureWithMaskFallback, isColorOsContentMasked } from "../media/mediaAliasAndMask";
+import { createLoopBreaker, registerActiveVisualTask, sanitizeSpokenNarration } from "./visualVoiceBridge";
 
 const DEFAULT_MAX_STEPS = 12;
 const SETTLE_WAIT_MS = 650;
@@ -70,7 +71,12 @@ const executeStepAction = async (step, targetPoint) => {
       await tapAt(targetPoint.x, targetPoint.y);
       await nativeDelay(180);
     }
-    return typeText(String(step.text || ""));
+    const text = String(step.text || "");
+    const ok = await typeText(text);
+    return ok ? true : typeTextWithClipboardFallback(text);
+  }
+  if (action === "submit") {
+    return performImeAction();
   }
   if (action === "scroll") {
     const dir = ["up", "down", "left", "right"].includes(step.direction) ? step.direction : "down";
@@ -117,7 +123,11 @@ export const runVisualTask = async ({
   const clearAll = deps.clearAnnotations || clearAnnotations;
   const waitMs = deps.delay || nativeDelay;
   const getDim = deps.getScreenPx || getScreenPx;
-  const narrate = callbacks.onNarrate || (() => {});
+  const rawNarrate = callbacks.onNarrate || (() => {});
+  const narrate = (msg) => {
+    const safe = sanitizeSpokenNarration(msg);
+    if (safe) rawNarrate(safe);
+  };
 
   if (!(await checkAcc())) {
     const msg = "Screen control ke liye FlowOS Accessibility permission on karein.";
@@ -129,6 +139,8 @@ export const runVisualTask = async ({
   let aborted = Boolean(abortSignal?.aborted);
   const onAbort = () => { aborted = true; };
   if (abortSignal?.addEventListener) abortSignal.addEventListener("abort", onAbort, { once: true });
+  const unregisterMutex = registerActiveVisualTask(onAbort);
+  const loopBreaker = createLoopBreaker();
 
   const unsubPanic = deps.skipNativeListeners ? () => {} : addPanicStopListener(() => { aborted = true; });
   const unsubStop = deps.skipNativeListeners ? () => {} : addOverlayStopListener(() => { aborted = true; });
@@ -151,12 +163,12 @@ export const runVisualTask = async ({
         ({ shot, rawNodes } = await observe());
       }
       if (!shot?.ok || !shot?.base64) {
-        if (shot?.isBlankOrBlack) {
-          const sec = checkSensitiveScreen({ isBlankOrBlack: true });
-          narrate(sec.userMessage);
-          return { ok: false, status: "blocked", stepsTaken, summary: sec.userMessage };
+        if (shot?.isBlankOrBlack || isColorOsContentMasked(rawNodes)) {
+          const msg = "Is app par Realme ki privacy masking active hai, screen capture hidden hai.";
+          narrate(msg);
+          return { ok: false, status: "blocked", stepsTaken, summary: msg, narratedInLoop: true };
         }
-        return { ok: false, status: "error", stepsTaken, summary: shot?.reason || "Screenshot failed." };
+        return { ok: false, status: "error", stepsTaken, summary: "Screenshot nahi le paya.", narratedInLoop: false };
       }
 
       const tree = compressUiTree(rawNodes, { screenWidthPx: screenW, screenHeightPx: screenH, maxNodes: 75 });
@@ -225,6 +237,32 @@ export const runVisualTask = async ({
       }
 
       const targetPoint = resolveTargetPoint(step, tree.nodeMap, screenW, screenH);
+      if (
+        (step.action === "tap_node" || step.action === "tap_xy") &&
+        isOverlaySelfTap({
+          y1000: targetPoint ? Math.round((targetPoint.y / screenH) * 1000) : step.y,
+          label: targetPoint?.node?.text || targetPoint?.node?.contentDescription || "",
+          targetPackage: targetPoint?.node?.packageName || "",
+          goal: cleanGoal,
+          screenActive: getActiveSource() === "screen",
+        })
+      ) {
+        const msg = "FlowOS overlay button par tap rok diya gaya.";
+        narrate(msg);
+        return { ok: false, status: "blocked", stepsTaken, summary: msg, narratedInLoop: true };
+      }
+      const loopCheck = loopBreaker.recordAndCheck({
+        action: step.action,
+        targetKey: `${step.nodeId ?? ""}:${step.x ?? ""}:${step.y ?? ""}`,
+        pkg: tree.foregroundPackage,
+        screenSig: tree.screenSignature,
+        narration: step.narration || "",
+      });
+      if (loopCheck.loopDetected) {
+        const msg = "Ek hi step repeat ho raha tha, isliye main ruk gaya.";
+        narrate(msg);
+        return { ok: false, status: "loop_stopped", stepsTaken, summary: msg, narratedInLoop: true };
+      }
       const confirmGate = requiresActionConfirmation(step, targetPoint?.node || null, {
         goal: cleanGoal,
         autoSendExplicitMessage,
@@ -266,6 +304,7 @@ export const runVisualTask = async ({
     return { ok: false, status: "max_steps", stepsTaken, summary: msg };
   } finally {
     isLoopRunning = false;
+    unregisterMutex?.();
     if (abortSignal?.removeEventListener) abortSignal.removeEventListener("abort", onAbort);
     try { unsubPanic?.(); } catch { /* safe ignore */ }
     try { unsubStop?.(); } catch { /* safe ignore */ }

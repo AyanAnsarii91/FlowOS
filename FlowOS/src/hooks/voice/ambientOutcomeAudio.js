@@ -3,7 +3,7 @@ import client, { narrateActionOutcome } from "../../services/ai/apiClient";
 import { abandonDuckFocus, requestDuckFocus } from "../../services/native/voice/audioFocusService";
 import { sendControlFrame, stopNativeSpeech } from "../../services/native/voice/voiceService";
 import { speakReply } from "../../services/audio/speechService";
-import { shouldSuppressDuplicateNarration } from "../../services/visualAgent/visualVoiceBridge";
+import { sanitizeSpokenNarration, shouldSuppressDuplicateNarration } from "../../services/visualAgent/visualVoiceBridge";
 
 /**
  * Plays a base64 neural TTS clip with single-channel audio focus locking
@@ -35,7 +35,7 @@ export const playBase64WithFocus = async (spoken, audioBase64, lipSync = null) =
  * Never touches paused speakFallback().
  */
 export const speakNeuralPlainText = async (rawText) => {
-  const text = String(rawText || "").replace(/\s+/g, " ").trim();
+  const text = sanitizeSpokenNarration(rawText);
   if (!text || shouldSuppressDuplicateNarration(text)) return false;
   try {
     const { data } = await client.post("/api/assistant/speak", { text }, { timeout: 6500 });

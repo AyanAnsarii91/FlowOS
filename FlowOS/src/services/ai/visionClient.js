@@ -8,6 +8,7 @@ import { createStepTimer } from "../../utils/stepTimer";
 import { isOfflineOnlySync } from "../offline/core/offlineModeStore";
 import { recordBlockedCloudCall } from "../offline/core/localTelemetry";
 import { getScreenSignature } from "../actions/recipeUtils";
+import { isOverlaySelfTap } from "../visualAgent/visualSafetyGate";
 
 const IS_DEV = typeof __DEV__ !== "undefined" && Boolean(__DEV__);
 const DEFAULT_QUALITY = 50;
@@ -173,6 +174,11 @@ export const locateAndTap = async (instruction, options = {}) => {
     if (!coords.ok) {
       console.warn(`[vision] locateAndTap fail capture_frame_ms=${captureFrameMs} locate_http_ms=${locateHttpMs} reason=${coords.reason} ${timer.mark().fmt}`);
       return { ok: false, reason: coords.reason };
+    }
+    const screenActive = getActiveSource() === "screen";
+    if (isOverlaySelfTap({ y1000: coords.y1000, label: res?.label || "", goal: cleanInstruction, screenActive })) {
+      console.warn(`[vision] locateAndTap blocked overlay self-tap y1000=${coords.y1000} label="${res?.label || ""}"`);
+      return { ok: false, reason: "overlay_self_tap_blocked" };
     }
 
     const { width, height, scale } = getScreenSizePx();
