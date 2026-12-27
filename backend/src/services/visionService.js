@@ -223,3 +223,95 @@ export const describeScreenStatus = async (base64, question, { includeTts = fals
         return { ok: false, reason: err?.message || "vision_error" };
     }
 };
+
+/**
+ * Pure parser for POST /api/media/find (exported for unit tests).
+ */
+export const parseMediaFindJson = (rawText, itemCount = 0) => {
+    const cleaned = String(rawText || "")
+        .replace(/^```json\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/```$/i, "")
+        .trim();
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (!match) return { ok: false, matchIndex: -1, reason: "invalid_json" };
+    let parsed = null;
+    try { parsed = JSON.parse(match[0]); } catch { return { ok: false, matchIndex: -1, reason: "invalid_json" }; }
+    const idx = Number(parsed?.matchIndex);
+    if (!parsed || parsed.ok !== true || !Number.isInteger(idx) || idx < 0 || idx >= itemCount) {
+        return { ok: false, matchIndex: -1, reason: String(parsed?.reason || "no_match").slice(0, 100) };
+    }
+    return {
+        ok: true,
+        matchIndex: idx,
+        label: String(parsed.label || "").slice(0, 80),
+        reason: String(parsed.reason || "matched").slice(0, 120),
+    };
+};
+
+/**
+ * Finds the best matching media item across a capped batch (<= 12) of compact JPEG thumbnails.
+ * Uses VISION_MODEL_PRIMARY (gemini-3.1-flash-lite) with hedged fallback.
+ */
+export const findMediaByThumbnails = async ({ query = "", thumbnails = [] } = {}) => {
+    const cleanQuery = String(query || "").trim();
+    const items = (Array.isArray(thumbnails) ? thumbnails : [])
+        .slice(0, 12)
+        .map((t, i) => ({
+            index: Number.isInteger(Number(t?.index)) ? Number(t.index) : i,
+            name: String(t?.name || `item_${i}`).slice(0, 60),
+            base64: stripDataUrlPrefix(t?.base64 || ""),
+        }))
+        .filter((t) => Boolean(t.base64));
+
+    if (!cleanQuery || items.length === 0) {
+        return { ok: false, matchIndex: -1, reason: "missing_query_or_thumbnails" };
+    }
+
+    const genAI = getClient();
+    const models = [...new Set(VISION_MODELS.map((m) => String(m || "").trim()).filter(Boolean))];
+    const parts = [
+        {
+            text: [
+                `Find the SINGLE image that best matches the user's description: "${cleanQuery}".`,
+                `There are ${items.length} thumbnails labeled index 0 to ${items.length - 1} in order.`,
+                'Return STRICT raw JSON only: {"ok":true|false,"matchIndex":<0..N-1 or -1>,"label":"<short label>","reason":"<brief reason>"}',
+            ].join("\n"),
+        },
+    ];
+    let totalBytes = 0;
+    for (let i = 0; i < items.length; i += 1) {
+        totalBytes += Math.round((items[i].base64.length * 3) / 4);
+        parts.push({ text: `Thumbnail index=${i} (${items[i].name}):` });
+        parts.push({ inlineData: { mimeType: "image/jpeg", data: items[i].base64 } });
+    }
+
+    const timer = createStepTimer("media:find");
+    try {
+        const { output, modelName, geminiMs } = await runWithHedgedChain({
+            models,
+            label: "media-find",
+            timeoutsMs: [MODEL_TIMEOUT_MS, MODEL_TIMEOUT_MS],
+            hedgeDelayMs: 2400,
+            bytes: totalBytes,
+            isFallbackError: () => true,
+            withTimeout,
+            fallbackChain: async () => { throw new Error("Media find chain exhausted"); },
+            runner: async (mName, reqSignal) => {
+                const model = genAI.getGenerativeModel({
+                    model: mName,
+                    generationConfig: { maxOutputTokens: 120, temperature: 0.1 },
+                });
+                const result = await model.generateContent(parts, reqSignal ? { signal: reqSignal } : undefined);
+                const text = String(result?.response?.text?.() || "").trim();
+                if (!text) throw new Error("Empty media-find response.");
+                return text;
+            },
+        });
+        const parsed = parseMediaFindJson(output, items.length);
+        console.log(`[media:find] model=${modelName} count=${items.length} bytes=${totalBytes} llm_ms=${geminiMs} ok=${parsed.ok} total=${timer.elapsed()}ms`);
+        return parsed;
+    } catch (err) {
+        return { ok: false, matchIndex: -1, reason: err?.message || "media_find_error" };
+    }
+};

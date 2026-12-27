@@ -1,6 +1,6 @@
 import express from "express";
 import { requireAuth } from "../middleware/authMiddleware.js";
-import { describeScreenStatus, locateTargetOnScreen } from "../services/visionService.js";
+import { describeScreenStatus, findMediaByThumbnails, locateTargetOnScreen } from "../services/visionService.js";
 import { planNextVisualStep } from "../services/visualAgentStep.js";
 
 const router = express.Router();
@@ -72,6 +72,20 @@ router.post("/step", async (req, res) => {
         maxSteps: req.body?.maxSteps,
         language: req.body?.language,
     });
+    return res.status(200).json(result);
+});
+
+/**
+ * POST /api/media/find (mounted at /api/vision/media/find — zero extra route files!)
+ * Body: { query: string, thumbnails: [{ index?, name?, base64 }] } (<= 12 items)
+ */
+router.post("/media/find", async (req, res) => {
+    const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+    const thumbnails = Array.isArray(req.body?.thumbnails) ? req.body.thumbnails : [];
+    if (!query || thumbnails.length === 0) {
+        return res.status(400).json({ ok: false, matchIndex: -1, reason: "query and thumbnails are required." });
+    }
+    const result = await findMediaByThumbnails({ query, thumbnails });
     return res.status(200).json(result);
 });
 

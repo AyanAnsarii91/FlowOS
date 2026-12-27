@@ -152,7 +152,7 @@ export const getScreenSignature = (nodes = []) => {
 const APP_ALIAS_GROUPS = [
   ["phonemaster", "phonemanager", "devicecare", "securitycenter"],
   ["files", "myfiles", "filesbygoogle", "filemanager"],
-  ["gallery", "photos", "myphotos", "googlephotos"],
+  ["gallery", "photos", "myphotos", "googlephotos", "colorosgallery", "oplusgallery", "oneplusgallery", "photosapp"],
   ["dialer", "phone", "contacts"],
   ["browser", "chrome", "internet"],
   ["playstore", "googleplay", "play"],

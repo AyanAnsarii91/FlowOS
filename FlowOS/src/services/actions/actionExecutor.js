@@ -169,7 +169,10 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
         if (replyRes?.ok) pendingAction = null;
         return replyRes;
       }
-      if ((pendingAction?.type === "FILE_DELETE" || pendingAction?.type === "FILE_OVERWRITE") && pendingAction.path) {
+      if (
+        (pendingAction?.type === "FILE_DELETE" || pendingAction?.type === "FILE_OVERWRITE") && pendingAction.path ||
+        (pendingAction?.type === "FILE_BULK_DELETE" && Array.isArray(pendingAction.paths))
+      ) {
         const res = await confirmPendingFileAction(pendingAction);
         pendingAction = null;
         return res;
@@ -238,16 +241,18 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
         };
         console.log("[action:instagram] phase=dispatch status=waiting_for_confirm type=IG_STORY_REPLY");
       }
-      if (type === "FILE_ACTION" && res?.waitingForConfirm && (res?.pendingType === "FILE_DELETE" || res?.pendingType === "FILE_OVERWRITE")) {
+      if (type === "FILE_ACTION" && res?.waitingForConfirm && (res?.pendingType === "FILE_DELETE" || res?.pendingType === "FILE_OVERWRITE" || res?.pendingType === "FILE_BULK_DELETE")) {
         pendingAction = {
           type: res.pendingType,
           path: res?.context?.path || res?.context?.target || "",
+          paths: res?.context?.paths || [],
+          permanent: Boolean(res?.permanent || res?.context?.permanent),
           content: res?.context?.content || "",
           ts: Date.now(),
         };
-          if (typeof __DEV__ !== "undefined" && __DEV__) {
-            console.log(`[action:files] phase=dispatch status=waiting_for_confirm type=${pendingAction.type} path="${pendingAction.path}"`);
-          }
+        if (typeof __DEV__ !== "undefined" && __DEV__) {
+          console.log(`[action:files] phase=dispatch status=waiting_for_confirm type=${pendingAction.type}`);
+        }
       }
       if (type === "SEND_WHATSAPP" || type === "WHATSAPP_SEND") {
         if (res?.waitingForConfirm) {

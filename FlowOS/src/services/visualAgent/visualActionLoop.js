@@ -21,6 +21,7 @@ import { MAX_FRAME_AGE_MS, getActiveSource, getLatestLiveFrame } from "../ai/liv
 import { compressUiTree, resolveTargetPoint } from "./uiTreeCompressor";
 import { checkSensitiveScreen, redactSensitiveNodes, requiresActionConfirmation } from "./visualSafetyGate";
 import { requestVisualStep } from "./visualActionClient";
+import { captureWithMaskFallback } from "../media/mediaAliasAndMask";
 
 const DEFAULT_MAX_STEPS = 12;
 const SETTLE_WAIT_MS = 650;
@@ -40,20 +41,21 @@ const getScreenPx = () => {
 };
 
 const defaultObserve = async () => {
-  let shot = null;
+  let streamShot = null;
   if (getActiveSource() === "screen") {
     const cached = getLatestLiveFrame("screen", { maxAgeMs: FRESH_STREAM_MAX_AGE_MS });
     if (cached && cached.base64 && !cached.isBlankOrBlack) {
-      shot = { ok: true, base64: cached.base64, isBlankOrBlack: false, source: "stream" };
+      streamShot = { ok: true, base64: cached.base64, isBlankOrBlack: false, source: "stream" };
     }
   }
-  if (!shot) {
-    const snap = await captureScreenBase64({ quality: 50, maxWidth: 540 });
-    shot = snap?.ok && snap?.base64
-      ? { ok: true, base64: snap.base64, isBlankOrBlack: false, source: "screenshot" }
-      : { ok: false, reason: snap?.reason || "capture_failed", isBlankOrBlack: false };
-  }
   const rawNodes = await getScreenTree();
+  const shot = await captureWithMaskFallback({
+    nodes: rawNodes,
+    streamShot,
+    captureScreenFn: captureScreenBase64,
+    quality: 50,
+    maxWidth: 540,
+  });
   return { shot, rawNodes };
 };
 

@@ -24,6 +24,9 @@ import {
   writeTextFileSafe,
 } from "../../native/system/files/fileManagerService";
 import { emitFileHud } from "./fileHudBus";
+import { readFile } from "../../native/system/files/filesService";
+import { moveToTrash, requiresBulkDeleteConfirm, restoreFromTrash } from "../../media/mediaTrashService";
+import { scanDuplicateMedia } from "../../media/mediaDuplicateScanner";
 import {
   getLastTargetFile,
   pickResultByIndex,
@@ -109,6 +112,13 @@ const runUndo = async () => {
       return { ok: true, code: "FILE_MOVED", message: `Wapas purani jagah rakh diya.` };
     }
   }
+  if (entry.type === "trash" && entry.trashedPath && entry.originalPath) {
+    const res = await restoreFromTrash(entry, { createFolderFn: createFolder, moveItemFn: moveItem, resolveUniquePathFn: resolveUniquePath });
+    if (res?.ok) {
+      emitFileHud({ mode: "reverted", title: "Restored from Trash", subtitle: res.name }, 4500);
+      return { ok: true, code: "FILE_MOVED", message: `${res.name} Trash se wapas restore kar diya.` };
+    }
+  }
   if (entry.type === "text" && typeof entry.previousContent === "string") {
     const res = await writeTextFileSafe(entry.path, entry.previousContent, { allowOverwrite: true });
     if (res?.ok) {
@@ -122,11 +132,31 @@ const runUndo = async () => {
 
 export const confirmPendingFileAction = async (pending) => {
   if (!pending) return { ok: false, message: "No pending file action." };
+  if (pending.type === "FILE_BULK_DELETE" && Array.isArray(pending.paths) && pending.paths.length > 0) {
+    let okCount = 0;
+    for (const p of pending.paths) {
+      const r = pending.permanent
+        ? await deleteItem(p)
+        : await moveToTrash(p, { createFolderFn: createFolder, moveItemFn: moveItem, resolveUniquePathFn: resolveUniquePath });
+      if (r?.ok) {
+        okCount += 1;
+        if (!pending.permanent && r.trashedPath) pushUndoEntry({ type: "trash", trashedPath: r.trashedPath, originalPath: p });
+      }
+    }
+    emitFileHud({ mode: okCount ? "reverted" : "error", title: pending.permanent ? `Deleted ${okCount}` : `Trashed ${okCount}`, subtitle: `${okCount}/${pending.paths.length} items` }, 4500);
+    return { ok: okCount > 0, code: "FILE_DELETED", message: `${okCount}/${pending.paths.length} items ${pending.permanent ? "permanently delete" : "Trash mein move"} ho gaye.` };
+  }
   if (pending.type === "FILE_DELETE" && pending.path) {
-    const delRes = await deleteItem(pending.path);
+    const isPerm = Boolean(pending.permanent);
+    const delRes = isPerm
+      ? await deleteItem(pending.path)
+      : await moveToTrash(pending.path, { createFolderFn: createFolder, moveItemFn: moveItem, resolveUniquePathFn: resolveUniquePath });
     if (delRes?.ok) {
-      emitFileHud({ mode: "reverted", title: "Deleted", subtitle: getBaseName(pending.path) }, 3500);
-      return { ok: true, code: "FILE_DELETED", context: { path: pending.path }, message: `${getBaseName(pending.path)} delete kar diya.` };
+      if (!isPerm && delRes.trashedPath) {
+        pushUndoEntry({ type: "trash", trashedPath: delRes.trashedPath, originalPath: pending.path });
+      }
+      emitFileHud({ mode: "reverted", title: isPerm ? "Deleted" : "Moved to Trash", subtitle: getBaseName(pending.path), canUndo: !isPerm, undoLabel: "Undo delete" }, 5500);
+      return { ok: true, code: "FILE_DELETED", context: { path: pending.path, trashed: !isPerm }, message: isPerm ? `${getBaseName(pending.path)} permanently delete kar diya.` : `${getBaseName(pending.path)} Trash mein bhej diya. Undo bol sakte ho.` };
     }
     emitFileHud({ mode: "error", title: "Delete failed", subtitle: delRes?.reason || "error" }, 4000);
     return { ok: false, code: "FILE_ERROR", message: "Delete nahi ho paya." };
@@ -283,11 +313,39 @@ export const runFileActionHandler = async (params = {}) => {
       return { ok: true, code: "FILE_CREATED", message: `${getBaseName(res.path)} update ho gaya. Undo bol sakte ho.` };
     }
 
-    if (op === "delete") {
+    if (op === "find_duplicates") {
+      const norm = normalizeSafePath(params.source || params.path || "Downloads");
+      if (!norm.ok) return { ok: false, code: "FILE_ERROR", message: friendlyErr(norm.reason) };
+      emitFileHud({ mode: "scanning", title: "Duplicate scan", subtitle: getBaseName(norm.path) });
+      const listed = await listFiles(norm.path);
+      const scan = await scanDuplicateMedia(listed?.items || [], { readBase64Fn: readFile });
+      const msg = scan.duplicateFileCount > 0
+        ? `${scan.groups.length} duplicate groups mile (${scan.duplicateFileCount} extra files).`
+        : "Koi duplicate file nahi mili.";
+      emitFileHud({ mode: "results", title: `${scan.duplicateFileCount} dupes`, subtitle: getBaseName(norm.path), items: scan.groups.flatMap((g) => g.items).slice(0, 8) }, 12000);
+      return { ok: true, code: "FILES_FOUND", context: { groups: scan.groups.length, duplicateFileCount: scan.duplicateFileCount, skippedLarge: scan.skippedLarge }, message: msg };
+    }
+
+    if (op === "delete" || op === "permanent_delete") {
+      const permanent = op === "permanent_delete" || Boolean(params.permanent);
+      if (Array.isArray(params.targets) && params.targets.length > 1) {
+        const safePaths = params.targets.map((p) => normalizeSafePath(p)).filter((r) => r.ok).map((r) => r.path);
+        const gate = requiresBulkDeleteConfirm(safePaths, { permanent });
+        emitFileHud({ mode: "confirm_required", title: `${gate.count} items`, subtitle: gate.sampleNames.join(", "), pendingType: "FILE_BULK_DELETE" }, 20000);
+        return { ok: true, waitingForConfirm: true, pendingType: "FILE_BULK_DELETE", context: { paths: safePaths, permanent, count: gate.count }, code: "FILE_DELETE_CONFIRM_REQUIRED", message: gate.prompt };
+      }
       const src = await resolveSourceItem(params);
       if (!src.ok) return src.ambiguous ? src : { ok: false, code: "FILE_NOT_FOUND", message: friendlyErr(src.reason) };
+      const gate = requiresBulkDeleteConfirm([src.item.path], { permanent });
+      if (!permanent) {
+        const tr = await moveToTrash(src.item.path, { createFolderFn: createFolder, moveItemFn: moveItem, resolveUniquePathFn: resolveUniquePath });
+        if (!tr.ok) return { ok: false, code: "FILE_ERROR", message: "Trash mein move nahi ho paya." };
+        pushUndoEntry({ type: "trash", trashedPath: tr.trashedPath, originalPath: src.item.path });
+        emitFileHud({ mode: "reverted", title: "Moved to Trash", subtitle: getBaseName(src.item.path), canUndo: true, undoLabel: "Undo delete" }, 6500);
+        return { ok: true, code: "FILE_DELETED", context: { path: src.item.path, trashed: true }, message: `${getBaseName(src.item.path)} Trash mein bhej diya. Undo bol sakte ho.` };
+      }
       emitFileHud({ mode: "confirm_required", title: "Delete permanently?", subtitle: getBaseName(src.item.path), pendingType: "FILE_DELETE", pendingPath: src.item.path }, 20000);
-      return { ok: true, waitingForConfirm: true, pendingType: "FILE_DELETE", code: "FILE_DELETE_CONFIRM_REQUIRED", context: { target: src.item.path, path: src.item.path }, message: `${getBaseName(src.item.path)} delete karne se pehle confirm karein.` };
+      return { ok: true, waitingForConfirm: true, pendingType: "FILE_DELETE", permanent: true, code: "FILE_DELETE_CONFIRM_REQUIRED", context: { target: src.item.path, path: src.item.path, permanent: true }, message: gate.prompt };
     }
 
     if (op === "scan_media") {
