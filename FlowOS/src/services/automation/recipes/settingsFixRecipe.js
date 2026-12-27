@@ -1,4 +1,4 @@
-import { getScreenTree } from "../../native/system/accessibilityService";
+import { getScreenTree } from "../../native/system/accessibility/accessibilityService";
 import { runGuidedFix } from "../guidedFixRunner";
 
 const SETTINGS_PKG = "com.android.settings";

@@ -1,8 +1,8 @@
-import { AVATAR_CONFIG_JS } from "./engine/avatarConfig";
-import { AVATAR_STAGE_JS } from "./engine/avatarStage";
-import { IDLE_MOTION_ENGINE_JS } from "./engine/idleMotionEngine";
-import { GESTURE_ENGINE_JS } from "./engine/gestureEngine";
-import { LIP_SYNC_ENGINE_JS } from "./engine/lipSyncEngine";
+import { AVATAR_CONFIG_JS } from "./engine/scene/avatarConfig";
+import { AVATAR_STAGE_JS } from "./engine/scene/avatarStage";
+import { IDLE_MOTION_ENGINE_JS } from "./engine/scene/idleMotionEngine";
+import { GESTURE_ENGINE_JS } from "./engine/scene/gestureEngine";
+import { LIP_SYNC_ENGINE_JS } from "./engine/lipsync/lipSyncEngine";
 
 /**
  * Generates self-contained HTML/CSS/JS for the 3D VRM avatar WebView.
@@ -256,6 +256,13 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           gestureEngine.trigger(msg.name, msg.intensity || 1.0);
           break;
         }
+        case "renderRate": {
+          const fps = Number(msg.fps);
+          if (Number.isFinite(fps)) {
+            targetFps = fps <= 0 ? 0 : Math.max(1, Math.min(60, fps));
+          }
+          break;
+        }
         default:
           break;
       }
@@ -304,8 +311,14 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     };
 
     const clock = new THREE.Clock();
-    const animate = () => {
+    let targetFps = 30;
+    let lastRenderTs = 0;
+    const animate = (nowTs) => {
       requestAnimationFrame(animate);
+      if (targetFps <= 0) { clock.getDelta(); return; }
+      const minInterval = 1000 / targetFps;
+      if (lastRenderTs > 0 && nowTs - lastRenderTs < minInterval) return;
+      lastRenderTs = nowTs;
       const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
 

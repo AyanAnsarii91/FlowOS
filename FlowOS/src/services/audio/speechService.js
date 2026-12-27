@@ -1,8 +1,8 @@
 import * as Speech from "expo-speech";
 import { createAudioPlayer } from "expo-audio";
 import { EncodingType, File, Paths } from "expo-file-system";
-import { buildAccurateVisemeTimeline } from "../../avatar/engine/visemeEngine";
-import { inferGestureAndEmotion } from "../../avatar/engine/visemeScheduler";
+import { buildAccurateVisemeTimeline } from "../../avatar/engine/lipsync/visemeEngine";
+import { inferGestureAndEmotion } from "../../avatar/engine/lipsync/visemeScheduler";
 
 const DEFAULT_LANGUAGE = "hi-IN";
 const DEFAULT_RATE = 0.96;

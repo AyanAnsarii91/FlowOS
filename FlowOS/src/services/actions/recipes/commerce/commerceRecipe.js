@@ -3,9 +3,9 @@ import {
   launchAppByPackage,
   nativeDelay,
   tapAt,
-} from "../../../native/system/accessibilityService";
-import { findNodes } from "../../../native/system/skydiveControlService";
-import { launchGenericIntent } from "../../../native/system/intentBridgeService";
+} from "../../../native/system/accessibility/accessibilityService";
+import { findNodes } from "../../../native/system/accessibility/skydiveControlService";
+import { launchGenericIntent } from "../../../native/system/accessibility/intentBridgeService";
 import { showActionPauseBanner } from "../../../native/ui/annotationOverlayService";
 import { setHudStatus } from "../../../hudBridge";
 import { locateAndTap } from "../../../ai/visionClient";

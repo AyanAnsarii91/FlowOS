@@ -13,7 +13,7 @@ import Animated, {
 import { Cloud, RefreshCw, WifiOff } from "lucide-react-native";
 
 import { API_BASE_URL, HEALTH_URL } from "../config/apiConfig";
-import { isOfflineOnlySync } from "../services/offline/offlineModeStore";
+import { isOfflineOnlySync } from "../services/offline/core/offlineModeStore";
 
 const SHOW_DELAY_MS = 1500;
 const REQUEST_TIMEOUT_MS = 35000;

@@ -4,7 +4,7 @@ import {
   launchAppByPackage,
   nativeDelay,
   tapAt,
-} from "../../../native/system/accessibilityService";
+} from "../../../native/system/accessibility/accessibilityService";
 import { isSafeScreen } from "../../recipeUtils";
 import { locateAndTap } from "../../../ai/visionClient";
 

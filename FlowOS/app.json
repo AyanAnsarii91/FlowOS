@@ -98,6 +98,7 @@
       "expo-sqlite",
       "expo-secure-store",
       "./plugins/withFlowNativeServices",
+      "./plugins/withExcludeDuplicateMmkv",
       "expo-background-task",
       "expo-image",
       "expo-sensors",

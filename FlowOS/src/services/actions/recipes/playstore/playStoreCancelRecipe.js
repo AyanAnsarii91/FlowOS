@@ -2,7 +2,7 @@ import {
   getScreenTree,
   isEnabled as isAccessibilityEnabled,
   tapAt,
-} from "../../../native/system/accessibilityService";
+} from "../../../native/system/accessibility/accessibilityService";
 import { clearPendingInstall } from "./playStoreInstallRecipe";
 
 const CANCEL_LABELS = ["cancel", "cancel all", "रद्द करें", "सभी को रद्द करें"];

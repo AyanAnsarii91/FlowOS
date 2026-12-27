@@ -12,19 +12,21 @@ import {
   hydrateLocalConfig,
   subscribeLocalConfig,
   updateLocalConfig,
-} from "../../../services/offline/offlineModeStore";
+} from "../../../services/offline/core/offlineModeStore";
 import {
   getTelemetrySnapshot,
   subscribeTelemetry,
-} from "../../../services/offline/localTelemetry";
-import { runOfflineTurn, stopAllOfflineOutput } from "../../../services/offline/offlineRouter";
-import { listenOnceOffline, stopOfflineStt } from "../../../services/offline/localSttService";
-import ModeSwitcherCard from "./ModeSwitcherCard";
-import ModelManagerCard from "./ModelManagerCard";
-import GenerationConfigCard from "./GenerationConfigCard";
-import LocalTtsCard from "./LocalTtsCard";
+} from "../../../services/offline/core/localTelemetry";
+import { runOfflineTurn, stopAllOfflineOutput } from "../../../services/offline/core/offlineRouter";
+import { listenOnceOffline, stopOfflineStt, getOfflineSttStatus } from "../../../services/offline/voice/localSttService";
+import { isModelLoaded } from "../../../services/offline/llm/litertManager";
+import { getVoiceManifest, getVoiceModelMeta } from "../../../services/offline/sherpa/localVoiceModelManager";
+import ModeSwitcherCard from "./cards/ModeSwitcherCard";
+import ModelManagerCard from "./cards/ModelManagerCard";
+import GenerationConfigCard from "./cards/GenerationConfigCard";
+import LocalTtsCard from "./cards/LocalTtsCard";
 import LocalVoiceModelsSection from "./LocalVoiceModelsSection";
-import TelemetryCard from "./TelemetryCard";
+import TelemetryCard from "./cards/TelemetryCard";
 
 export default function LocalAiSettingsScreen({ onBack }) {
   const { theme } = useAppTheme();
@@ -37,10 +39,15 @@ export default function LocalAiSettingsScreen({ onBack }) {
   const [testRunning, setTestRunning] = useState(false);
   const [testOutput, setTestOutput] = useState("");
   const [testStream, setTestStream] = useState("");
+  const [voiceManifest, setVoiceManifest] = useState({});
 
   useEffect(() => {
     hydrateLocalConfig().then(setConfig).catch(() => {});
-    const unsubCfg = subscribeLocalConfig(setConfig);
+    getVoiceManifest().then(setVoiceManifest).catch(() => {});
+    const unsubCfg = subscribeLocalConfig((next) => {
+      setConfig(next);
+      getVoiceManifest().then(setVoiceManifest).catch(() => {});
+    });
     const unsubTel = subscribeTelemetry(setTelemetry);
     return () => {
       unsubCfg?.();
@@ -145,6 +152,45 @@ export default function LocalAiSettingsScreen({ onBack }) {
           onSelectMode={(engineMode) => handleUpdateConfig({ engineMode })}
           blockedCalls={telemetry.cloudCallsBlocked}
         />
+
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Text style={[styles.cardTitle, { color: theme.text }]}>Active Offline Stack</Text>
+          <Text style={[styles.cardSub, { color: theme.textMuted }]}>
+            LLM: {config.selectedModelId || "lfm2.5-1.2b-instruct"} ({isModelLoaded() ? "Loaded" : "Unloaded"})
+          </Text>
+          {(() => {
+            const hiId = config.voiceModels?.hindiVoiceId || "hi_IN-rohan-medium";
+            const enId = config.voiceModels?.englishVoiceId || "en_US-ryan-medium";
+            const hiOk = Boolean(voiceManifest?.[hiId]);
+            const enOk = Boolean(voiceManifest?.[enId]);
+            const hiLbl = hiOk ? getVoiceModelMeta(hiId)?.name || hiId : "Not downloaded";
+            const enLbl = enOk ? getVoiceModelMeta(enId)?.name || enId : (hiOk ? "Not downloaded (using Hindi)" : "Not downloaded");
+            const sttLang = config.voiceModels?.sttLanguage || "auto";
+            const sttId = config.voiceModels?.sttModelId || "whisper-tiny";
+            const streamOk = Boolean(voiceManifest?.["streaming-zipformer-en-20m"]);
+            const sttInstalled = Boolean(voiceManifest?.[sttId]);
+            const sttStatus = getOfflineSttStatus();
+            const sttLbl = streamOk && sttLang === "en"
+              ? "Live Streaming (EN · Fast)"
+              : sttInstalled && sttStatus.engine === "sherpa_whisper"
+                ? `Whisper (${sttId === "streaming-zipformer-en-20m" ? "whisper-tiny" : sttId}) · Batch (${sttLang.toUpperCase()})`
+                : streamOk && sttLang !== "hi"
+                  ? "Live Streaming (EN · Fast)"
+                  : sttStatus.engine === "android_offline_stt"
+                    ? "Android Offline Backup"
+                    : "Unavailable";
+            return (
+              <>
+                <Text style={[styles.cardSub, { color: theme.textMuted }]}>
+                  TTS: Hindi: {hiLbl} · English: {enLbl}
+                </Text>
+                <Text style={[styles.cardSub, { color: theme.textMuted }]}>
+                  STT: {sttLbl}
+                </Text>
+              </>
+            );
+          })()}
+        </View>
 
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[styles.cardTitle, { color: theme.text }]}>Run Zero-Gemini Offline Test</Text>

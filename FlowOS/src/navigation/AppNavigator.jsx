@@ -10,13 +10,13 @@ import { useAppTheme } from "../store/useThemeStore";
 import { useAuthStore } from "../store/useAuthStore";
 import { useSessionStore } from "../store/useSessionStore";
 import FloatingTabBar from "../components/navigation/FloatingTabBar";
-import FlowScreen from "../screens/FlowScreen";
-import AvatarScreen from "../screens/AvatarScreen";
-import MemoryScreen from "../screens/MemoryScreen";
-import ControlScreen from "../screens/ControlScreen";
-import OnboardingScreen from "../screens/OnboardingScreen";
-import AuthScreen from "../screens/AuthScreen";
-import ProfileScreen from "../screens/ProfileScreen";
+import FlowScreen from "../screens/home/FlowScreen";
+import AvatarScreen from "../screens/home/AvatarScreen";
+import MemoryScreen from "../screens/manage/MemoryScreen";
+import ControlScreen from "../screens/manage/ControlScreen";
+import OnboardingScreen from "../screens/auth/OnboardingScreen";
+import AuthScreen from "../screens/auth/AuthScreen";
+import ProfileScreen from "../screens/manage/ProfileScreen";
 
 export default function AppNavigator() {
   const { theme, isDark } = useAppTheme();

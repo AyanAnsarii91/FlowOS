@@ -1,5 +1,5 @@
-import { clickButtonByText, isEnabled as isAccessibilityEnabled, scroll } from "../../../native/system/accessibilityService";
-import { sendMediaKey } from "../../../native/system/jarvisUtilsService";
+import { clickButtonByText, isEnabled as isAccessibilityEnabled, scroll } from "../../../native/system/accessibility/accessibilityService";
+import { sendMediaKey } from "../../../native/system/device/jarvisUtilsService";
 
 const MEDIA_KEY_MAP = {
   PLAY: "play",

@@ -1,4 +1,4 @@
-import { callContact, dialNumber } from "../../../native/system/callingService";
+import { callContact, dialNumber } from "../../../native/system/personal/callingService";
 
 /**
  * CALL_PHONE / MAKE_CALL / CALL_CONTACT recipe:

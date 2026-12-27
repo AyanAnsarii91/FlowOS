@@ -5,7 +5,7 @@ import {
   nativeDelay,
   tapAt,
   typeText,
-} from "../native/system/accessibilityService";
+} from "../native/system/accessibility/accessibilityService";
 import { searchContacts } from "../native/comms/commsService";
 import { isSafeScreen } from "../actions/recipeUtils";
 import { createStepTimer } from "../../utils/stepTimer";

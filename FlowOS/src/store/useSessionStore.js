@@ -4,6 +4,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { askAssistant, askAssistantAudio, deleteMemory, fetchMemories, requestProactiveCheckIn, saveMemory } from "../services/ai/apiClient";
 import { loadCalendarContext } from "../services/context/calendarContext";
+import { isOfflineOnlySync } from "../services/offline/core/offlineModeStore";
+import { speakLocalOffline } from "../services/offline/voice/localTtsService";
+import { getFocusStoreSnapshot } from "../services/focus/focusStore";
 import { speakReply, stopSpeaking } from "../services/audio/speechService";
 import { executeDeviceAction } from "../services/actions/actionExecutor";
 import { tryLocalFastPath } from "../utils/localIntentRouter";
@@ -34,7 +37,7 @@ const normalizeMemory = (doc) => ({
 
 const INITIAL_EVENTS = [
   createEvent("system", "Ambient engine armed — awaiting session."),
-  createEvent("audio", "Earbuds profile synced (Bluetooth ready)."),
+  createEvent("audio", "Audio routed to phone mic (no earbuds active)."),
 ];
 
 export const useSessionStore = create(
@@ -80,7 +83,8 @@ export const useSessionStore = create(
         awakeUntil: 0,
         timeRemaining: DEFAULT_DURATION_SECONDS,
         orbState: "idle",
-        earbudsConnected: true,
+        earbudsConnected: false,
+  audioInputSource: "phone", // "phone" | "buds" | "wired"
         micPermissionStatus: "undetermined",
         isRecording: false,
         isThinking: false,
@@ -133,11 +137,25 @@ export const useSessionStore = create(
           set({ timeRemaining: timeRemaining - 1 });
         },
 
+        setAudioInputSource: (source, reason = "route_change") =>
+          set((s) => {
+            const normalized = source === "buds" || source === "wired" ? source : "phone";
+            const nextEarbuds = normalized === "buds" || normalized === "wired";
+            if (s.audioInputSource === normalized && s.earbudsConnected === nextEarbuds) return s;
+            console.log(`[audio:ui] source=${normalized} reason=${reason}`);
+            return { audioInputSource: normalized, earbudsConnected: nextEarbuds };
+          }),
         toggleEarbuds: () =>
-          set((s) => ({
-            earbudsConnected: !s.earbudsConnected,
-            timelineEvents: [createEvent("audio", !s.earbudsConnected ? "Bluetooth earbuds connected." : "Bluetooth earbuds disconnected."), ...s.timelineEvents].slice(0, MAX_TIMELINE_EVENTS),
-          })),
+          set((s) => {
+            const nextEarbuds = !s.earbudsConnected;
+            const nextSource = nextEarbuds ? "buds" : "phone";
+            console.log(`[audio:ui] source=${nextSource} reason=manual_toggle`);
+            return {
+              earbudsConnected: nextEarbuds,
+              audioInputSource: nextSource,
+              timelineEvents: [createEvent("audio", nextEarbuds ? "Bluetooth earbuds selected." : "Switched to phone mic."), ...s.timelineEvents].slice(0, MAX_TIMELINE_EVENTS),
+            };
+          }),
 
         simulateAlert: () =>
           set((s) => ({
@@ -214,6 +232,16 @@ export const useSessionStore = create(
         handleProactiveCheckIn: async () => {
           const { isActive, isSpeaking, isThinking, recentReplies } = get();
           if (!isActive || isSpeaking || isThinking) return { ok: true, silent: true };
+          if (isOfflineOnlySync()) {
+            const h = new Date().getHours();
+            const greet = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+            const activeBlock = getFocusStoreSnapshot().activeBlock;
+            const localReply = activeBlock
+              ? `${greet}! Your focus block "${activeBlock.title}" is running. Stay locked in.`
+              : `${greet}! I'm running offline and ready whenever you need me.`;
+            try { await speakLocalOffline(localReply, { emotion: "happy" }); } catch { /* non-fatal */ }
+            return { ok: true, silent: false, offline: true, reply: localReply };
+          }
           try {
             const calendarContext = await loadCalendarContext(18);
             const res = await requestProactiveCheckIn({ recentReplies, calendarContext });

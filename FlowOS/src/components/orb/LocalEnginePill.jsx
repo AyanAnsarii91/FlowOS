@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { getLocalConfigSync, subscribeLocalConfig } from "../../services/offline/offlineModeStore";
-import { getTelemetrySnapshot, subscribeTelemetry } from "../../services/offline/localTelemetry";
+import { getLocalConfigSync, subscribeLocalConfig } from "../../services/offline/core/offlineModeStore";
+import { getTelemetrySnapshot, subscribeTelemetry } from "../../services/offline/core/localTelemetry";
 
 /**
  * Subtle isolated session pill shown only when mode is hybrid_auto or offline_only.

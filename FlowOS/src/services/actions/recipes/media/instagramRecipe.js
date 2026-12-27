@@ -6,7 +6,7 @@ import {
   launchAppByPackage,
   scroll,
   tapAt,
-} from "../../../native/system/accessibilityService";
+} from "../../../native/system/accessibility/accessibilityService";
 import { isSafeScreen, openUrlWithFallback, sleep } from "../../recipeUtils";
 
 const isOnReelsScreen = (nodes = []) =>

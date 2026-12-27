@@ -1,6 +1,6 @@
 import { saveMemory } from "../ai/apiClient";
-import { isOfflineOnlySync } from "../offline/offlineModeStore";
-import { getCurrentNetworkState } from "../native/system/contextService";
+import { isOfflineOnlySync } from "../offline/core/offlineModeStore";
+import { getCurrentNetworkState } from "../native/system/telemetry/contextService";
 import {
   getFocusStoreSnapshot,
   getPackageLabel,

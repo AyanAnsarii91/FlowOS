@@ -5,7 +5,7 @@ import {
   isEnabled as isAccessibilityEnabled,
   performDelayedSmartTap,
   tapAt,
-} from "../../../native/system/accessibilityService";
+} from "../../../native/system/accessibility/accessibilityService";
 import { openUrlWithFallback, sleep, tapNodeCenter } from "../../recipeUtils";
 
 const YT_PACKAGE = "com.google.android.youtube";

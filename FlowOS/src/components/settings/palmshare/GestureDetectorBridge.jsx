@@ -3,12 +3,12 @@ import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { X } from "lucide-react-native";
 
-import { buildGestureDetectorHtml } from "../../../services/palmshare/gestureDetector";
+import { buildGestureDetectorHtml } from "../../../services/palmshare/capture/gestureDetector";
 import {
   handleGestureDetectionMessage,
   registerGestureWebViewInjector,
   setGestureEngineStatus,
-} from "../../../services/palmshare/palmShareGestureController";
+} from "../../../services/palmshare/capture/palmShareGestureController";
 
 const GESTURE_LABELS = {
   open_palm: "✋ Open Palm",

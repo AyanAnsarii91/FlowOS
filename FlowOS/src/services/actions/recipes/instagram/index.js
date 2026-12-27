@@ -1,8 +1,8 @@
-import { runIgReelsFlow } from "./igReelsFlow";
-import { runIgReelWatchFlow } from "./igReelWatchFlow";
-import { runIgStoryFlow, sendStoryReplyConfirmed } from "./igStoryFlow";
-import { publishInstagramConfirmed, runIgPublishFlow } from "./igPublishFlow";
-import { runIgAccountFlow } from "./igAccountFlow";
+import { runIgReelsFlow } from "./flows/igReelsFlow";
+import { runIgReelWatchFlow } from "./flows/igReelWatchFlow";
+import { runIgStoryFlow, sendStoryReplyConfirmed } from "./flows/igStoryFlow";
+import { publishInstagramConfirmed, runIgPublishFlow } from "./flows/igPublishFlow";
+import { runIgAccountFlow } from "./flows/igAccountFlow";
 
 export {
   runIgReelsFlow,

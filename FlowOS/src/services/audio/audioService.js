@@ -36,6 +36,15 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Session-level mic routing & active recorder tracking (prevents SCO flapping)
 let scoSessionActive = false;
 let activeInputSource = "phone"; // "bluetooth" | "phone"
+let audioSourceListener = null;
+
+export const setAudioSourceListener = (cb) => {
+  audioSourceListener = typeof cb === "function" ? cb : null;
+};
+
+const emitAudioSource = (next, reason) => {
+  try { audioSourceListener?.(next, reason); } catch { /* safe ignore */ }
+};
 let activeRecorder = null;
 let chunkStartedAt = 0;
 let peakDb = -Infinity;
@@ -91,6 +100,7 @@ export const enableSessionMicRouting = async () => {
       scoSessionActive = true;
       activeInputSource = "bluetooth";
       console.log("[audio] input=bluetooth");
+      emitAudioSource("buds", "sco_started");
       return "bluetooth";
     }
   } catch (err) {
@@ -101,6 +111,7 @@ export const enableSessionMicRouting = async () => {
   scoSessionActive = false;
   activeInputSource = "phone";
   console.log("[audio] input=phone");
+  emitAudioSource("phone", "sco_fallback");
   return "phone";
 };
 
@@ -112,6 +123,7 @@ export const disableSessionMicRouting = async () => {
   activeInputSource = "phone";
   await stopBluetoothSco().catch(() => {});
   console.log("[audio] input=phone (session_ended)");
+  emitAudioSource("phone", "session_ended");
 };
 
 /**

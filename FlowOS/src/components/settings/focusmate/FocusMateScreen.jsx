@@ -7,8 +7,8 @@ import { ArrowLeft, CheckCircle2, Pause, Play, Square, Timer } from "lucide-reac
 
 import { useAppTheme } from "../../../store/useThemeStore";
 import { useResponsive } from "../../../utils/responsive";
-import { hasUsageAccess, openUsageAccessSettings } from "../../../services/native/system/usageStatsService";
-import { openExactAlarmSettings } from "../../../services/native/system/exactAlarmService";
+import { hasUsageAccess, openUsageAccessSettings } from "../../../services/native/system/telemetry/usageStatsService";
+import { openExactAlarmSettings } from "../../../services/native/system/personal/exactAlarmService";
 import { canDrawOverlays, openOverlaySettings } from "../../../services/native/ui/skydiveExtrasService";
 import {
   addFocusBlock,

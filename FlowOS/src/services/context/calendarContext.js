@@ -1,4 +1,4 @@
-import { getUpcomingEvents } from "../native/system/calendarService";
+import { getUpcomingEvents } from "../native/system/personal/calendarService";
 import { hasRuntimePermission } from "../permissions/jitPermissions";
 
 const MAX_EVENTS = 8;

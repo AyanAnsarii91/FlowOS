@@ -1,11 +1,11 @@
 import { askAssistant } from "../ai/apiClient";
-import { isOfflineOnlySync } from "../offline/offlineModeStore";
-import { getUpcomingEvents } from "../native/system/calendarService";
+import { isOfflineOnlySync } from "../offline/core/offlineModeStore";
+import { getUpcomingEvents } from "../native/system/personal/calendarService";
 import {
   cancelTrigger,
   listTriggers,
   scheduleExactTrigger,
-} from "../native/system/exactAlarmService";
+} from "../native/system/personal/exactAlarmService";
 import { addMemoryChunk, replaceFocusBlocks } from "./focusStore";
 import { getFocusContextSnippet } from "./focusRagEngine";
 

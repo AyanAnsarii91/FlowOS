@@ -10,6 +10,8 @@ const describePending = (pending) => {
   switch (pending.type) {
     case "FILE_DELETE":
       return { title: "Delete file?", detail: pending.path || "Selected item" };
+    case "FILE_OVERWRITE":
+      return { title: "Overwrite existing file?", detail: pending.path || "Selected item" };
     case "IG_PUBLISH":
       return {
         title: `Publish Instagram ${pending.mode === "reel" ? "Reel" : "Post"}?`,

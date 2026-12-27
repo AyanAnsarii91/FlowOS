@@ -13,9 +13,10 @@ import {
   downloadVoiceModel,
   getTotalVoiceStorageMb,
   getVoiceManifest,
-} from "../../../services/offline/localVoiceModelManager";
-import { isSherpaAvailable, unloadAllSherpa } from "../../../services/offline/sherpaVoiceEngine";
-import { speakLocalOffline } from "../../../services/offline/localTtsService";
+} from "../../../services/offline/sherpa/localVoiceModelManager";
+import { isSherpaAvailable, unloadAllSherpa } from "../../../services/offline/sherpa/sherpaVoiceEngine";
+import { unloadStreamingStt } from "../../../services/offline/sherpa/sherpaStreamingStt";
+import { speakLocalOffline } from "../../../services/offline/voice/localTtsService";
 
 const STT_LANGS = [
   { id: "auto", label: "Auto" },
@@ -68,14 +69,14 @@ export default function LocalVoiceModelsSection({ voiceModels = {}, onUpdateVoic
 
   const handleDelete = async (id) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    await unloadAllSherpa();
+    await Promise.all([unloadAllSherpa(), unloadStreamingStt()]);
     await deleteVoiceModel(id);
     await refresh();
   };
 
   const handleClearAll = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    await unloadAllSherpa();
+    await Promise.all([unloadAllSherpa(), unloadStreamingStt()]);
     await clearAllVoiceModels();
     setStatusMsg("Cleared all voice models.");
     await refresh();
@@ -249,7 +250,7 @@ export default function LocalVoiceModelsSection({ voiceModels = {}, onUpdateVoic
         <Text style={[styles.hinglishText, { color: theme.accentText }]}>Test Mixed Hinglish Neural Voice</Text>
       </Pressable>
 
-      <Text style={[styles.miniLabel, { color: theme.textMuted }]}>WHISPER STT LANGUAGE</Text>
+      <Text style={[styles.miniLabel, { color: theme.textMuted }]}>OFFLINE STT LANGUAGE</Text>
       <View style={styles.row}>
         {STT_LANGS.map((l) => {
           const active = (voiceModels.sttLanguage || "auto") === l.id;
@@ -264,11 +265,14 @@ export default function LocalVoiceModelsSection({ voiceModels = {}, onUpdateVoic
           );
         })}
       </View>
+      <Text style={[styles.modelMeta, { color: theme.textMuted }]}>
+        Streaming runs in English mode; Auto &amp; Hindi modes use Whisper Tiny.
+      </Text>
 
       {renderGroup("OFFLINE MIC (STT) MODEL", "stt", voiceModels.sttModelId, (id) => onUpdateVoiceModels?.({ sttModelId: id }), Mic)}
 
       <View style={styles.row}>
-        <Pressable onPress={() => unloadAllSherpa().then(() => setStatusMsg("Unloaded sherpa engines to free RAM."))} style={[styles.footerBtn, { backgroundColor: theme.surfaceSoft, borderColor: theme.border }]}>
+        <Pressable onPress={() => Promise.all([unloadAllSherpa(), unloadStreamingStt()]).then(() => setStatusMsg("Unloaded sherpa engines to free RAM."))} style={[styles.footerBtn, { backgroundColor: theme.surfaceSoft, borderColor: theme.border }]}>
           <Text style={[styles.btnText, { color: theme.text }]}>Free RAM</Text>
         </Pressable>
         <Pressable onPress={handleClearAll} style={[styles.footerBtn, styles.delBtn]}>

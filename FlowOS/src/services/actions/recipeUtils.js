@@ -1,5 +1,5 @@
 import { Linking } from "react-native";
-import { getScreenTree, tapAt } from "../native/system/accessibilityService";
+import { getScreenTree, tapAt } from "../native/system/accessibility/accessibilityService";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

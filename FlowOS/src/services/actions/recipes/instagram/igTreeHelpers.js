@@ -6,7 +6,7 @@ import {
   launchAppByPackage,
   nativeDelay,
   tapAt,
-} from "../../../native/system/accessibilityService";
+} from "../../../native/system/accessibility/accessibilityService";
 import { locateAndTap } from "../../../ai/visionClient";
 import { isSafeScreen, openUrlWithFallback } from "../../recipeUtils";
 import { createStepTimer } from "../../../../utils/stepTimer";

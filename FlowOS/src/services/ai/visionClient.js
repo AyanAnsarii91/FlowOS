@@ -1,12 +1,12 @@
 import { Dimensions, PixelRatio } from "react-native";
 import client from "./apiClient";
 import { captureScreenBase64, moveMascotTo } from "../native/ui/skydiveExtrasService";
-import { tapAt } from "../native/system/accessibilityService";
+import { tapAt } from "../native/system/accessibility/accessibilityService";
 import { getActiveSource, getLatestLiveFrame } from "./liveFrameCache";
 import { captureCameraFrame } from "../camera/cameraActionBridge";
 import { createStepTimer } from "../../utils/stepTimer";
-import { isOfflineOnlySync } from "../offline/offlineModeStore";
-import { recordBlockedCloudCall } from "../offline/localTelemetry";
+import { isOfflineOnlySync } from "../offline/core/offlineModeStore";
+import { recordBlockedCloudCall } from "../offline/core/localTelemetry";
 
 const DEFAULT_QUALITY = 45;
 const DEFAULT_MAX_WIDTH = 540;

@@ -1,4 +1,4 @@
-import { clickButtonByText, isEnabled as isAccessibilityEnabled, typeText } from "../../../native/system/accessibilityService";
+import { clickButtonByText, isEnabled as isAccessibilityEnabled, typeText } from "../../../native/system/accessibility/accessibilityService";
 import { openUrlWithFallback, sleep, waitForNode } from "../../recipeUtils";
 import { locateAndTap } from "../../../ai/visionClient";
 

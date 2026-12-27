@@ -10,14 +10,14 @@ import {
   swipe,
   tapAt,
   typeText,
-} from "../native/system/accessibilityService";
+} from "../native/system/accessibility/accessibilityService";
 import { openUrlWithFallback } from "./recipeUtils";
 import { askAboutScreen } from "../ai/visionClient";
 import { getActiveSource } from "../ai/liveFrameCache";
 import { runCameraAction } from "../camera/cameraActionBridge";
-import { getInstalledApps } from "../native/system/deviceExtraService";
-import { deleteItem } from "../native/system/filesService";
+import { getInstalledApps } from "../native/system/device/deviceExtraService";
 import { runFileActionRecipe } from "./recipes/files/fileActionRecipe";
+import { confirmPendingFileAction } from "./files/fileActionHandlers";
 import { runAlarmRecipe } from "./recipes/system/alarmRecipe";
 import { runYoutubeRecipe } from "./recipes/media/youtubeRecipe";
 import { publishInstagramConfirmed, runInstagramAction, runIgReelsFlow, sendStoryReplyConfirmed } from "./recipes/instagram";
@@ -181,14 +181,10 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
         if (replyRes?.ok) pendingAction = null;
         return replyRes;
       }
-      if (pendingAction?.type === "FILE_DELETE" && pendingAction.path) {
-        const targetPath = pendingAction.path;
-        const delRes = await deleteItem(targetPath);
+      if ((pendingAction?.type === "FILE_DELETE" || pendingAction?.type === "FILE_OVERWRITE") && pendingAction.path) {
+        const res = await confirmPendingFileAction(pendingAction);
         pendingAction = null;
-        console.log(`[action:files] phase=confirm_delete status=${delRes?.ok ? "ok" : "fail"}`);
-        return delRes?.ok
-          ? { ok: true, code: "FILE_DELETED", context: { path: targetPath } }
-          : { ok: false, code: "FILE_ERROR", context: { op: "delete", path: targetPath, reason: delRes?.reason || "delete_failed" } };
+        return res;
       }
       const res = await sendDraftOnly(options);
       console.log(
@@ -254,13 +250,14 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
         };
         console.log("[action:instagram] phase=dispatch status=waiting_for_confirm type=IG_STORY_REPLY");
       }
-      if (type === "FILE_ACTION" && res?.waitingForConfirm && res?.pendingType === "FILE_DELETE") {
+      if (type === "FILE_ACTION" && res?.waitingForConfirm && (res?.pendingType === "FILE_DELETE" || res?.pendingType === "FILE_OVERWRITE")) {
         pendingAction = {
-          type: "FILE_DELETE",
+          type: res.pendingType,
           path: res?.context?.path || res?.context?.target || "",
+          content: res?.context?.content || "",
           ts: Date.now(),
         };
-        console.log(`[action:files] phase=dispatch status=waiting_for_confirm path="${pendingAction.path}"`);
+        console.log(`[action:files] phase=dispatch status=waiting_for_confirm type=${pendingAction.type} path="${pendingAction.path}"`);
       }
       if (type === "SEND_WHATSAPP" || type === "WHATSAPP_SEND") {
         if (res?.waitingForConfirm) {

@@ -3,8 +3,8 @@ import {
   isEnabled as isAccessibilityEnabled,
   nativeDelay,
   tapAt,
-} from "../../../native/system/accessibilityService";
-import { performImeAction } from "../../../native/system/skydiveControlService";
+} from "../../../native/system/accessibility/accessibilityService";
+import { performImeAction } from "../../../native/system/accessibility/skydiveControlService";
 import { isSafeScreen, openUrlWithFallback } from "../../recipeUtils";
 import { locateAndTap } from "../../../ai/visionClient";
 import { createStepTimer } from "../../../../utils/stepTimer";

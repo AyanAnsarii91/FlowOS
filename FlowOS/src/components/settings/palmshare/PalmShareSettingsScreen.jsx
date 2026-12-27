@@ -13,12 +13,12 @@ import {
   setOnboardingDismissed,
   subscribePalmShareStore,
   updatePalmShareSettings,
-} from "../../../services/palmshare/palmShareStore";
+} from "../../../services/palmshare/core/palmShareStore";
 import {
   grabScreenshotFile,
   pickAnyFile,
   pickRecentMediaItem,
-} from "../../../services/palmshare/palmShareGrabber";
+} from "../../../services/palmshare/capture/palmShareGrabber";
 import {
   cancelActiveTransfer,
   checkPalmSharePermissions,
@@ -33,7 +33,7 @@ import {
   startScanning,
   stopSession,
   subscribePalmShareState,
-} from "../../../services/palmshare/palmShareController";
+} from "../../../services/palmshare/core/palmShareController";
 
 import {
   checkGestureCameraPermission,
@@ -42,15 +42,15 @@ import {
   startGestureMode,
   stopGestureMode,
   subscribeGestureState,
-} from "../../../services/palmshare/palmShareGestureController";
+} from "../../../services/palmshare/capture/palmShareGestureController";
 
 import GestureDetectorBridge from "./GestureDetectorBridge";
 import PalmShareOnboardingModal from "./PalmShareOnboardingModal";
-import PalmShareModeCard from "./PalmShareModeCard";
-import PalmSharePeersCard from "./PalmSharePeersCard";
-import PalmSharePermissionsCard from "./PalmSharePermissionsCard";
-import PalmShareSecurityCard from "./PalmShareSecurityCard";
-import PalmShareHistoryCard from "./PalmShareHistoryCard";
+import PalmShareModeCard from "./cards/PalmShareModeCard";
+import PalmSharePeersCard from "./cards/PalmSharePeersCard";
+import PalmSharePermissionsCard from "./cards/PalmSharePermissionsCard";
+import PalmShareSecurityCard from "./cards/PalmShareSecurityCard";
+import PalmShareHistoryCard from "./cards/PalmShareHistoryCard";
 
 export default function PalmShareSettingsScreen({ onBack }) {
   const { theme } = useAppTheme();

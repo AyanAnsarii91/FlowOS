@@ -653,7 +653,7 @@ Sender Phone                                       Receiver Phone
   - Complete PalmShare gesture pipeline (`camera/` + MediaPipe → `nearby/` → `files/`).
   - User-defined custom automation instructions persisted per account.
 
-### Contributing Guidelines
+## Contributing Guidelines
 1. **Keep every file under 500 lines.** If a module grows past ~400 lines, split it into a focused sibling class inside the same domain sub-package.
 2. **Respect domain sub-packages.** Place new Kotlin code inside the matching folder under `flownative/` (`accessibility/`, `clock/`, `comms/`, `device/`, `files/`, `media/`, `notifications/`, `overlay/`, `triggers/`, `voice/`).
 3. **Keep Expo `Name("...")` strings stable.** Renaming a module name breaks JS wrappers across existing dev builds.
@@ -694,6 +694,25 @@ A reproducible benchmark harness is planned under `benchmarks/` (no published be
 
 ### Known Risks & Mitigations
 - **`AccessibilityService` abuse potential:** Accessibility APIs can read visible screen text and dispatch taps. FlowOS mitigates this via explicit opt-in sessions, a hardware double-tap Volume Down panic stop, local-first processing, and strict no-auto-pay / `isSafeScreen` pausing.
+
+---
+
+## Recent Architecture & Offline Voice Upgrades
+
+### Master Offline Voice Pipeline (Zero-Gemini · 100% On-Device)
+- **Single-Flight Turn State Machine (`offlineTurnLoop.js`):** Strict phase progression (`BOOT_WARMING → IDLE → LISTENING → THINKING → SYNTHESIZING → SPEAKING → COOLDOWN`) eliminates Turn 1 CPU thrashing by pre-warming neural TTS before arming the foreground mic, shows honest `Thinking…` / `Preparing voice…` states until real audio begins, and triggers subtle `<150ms` haptic acknowledgment at `speechEndMs`.
+- **Direct Native `AudioTrack` TTS + Dual-Slot LRU Pool (`sherpaTtsPool.js`):** Migrated to a single `createStreamingTTS()` dual-slot LRU pool (`max = 2` warm voices: Hindi `rohan` + English `ryan`, `0ms` swap reload) feeding float PCM directly into native Android `AudioTrack` (`startPcmPlayer` / `writePcmChunk` / `stopPcmPlayer`) — zero temp `.wav` writes, zero ExoPlayer setup lag, instant barge-in cancellation, and a lazy **Tier 0 Reflex PCM Cache** (up to 10 short phrases ≤ 3.2s) for instant repeat responses.
+- **Stage 3 Live Streaming STT (`sherpaStreamingStt.js` + `offlineSttAdapter.js`):** Optional on-device English streaming via `sherpa-onnx` `OnlineRecognizer` (`streaming-zipformer-en-20m`, component-wise int8 pruning preserving `decoder*.onnx` when unquantized, `100–200ms` chunk batching, throttled live captions, endpoint detection, instant tap-to-stop). Decoupled `offlineSttAdapter.js` guarantees at most **1 STT engine** (Streaming EN vs Whisper Tiny HI/EN) resides in 6 GB RAM at any time.
+- **Model-Agnostic Plain-Text Voice Profile (`localVoiceProfile.js`):** Drops slow JSON wrappers for plain spoken text, strips `<think>...</think>`, markdown, `\uFFFD`, and dual-language translation tails (`In Hindi:` / `In English:`), enforces script-aware token budgets (English `24–28` tok / `22` thermal, Hindi Devanagari `48–56` tok / `76` detail), trims `max_tokens` cleanly to the last sentence boundary, and infers avatar mood with `0` LLM tokens.
+- **GPU (OpenCL) Crash-Guard & Benchmark (`llmBackendGuard.js` + `GenerationConfigCard.jsx`):** `AUTO / CPU / GPU (OpenCL)` backend selector with `gpu_probe_in_progress` crash-guard (sets flag before GPU load, runs 1-token smoke decode, auto-locks safely back to CPU if the previous run died natively) plus a one-tap **Benchmark CPU vs GPU** runner saved per `modelId`.
+- **Avatar 3D Frame Throttling (`vrmViewerHtml.js` + `useLipSync.js`):** Dynamically throttles Three.js `requestAnimationFrame` down to `2 fps` during `THINKING` / `action_running` (freeing Mali-G57 GPU & A76 CPU bandwidth) and restores smooth `30 fps` during `SPEAKING` with clamped `clock.getDelta() <= 0.05`.
+- **Hallucination Shield & Fuzzy Tier 0 Intents (`pcmVadHelper.js` + `localIntentRouter.js`):** Adaptive floor-relative VAD trimming, sliding-window Whisper repetition deduplication, non-speech artifact filtering (`(sad music)`, `[music]`, `[BLANK_AUDIO]`, `"Thank you for watching."`), and phonetic wake/greeting aliases (`"high floor"`, `"hi flo"`, `"hey flow"`, time/date/identity) executing with `0` LLM calls.
+- **Smoothed Telemetry (`localTelemetry.js`):** EWMA smoothing eliminates jittery mid-stall `t/s` spikes during prefill, paired with unified `[offline:turn]` micro-trace logging (`tts_mode`, `tts_cache`, `tier0_cache`, `end_drift_ms`, `backend`, `filtered`).
+
+### Scalable Modular Folder Architecture & Build Fixes
+- **Strict `<= 5` Code Files per Folder:** Reorganized 11 overcrowded folders (`89` moved files, `325` rewritten imports, `0` unresolved imports, `0` circular dependencies, `0` files ≥ 500 lines) across `services/native/system/` (`accessibility/`, `files/`, `device/`, `telemetry/`, `personal/`), `services/offline/` (`core/`, `llm/`, `voice/`, `sherpa/`), `screens/` (`auth/`, `home/`, `manage/`), `hooks/` (`voice/`, `sync/`), `avatar/engine/` (`lipsync/`, `scene/`), `services/palmshare/`, `services/actions/files/`, `recipes/instagram/flows/`, `components/orb/live/`, and settings `cards/`.
+- **Jarvis Voice File Operations & HUD:** End-to-end `FILE_ACTION` pipeline (`list`, `search`, `stat`, `copy`, `move`, `rename`, `read`, `write`, `mkdir`, `delete`, `scanMedia`) with `FileJarvisHud` and offline Hinglish/English routing.
+- **EAS Duplicate MMKV Gradle Fix (`plugins/withExcludeDuplicateMmkv.js`):** Excludes conflicting `com.tencent:mmkv-shared` from Gradle resolution while preserving `io.github.zhongwuzw:mmkv:2.4.1` for `react-native-mmkv`.
 
 ---
 

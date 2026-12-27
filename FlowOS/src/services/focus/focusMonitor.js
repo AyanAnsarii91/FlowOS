@@ -1,9 +1,9 @@
 import * as Notifications from "expo-notifications";
-import { globalAction, isEnabled as isAccessibilityEnabled } from "../native/system/accessibilityService";
-import { addUserUnlockListener, startContextWatch } from "../native/system/contextService";
-import { getForegroundAppFallback } from "../native/system/usageStatsService";
+import { globalAction, isEnabled as isAccessibilityEnabled } from "../native/system/accessibility/accessibilityService";
+import { addUserUnlockListener, startContextWatch } from "../native/system/telemetry/contextService";
+import { getForegroundAppFallback } from "../native/system/telemetry/usageStatsService";
 import { canDrawOverlays, showStatusPill } from "../native/ui/skydiveExtrasService";
-import { speakLocalOffline } from "../offline/localTtsService";
+import { speakLocalOffline } from "../offline/voice/localTtsService";
 import {
   getActiveElapsedSec,
   getFocusStoreSnapshot,

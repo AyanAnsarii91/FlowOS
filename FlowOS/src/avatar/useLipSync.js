@@ -15,6 +15,7 @@ export const useLipSync = ({ webViewRef, isReady }) => {
   const orbState = useSessionStore((s) => s.orbState);
   const ephemeralAction = useSessionStore((s) => s.ephemeralAction);
   const startedRef = useRef(false);
+  const preparedRef = useRef(false);
 
   const dispatch = (msg) => {
     try {
@@ -36,6 +37,9 @@ export const useLipSync = ({ webViewRef, isReady }) => {
     else if (ephemeralAction) mode = "action_running";
     else if (isActiveStore) mode = "listening";
     dispatch({ type: "state", mode });
+    // Throttle 3D WebGL loop to free Mali-G57 GPU / A76 CPU during THINKING & synthesis
+    const fps = mode === "speaking" ? 30 : (mode === "thinking" || mode === "action_running") ? 2 : 20;
+    dispatch({ type: "renderRate", fps });
 
     const emotion =
       orbState === "alert" ? "sad" : isSpeakingStore ? "happy" : mode === "listening" ? "fun" : "neutral";
@@ -49,6 +53,7 @@ export const useLipSync = ({ webViewRef, isReady }) => {
 
     const unsubscribe = subscribeSpeechState((ev = {}) => {
       if (ev.phase === "prepare") {
+        preparedRef.current = true;
         dispatch({
           type: "prepare",
           timeline: ev.timeline || [],
@@ -76,6 +81,7 @@ export const useLipSync = ({ webViewRef, isReady }) => {
 
       if (ev.phase === "barge_in") {
         startedRef.current = false;
+        preparedRef.current = false;
         dispatch({ type: "barge_in" });
         return;
       }
@@ -86,7 +92,8 @@ export const useLipSync = ({ webViewRef, isReady }) => {
           dispatch({ type: "emotion", name: ev.emotion, weight: w });
         }
         if (ev.gesture) dispatch({ type: "gesture", name: ev.gesture });
-        if (Array.isArray(ev.timeline) && ev.timeline.length > 0 && !startedRef.current) {
+        if (!preparedRef.current && Array.isArray(ev.timeline) && ev.timeline.length > 0 && !startedRef.current) {
+          preparedRef.current = true;
           dispatch({
             type: "prepare",
             timeline: ev.timeline,
@@ -94,6 +101,7 @@ export const useLipSync = ({ webViewRef, isReady }) => {
             source: ev.source || "fallback",
             mood: ev.mood || "calm",
             energy: ev.energy || 1.0,
+            energyEnv: ev.energyEnv || null,
             audioBase64: ev.audioBase64 || null,
           });
         }
@@ -106,8 +114,9 @@ export const useLipSync = ({ webViewRef, isReady }) => {
             energy: ev.energy || 1.0,
           });
         }
-      } else if (startedRef.current) {
+      } else if (startedRef.current || preparedRef.current) {
         startedRef.current = false;
+        preparedRef.current = false;
         dispatch({ type: "stop" });
       }
     });

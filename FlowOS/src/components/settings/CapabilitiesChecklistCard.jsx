@@ -17,16 +17,16 @@ import {
 
 import { useAppTheme } from "../../store/useThemeStore";
 import { useSessionStore } from "../../store/useSessionStore";
-import { isEnabled as isAccessibilityEnabled, openAccessibilitySettings } from "../../services/native/system/accessibilityService";
+import { isEnabled as isAccessibilityEnabled, openAccessibilitySettings } from "../../services/native/system/accessibility/accessibilityService";
 import {
   isIgnoringBatteryOptimizations,
   requestIgnoreBatteryOptimizations,
-} from "../../services/native/system/systemService";
+} from "../../services/native/system/device/systemService";
 import { canDrawOverlays, openOverlaySettings } from "../../services/native/ui/skydiveExtrasService";
-import { getUpcomingEvents } from "../../services/native/system/calendarService";
+import { getUpcomingEvents } from "../../services/native/system/personal/calendarService";
 import { isBluetoothHeadsetConnected } from "../../services/native/voice/bluetoothScoService";
-import { checkPermissionStatus, openPermissionScreen } from "../../services/native/system/intentBridgeService";
-import { openAutoStartSettings } from "../../services/native/system/deviceControlService";
+import { checkPermissionStatus, openPermissionScreen } from "../../services/native/system/accessibility/intentBridgeService";
+import { openAutoStartSettings } from "../../services/native/system/device/deviceControlService";
 
 const openAppSettingsSafe = () => {
   try { Linking.openSettings().catch(() => {}); } catch { /* safe ignore */ }

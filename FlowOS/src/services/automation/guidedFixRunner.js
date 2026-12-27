@@ -6,7 +6,7 @@ import {
   nativeDelay,
   tapAt,
   typeText,
-} from "../native/system/accessibilityService";
+} from "../native/system/accessibility/accessibilityService";
 import {
   addOverlayStopListener,
   canDrawOverlays,

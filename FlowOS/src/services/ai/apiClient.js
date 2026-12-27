@@ -8,8 +8,8 @@ import {
   buildWsUrl,
 } from "../../config/apiConfig";
 import { createStepTimer } from "../../utils/stepTimer";
-import { isAiCloudEndpoint, isOfflineOnlySync } from "../offline/offlineModeStore";
-import { recordBlockedCloudCall } from "../offline/localTelemetry";
+import { isAiCloudEndpoint, isOfflineOnlySync } from "../offline/core/offlineModeStore";
+import { recordBlockedCloudCall } from "../offline/core/localTelemetry";
 
 export { API_BASE_URL, WS_BASE_URL, LIVE_VOICE_WS_URL, HEALTH_URL };
 
@@ -180,13 +180,28 @@ export const requestProactiveCheckIn = async ({ recentReplies = [], calendarCont
   }
 };
 
+let memoryStatsCache = { data: null, ts: 0 };
+let memoryStatsInFlight = null;
+const MEMORY_STATS_TTL_MS = 8000;
+
 export const fetchMemoryStats = async () => {
-  try {
-    const { data } = await client.get("/api/memory/stats");
-    return data;
-  } catch (error) {
-    throw new Error(extractErrorMessage(error));
+  const now = Date.now();
+  if (memoryStatsCache.data && now - memoryStatsCache.ts < MEMORY_STATS_TTL_MS) {
+    return memoryStatsCache.data;
   }
+  if (memoryStatsInFlight) return memoryStatsInFlight;
+  memoryStatsInFlight = (async () => {
+    try {
+      const { data } = await client.get("/api/memory/stats");
+      memoryStatsCache = { data, ts: Date.now() };
+      return data;
+    } catch (error) {
+      throw new Error(extractErrorMessage(error));
+    } finally {
+      memoryStatsInFlight = null;
+    }
+  })();
+  return memoryStatsInFlight;
 };
 
 export const fetchPersonalization = async () => {

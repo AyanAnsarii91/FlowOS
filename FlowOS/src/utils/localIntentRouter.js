@@ -1,4 +1,5 @@
 import { matchLocalFastPath } from "../services/actions/localFastPath";
+import { matchOfflineFileIntent } from "./localFileIntent";
 
 const norm = (s) =>
   String(s || "")
@@ -22,13 +23,34 @@ const APP_ALIASES = [
 
 const CLOUD_ONLY_RE = /\b(weather|mausam|news|stock|score|match|search web|google pe|online search)\b/i;
 
+const formatLocalTime = (hiOnly) => {
+  const now = new Date();
+  const h24 = now.getHours();
+  const m = String(now.getMinutes()).padStart(2, "0");
+  const period = h24 >= 12 ? (hiOnly ? "शाम" : "PM") : (hiOnly ? "सुबह" : "AM");
+  const h12 = h24 % 12 || 12;
+  return hiOnly ? `अभी ${h12} बजकर ${m} मिनट हुए हैं।` : `It is ${h12}:${m} ${period}.`;
+};
+
+const formatLocalDate = (hiOnly) => {
+  const now = new Date();
+  if (hiOnly) {
+    const monthsHi = ["जनवरी", "फरवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"];
+    return `आज ${now.getDate()} ${monthsHi[now.getMonth()]} ${now.getFullYear()} है।`;
+  }
+  const label = now.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+  return `Today is ${label}.`;
+};
+
 /**
  * Single consolidated deterministic local intent router (< 50ms, zero LLM/cloud calls).
- * Reuses localFastPath.js for Scroll/Volume/Brightness and adds common offline app/system/camera actions.
+ * Reuses localFastPath.js for Scroll/Volume/Brightness and adds common offline app/system/camera
+ * plus instant greeting/identity/time/date replies.
  */
-export const matchOfflineIntent = (transcript) => {
+export const matchOfflineIntent = (transcript, voiceCaps = null) => {
   const t = norm(transcript);
   if (!t) return null;
+  const hiOnly = Boolean(voiceCaps?.hasHi && !voiceCaps?.hasEn);
 
   // 1. Reuse existing fast-path for scroll / volume / brightness
   const fast = matchLocalFastPath(transcript);
@@ -44,6 +66,34 @@ export const matchOfflineIntent = (transcript) => {
   if (/^(?:stop|pause|chup|quiet|ruko|shant|band karo)$/.test(t)) {
     return { action: { type: "STOP_SPEECH", payload: {} }, reply: "", emotion: "neutral" };
   }
+
+  // 2a. Zero-LLM high-frequency conversational turns (time / date / greetings / identity)
+  if (/^(?:hi|hello|hey|namaste|hi flow|hi flo|i flow|hey flow|hey flo|high floor|high flow|hello flow|oye flow|sun flow|good morning|good evening)$/.test(t)) {
+    return {
+      action: null,
+      reply: hiOnly ? "नमस्ते, मैं फ्लो ओएस हूँ। बताइए क्या मदद करूँ?" : "Hi, I am FlowOS. How can I help?",
+      emotion: "happy",
+    };
+  }
+  if (/\b(what is your name|what s your name|who are you|tell me (?:something )?about yourself|introduce yourself|tumhara naam|aapka naam|kaun ho|apna naam)\b/.test(t)) {
+    return {
+      action: null,
+      reply: hiOnly
+        ? "मैं फ्लो ओएस हूँ, आपका ऑफ़लाइन एआई वॉइस साथी।"
+        : "I am FlowOS, your offline AI voice companion.",
+      emotion: "happy",
+    };
+  }
+  if (/\b(what time|time kya|kitne baje|kya time|current time|samay kya)\b/.test(t)) {
+    return { action: null, reply: formatLocalTime(hiOnly), emotion: "focused" };
+  }
+  if (/\b(what is today.?s date|what date|aaj ki date|aaj kaun si tarikh|tarikh kya|today date)\b/.test(t)) {
+    return { action: null, reply: formatLocalDate(hiOnly), emotion: "focused" };
+  }
+
+  // 2b. Offline Hinglish/English Jarvis file commands (zero Gemini)
+  const fileHit = matchOfflineFileIntent(t);
+  if (fileHit) return fileHit;
 
   // 3. Return to FlowOS / navigation
   if (/\b(return to flow|open flow|flowos khol|wapas aa ja|apna app khol)\b/.test(t)) {

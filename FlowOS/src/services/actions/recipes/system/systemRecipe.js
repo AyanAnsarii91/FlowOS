@@ -1,14 +1,14 @@
 import { Platform } from "react-native";
 import * as IntentLauncher from "expo-intent-launcher";
-import { globalAction } from "../../../native/system/accessibilityService";
-import { openInternetPanel } from "../../../native/system/systemService";
+import { globalAction } from "../../../native/system/accessibility/accessibilityService";
+import { openInternetPanel } from "../../../native/system/device/systemService";
 import {
   getBrightness,
   getVolume,
   openWriteSettings,
   setBrightness,
   setVolume,
-} from "../../../native/system/deviceUtilsService";
+} from "../../../native/system/device/deviceUtilsService";
 
 const GLOBAL_ACTIONS = new Set([
   "BACK",
