@@ -258,7 +258,9 @@ export const askAboutScreen = async (question, options = {}) => {
       {
         imageBase64: shot.base64,
         question: cleanQuestion,
-        includeTts: Boolean(options.includeTts),
+        includeTts: Boolean(options.includeTts) && !Boolean(options.skipTts),
+        ...(options.skipTts ? { skipTts: true } : {}),
+        ...(options.replyLangOverride ? { replyLangOverride: options.replyLangOverride } : {}),
         visionMode,
       },
       { timeout: options.timeoutMs || REQUEST_TIMEOUT_MS }
@@ -276,6 +278,7 @@ export const askAboutScreen = async (question, options = {}) => {
         mimeType: res.mimeType || null,
         lipSync: res.lipSync || null,
         ttsMs: Number(res.ttsMs) || 0,
+        ttsSkipped: Boolean(res.ttsSkipped),
       };
     }
     return { ok: false, reason: res?.reason || "empty_answer" };

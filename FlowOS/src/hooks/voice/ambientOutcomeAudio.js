@@ -4,6 +4,44 @@ import { abandonDuckFocus, requestDuckFocus } from "../../services/native/voice/
 import { sendControlFrame, stopNativeSpeech } from "../../services/native/voice/voiceService";
 import { speakReply } from "../../services/audio/speechService";
 import { sanitizeSpokenNarration, shouldSuppressDuplicateNarration } from "../../services/visualAgent/visualVoiceBridge";
+import { getLocalSherpaVoiceReadiness, speakWithLocalSherpa, stopLocalSherpa } from "../../services/offline/hybrid/hybridSherpaSpeaker";
+
+export const getHybridVoiceFlags = async () => {
+  if (useSessionStore.getState().voiceOutputMode !== "local_sherpa") {
+    return { skipTts: false, replyLangOverride: null, readiness: { ready: false } };
+  }
+  const readiness = await getLocalSherpaVoiceReadiness();
+  if (!readiness.ready) {
+    console.warn("[HybridVoice] local_sherpa selected but no voice downloaded — keeping cloud audio for this turn");
+    return { skipTts: false, replyLangOverride: null, readiness };
+  }
+  return { skipTts: true, replyLangOverride: readiness.isEnglishOnly ? "en" : null, readiness };
+};
+
+export const pushHybridWakeConfig = async () => {
+  const { skipTts, replyLangOverride } = await getHybridVoiceFlags();
+  sendControlFrame({ type: "wake_config", skipTts, replyLangOverride }).catch(() => {});
+  return { skipTts, replyLangOverride };
+};
+
+export const playWithHybridSherpa = async (text, { onPostDone = null } = {}) => {
+  try { await stopNativeSpeech(); } catch { /* safe ignore */ }
+  try { await requestDuckFocus(); } catch { /* safe ignore */ }
+  try {
+    return await speakWithLocalSherpa(text, {
+      onStart: () => useSessionStore.setState({ isSpeaking: true, orbState: "speaking" }),
+      onDone: () => {
+        const activeNow = useSessionStore.getState().isActive;
+        useSessionStore.setState({ isSpeaking: false, orbState: activeNow ? "listening" : "idle" });
+        onPostDone?.();
+      },
+    });
+  } finally {
+    try { await abandonDuckFocus(); } catch { /* safe ignore */ }
+  }
+};
+
+export { stopLocalSherpa };
 
 /**
  * Plays a base64 neural TTS clip with single-channel audio focus locking
@@ -37,6 +75,11 @@ export const playBase64WithFocus = async (spoken, audioBase64, lipSync = null) =
 export const speakNeuralPlainText = async (rawText) => {
   const text = sanitizeSpokenNarration(rawText);
   if (!text || shouldSuppressDuplicateNarration(text)) return false;
+  const { skipTts } = await getHybridVoiceFlags();
+  if (skipTts) {
+    const res = await playWithHybridSherpa(text);
+    return Boolean(res?.ok);
+  }
   try {
     const { data } = await client.post("/api/assistant/speak", { text }, { timeout: 6500 });
     if (data?.audioBase64) {
@@ -59,6 +102,7 @@ export const speakActionOutcome = async (outcomeOrText, userTranscript = "") => 
   let spoken = "";
   let audioBase64 = null;
   let lipSync = null;
+  const { skipTts } = await getHybridVoiceFlags();
   if (outcomeOrText && typeof outcomeOrText === "object" && outcomeOrText.code) {
     const narrTimer = Date.now();
     const narrated = await narrateActionOutcome({
@@ -66,6 +110,7 @@ export const speakActionOutcome = async (outcomeOrText, userTranscript = "") => 
       ok: Boolean(outcomeOrText.ok),
       context: outcomeOrText.context || {},
       userTranscript,
+      skipTts,
     });
     console.log(
       `[narrate:timing-split] code=${outcomeOrText.code} http_fetch_ms=${narrated?.httpFetchMs ?? -1} json_parse_ms=${narrated?.jsonParseMs ?? -1} res_bytes=${narrated?.resBytes ?? 0} total_http_ms=${Date.now() - narrTimer}`
@@ -77,6 +122,11 @@ export const speakActionOutcome = async (outcomeOrText, userTranscript = "") => 
     spoken = outcomeOrText;
   }
   if (!spoken) return;
+
+  if (skipTts && !audioBase64) {
+    await playWithHybridSherpa(spoken);
+    return;
+  }
 
   if (audioBase64) {
     try {
@@ -100,6 +150,12 @@ export const handleVisionAnswerAudio = async (res, lastUserTranscript = "") => {
   const answerText = String(res?.answer || res?.message || "").trim();
   if (res?.answer) {
     sendControlFrame({ type: "context", lastVisionSummary: String(res.answer).slice(0, 220) }).catch(() => {});
+  }
+  if (res?.ttsSkipped && answerText) {
+    const playStart = Date.now();
+    await playWithHybridSherpa(answerText);
+    const playMs = Date.now() - playStart;
+    return { narrateMs: playMs, visionExtra: ` hybrid_sherpa_ms=${playMs}` };
   }
   if (res?.audioBase64) {
     try {

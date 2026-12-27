@@ -143,6 +143,8 @@ export const attachLiveVoiceWs = (server) => {
             isCharging: false,
             audioSource: "phone",
             language: "en",
+            skipTts: false,
+            replyLangOverride: null,
         };
         const ambientBatch = [];
         let wsClosed = false;
@@ -216,17 +218,16 @@ export const attachLiveVoiceWs = (server) => {
                 const wordCount = greet.split(/\s+/).filter(Boolean).length;
                 console.log(`[liveVoiceWs] greeting source=${greetSource} ms=${greetMs} words=${wordCount}`);
 
-                // Reserve follow-up window after estimated TTS playback finishes
-                const estTtsMs = Math.max(1500, wordCount * 380);
-                awakeUntil = Date.now() + estTtsMs + (wakeConfig.followupWindowMs || FOLLOW_UP_WINDOW_MS);
+                const greetDurMs = Math.max(1500, wordCount * 380);
+                awakeUntil = Date.now() + greetDurMs + (wakeConfig.followupWindowMs || FOLLOW_UP_WINDOW_MS);
                 pushWakeState("FOLLOWUP_WINDOW", awakeUntil);
-                safeSend(ws, { type: "reply", requestId: 0, text: greet, emotion: "happy", avatarAction: "wave", action: null, params: {} });
-
+                const skipGreetTts = Boolean(wakeConfig.skipTts);
+                safeSend(ws, { type: "reply", requestId: 0, text: greet, emotion: "happy", avatarAction: "wave", action: null, params: {}, ...(skipGreetTts ? { ttsSkipped: true } : {}) });
+                if (skipGreetTts) { console.log(`[liveVoiceWs] greeting tts_ms=0 tts_skipped=true`); return; }
                 const tts = await synthesizeSpeechWithMeta(greet);
                 if (wsClosed) return;
                 if (tts?.audioBase64) {
-                    const durMs = Number(tts?.lipSync?.durationMs) || estTtsMs;
-                    awakeUntil = Date.now() + durMs + (wakeConfig.followupWindowMs || FOLLOW_UP_WINDOW_MS);
+                    awakeUntil = Date.now() + (Number(tts?.lipSync?.durationMs) || greetDurMs) + (wakeConfig.followupWindowMs || FOLLOW_UP_WINDOW_MS);
                     pushWakeState("FOLLOWUP_WINDOW", awakeUntil);
                     safeSend(ws, { type: "audio", data: tts.audioBase64, lipSync: tts.lipSync || null });
                 }
@@ -259,6 +260,8 @@ export const attachLiveVoiceWs = (server) => {
                             isCharging: msg.isCharging !== undefined ? Boolean(msg.isCharging) : wakeConfig.isCharging,
                             audioSource: msg.audioSource ? String(msg.audioSource).slice(0, 16) : wakeConfig.audioSource,
                             language: msg.language === "hi" ? "hi" : (msg.language === "en" ? "en" : wakeConfig.language),
+                            skipTts: msg.skipTts !== undefined ? Boolean(msg.skipTts) : wakeConfig.skipTts,
+                            replyLangOverride: msg.replyLangOverride === "en" ? "en" : (msg.replyLangOverride === null ? null : wakeConfig.replyLangOverride),
                         };
                         if (resolveFirstConfig) { resolveFirstConfig(); resolveFirstConfig = null; }
                     } else if (msg?.type === "context") {
@@ -344,7 +347,8 @@ export const attachLiveVoiceWs = (server) => {
                     abortController.signal,
                     activePending,
                     activeContext && Date.now() - activeContext.ts < 120000 ? activeContext : null,
-                    recentTurns
+                    recentTurns,
+                    wakeConfig.replyLangOverride
                 );
                 if (isStale() || !shot.transcript || shot.intent === "noise") return;
 
@@ -358,7 +362,7 @@ export const attachLiveVoiceWs = (server) => {
                 if (shot.intent !== "addressed_to_ai") return;
                 const isScreenQuery = shot.action?.type === "SCREEN_QUERY";
                 const isVisualTask = shot.action?.type === "VISUAL_TASK";
-                const skipPreTts = isScreenQuery || isVisualTask;
+                const skipPreTts = isScreenQuery || isVisualTask || Boolean(wakeConfig.skipTts);
                 if (!skipPreTts && !shot.reply) return;
 
                 // Dynamic standby gate: bypass wake word when awake or pendingAction; ignore 45s grace during media playback
@@ -426,7 +430,7 @@ export const attachLiveVoiceWs = (server) => {
                     lastActionAt = Date.now();
                 }
                 pushTurn("user", shot.transcript);
-                if (!skipPreTts && shot.reply) {
+                if (!isScreenQuery && !isVisualTask && shot.reply) {
                     pushTurn("assistant", shot.reply);
                     recentSpokenReplies.push({ text: shot.reply, ts: Date.now() });
                     while (recentSpokenReplies.length > 2) recentSpokenReplies.shift();
@@ -434,17 +438,12 @@ export const attachLiveVoiceWs = (server) => {
                 awakeUntil = Date.now() + (wakeConfig.followupWindowMs || 7000);
                 pushWakeState("FOLLOWUP_WINDOW", awakeUntil);
                 safeSend(ws, {
-                    type: "reply",
-                    requestId,
-                    text: skipPreTts ? "" : shot.reply,
-                    emotion: shot.emotion || "neutral",
-                    avatarAction: shot.avatarAction || "none",
-                    action: action?.type || null,
-                    params: action?.payload || {},
+                    type: "reply", requestId, text: (isScreenQuery || isVisualTask) ? "" : shot.reply,
+                    emotion: shot.emotion || "neutral", avatarAction: shot.avatarAction || "none",
+                    action: action?.type || null, params: action?.payload || {},
+                    ...(wakeConfig.skipTts ? { ttsSkipped: true } : {}),
                 });
-
                 const ttsStep = turnTimer.mark();
-                // Skip blind pre-action TTS on SCREEN_QUERY & VISUAL_TASK; chunk long explanations for fast first audio & instant barge-in!
                 let ttsMs = 0;
                 if (!skipPreTts && shot.reply) {
                     const chunks = splitSpeechChunks(shot.reply);
@@ -452,18 +451,13 @@ export const attachLiveVoiceWs = (server) => {
                         if (isStale()) return;
                         const cRes = await synthesizeSpeechWithMeta(chunks[ci], undefined, { action: action?.type });
                         if (isStale()) return;
-                        if (cRes?.audioBase64) {
-                            safeSend(ws, { type: "audio", data: cRes.audioBase64, lipSync: cRes.lipSync || null, chunkIndex: ci, totalChunks: chunks.length });
-                        }
+                        if (cRes?.audioBase64) safeSend(ws, { type: "audio", data: cRes.audioBase64, lipSync: cRes.lipSync || null, chunkIndex: ci, totalChunks: chunks.length });
                         if (ci === 0) ttsMs = turnTimer.mark().dt;
                     }
                 }
                 const sendMs = turnTimer.mark().dt;
                 lastReplyAt = Date.now();
-
-                console.log(
-                    `[ws:timing] turn=#${requestId} reqId=${requestId} bytes=${buffer.length} frame_gap_ms=${frameGapMs} auth_ctx_ms=${authCtxMs} db_ms=${dbMs} gemini_ms=${shot.geminiMs} tts_ms=${ttsMs} send_ms=${sendMs} dt=${sendMs}ms total=${turnTimer.elapsed()}ms action=${action?.type || "none"}`
-                );
+                console.log(`[ws:timing] turn=#${requestId} reqId=${requestId} bytes=${buffer.length} frame_gap_ms=${frameGapMs} auth_ctx_ms=${authCtxMs} db_ms=${dbMs} gemini_ms=${shot.geminiMs} tts_ms=${ttsMs}${wakeConfig.skipTts ? " tts_skipped=true" : ""} send_ms=${sendMs} dt=${sendMs}ms total=${turnTimer.elapsed()}ms action=${action?.type || "none"}`);
                 void ttsStep;
             } catch (err) {
                 if (err?.name === "AbortError" || isStale()) return;

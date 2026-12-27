@@ -240,12 +240,12 @@ export const clearChatMemories = async () => {
   }
 };
 
-export const narrateActionOutcome = async ({ code, ok, context = {}, userTranscript = "" }) => {
+export const narrateActionOutcome = async ({ code, ok, context = {}, userTranscript = "", skipTts = false }) => {
   const timer = createStepTimer("narrate-client");
   try {
     const resp = await client.post(
       "/api/assistant/narrate",
-      { code, ok, context, userTranscript },
+      { code, ok, context, userTranscript, ...(skipTts ? { skipTts: true } : {}) },
       { timeout: 10000 }
     );
     const httpFetchMs = timer.mark().dt;

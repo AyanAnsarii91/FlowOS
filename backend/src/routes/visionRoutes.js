@@ -45,9 +45,11 @@ router.post("/ask", async (req, res) => {
         });
     }
 
-    const includeTts = Boolean(req.body?.includeTts);
+    const skipTts = Boolean(req.body?.skipTts);
+    const includeTts = Boolean(req.body?.includeTts) && !skipTts;
+    const replyLangOverride = req.body?.replyLangOverride === "en" ? "en" : null;
     const visionMode = typeof req.body?.visionMode === "string" ? req.body.visionMode.trim().slice(0, 32) : "screen";
-    const result = await describeScreenStatus(imageBase64, question, { includeTts, visionMode });
+    const result = await describeScreenStatus(imageBase64, question, { includeTts, skipTts, replyLangOverride, visionMode });
     return res.status(200).json(result);
 });
 

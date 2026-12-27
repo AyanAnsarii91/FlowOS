@@ -84,6 +84,7 @@ export const useSessionStore = create(
         focusMateEnabled: false,
         palmShareEnabled: false,
         autoSendExplicitMessage: true,
+        voiceOutputMode: "cloud_neural", // "cloud_neural" | "local_sherpa"
 
         // Runtime session, wake & voice state
         isActive: false,
@@ -119,6 +120,8 @@ export const useSessionStore = create(
         setAwakeWindowMs: (ms) =>
           set({ awakeWindowMs: Math.max(5000, Math.min(30000, Number(ms) || DEFAULT_AWAKE_WINDOW_MS)) }),
         toggleMediaDucking: () => set((s) => ({ mediaDucking: !s.mediaDucking })),
+        setVoiceOutputMode: (mode) =>
+          set({ voiceOutputMode: mode === "local_sherpa" ? "local_sherpa" : "cloud_neural" }),
         setLeanCoreMode: (enabled) =>
           set((s) => {
             const on = Boolean(enabled);
@@ -363,6 +366,7 @@ export const useSessionStore = create(
         focusMateEnabled: s.focusMateEnabled,
         palmShareEnabled: s.palmShareEnabled,
         autoSendExplicitMessage: s.autoSendExplicitMessage,
+        voiceOutputMode: s.voiceOutputMode,
       }),
     }
   )

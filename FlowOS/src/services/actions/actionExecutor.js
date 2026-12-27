@@ -281,7 +281,7 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
       const qTimer = createStepTimer("screen_query");
       const question = String(params.question || params.query || "What is on the screen right now?").trim();
       const preferredSource = params.source || getActiveSource() || null;
-      const res = await askAboutScreen(question, { includeTts: true, preferredSource });
+      const res = await askAboutScreen(question, { includeTts: !options?.skipTts, skipTts: Boolean(options?.skipTts), replyLangOverride: options?.replyLangOverride || null, preferredSource });
       console.log(`[exec:timing] action=SCREEN_QUERY source=${res?.source || preferredSource || "none"} facing=${res?.facing || "none"} ok=${Boolean(res?.ok)} vision_tts_ms=${res?.ttsMs || 0} ${qTimer.mark().fmt}`);
       return {
         ok: Boolean(res?.ok),

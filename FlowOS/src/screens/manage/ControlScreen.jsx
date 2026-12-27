@@ -13,6 +13,9 @@ import { CHARACTERS, DEFAULT_CHARACTER_ID } from "../../avatar/characters";
 import { fetchMemoryStats } from "../../services/ai/apiClient";
 import { isEnabled as isAccessibilityEnabled, openAccessibilitySettings } from "../../services/native/system/accessibility/accessibilityService";
 import CapabilitiesChecklistCard from "../../components/settings/CapabilitiesChecklistCard";
+import { getLocalSherpaVoiceReadiness, releaseLocalSherpaIfUnused } from "../../services/offline/hybrid/hybridSherpaSpeaker";
+import { pushHybridWakeConfig } from "../../hooks/voice/ambientOutcomeAudio";
+import { isOfflineOnlySync } from "../../services/offline/core/offlineModeStore";
 import PersonalizeFlowScreen from "../auth/PersonalizeFlowScreen";
 import MemoryStorageScreen from "./MemoryStorageScreen";
 import OfflineModelCard from "../../components/settings/OfflineModelCard";
@@ -37,16 +40,20 @@ export default function ControlScreen({ onOpenProfile }) {
   const setSelectedCharacterId = useSessionStore((s) => s.setSelectedCharacterId);
   const focusMateEnabled = useSessionStore((s) => Boolean(s.focusMateEnabled));
   const palmShareEnabled = useSessionStore((s) => Boolean(s.palmShareEnabled));
+  const voiceOutputMode = useSessionStore((s) => s.voiceOutputMode || "cloud_neural");
+  const setVoiceOutputMode = useSessionStore((s) => s.setVoiceOutputMode);
 
   const [subScreen, setSubScreen] = useState(null); // null | "personalize" | "storage" | "voice" | "automation"
   const [storageSubtitle, setStorageSubtitle] = useState("Tap to view usage");
   const [accessEnabled, setAccessEnabled] = useState(false);
+  const [sherpaReady, setSherpaReady] = useState({ ready: false, voiceLabel: "", isEnglishOnly: false });
 
   const refreshMeta = () => {
     fetchMemoryStats()
       .then((res) => setStorageSubtitle(`${formatBytes(res.usedBytes)} / ${formatBytes(res.limitBytes)} used`))
       .catch(() => {});
     isAccessibilityEnabled().then(setAccessEnabled).catch(() => {});
+    getLocalSherpaVoiceReadiness().then(setSherpaReady).catch(() => {});
   };
 
   useEffect(() => {
@@ -95,6 +102,39 @@ export default function ControlScreen({ onOpenProfile }) {
               <Text style={[styles.rowTitle, { color: theme.text }]}>Owner Voiceprint</Text>
               <Text style={[styles.rowSub, { color: theme.textMuted }]}>Distinguishes your voice from background chatter</Text>
             </View>
+          </View>
+          <Text style={[styles.sectionLabel, { color: theme.textMuted }]}>REPLY VOICE SOURCE</Text>
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, gap: 8 }]}>
+            <View style={styles.durationRow}>
+              {[
+                { key: "cloud_neural", label: "Cloud Neural" },
+                { key: "local_sherpa", label: "Local Sherpa" },
+              ].map((opt) => {
+                const active = voiceOutputMode === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => {
+                      if (opt.key === "local_sherpa" && !sherpaReady.ready) { setSubScreen("local_ai"); return; }
+                      Haptics.selectionAsync();
+                      setVoiceOutputMode(opt.key);
+                      if (opt.key === "cloud_neural") releaseLocalSherpaIfUnused({ isOfflineMode: isOfflineOnlySync() }).catch(() => {});
+                      pushHybridWakeConfig().catch(() => {});
+                    }}
+                    style={[styles.durationPill, { backgroundColor: active ? theme.accent : theme.surfaceSoft, borderColor: active ? theme.accent : theme.border }]}
+                  >
+                    <Text style={[styles.durationText, { color: active ? theme.accentText : theme.text }]}>{opt.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={[styles.rowSub, { color: theme.textMuted }]}>
+              {voiceOutputMode === "local_sherpa" && sherpaReady.ready
+                ? `Ready · ${sherpaReady.voiceLabel}${sherpaReady.isEnglishOnly ? " (English-only — Gemini replies in English)" : " (Multilingual)"}`
+                : sherpaReady.ready
+                  ? "Default · Neerja Neural Hinglish & English (switch to Local Sherpa to skip server TTS)."
+                  : "No local Sherpa voice downloaded — tap Local Sherpa to open Offline Local AI → Voices."}
+            </Text>
           </View>
           <Text style={[styles.sectionLabel, { color: theme.textMuted }]}>SESSION DURATION</Text>
           <View style={[styles.card, styles.durationRow, { backgroundColor: theme.surface, borderColor: theme.border }]}>

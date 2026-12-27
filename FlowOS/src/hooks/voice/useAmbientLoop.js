@@ -9,7 +9,7 @@ import { clearPendingInstall, getPendingInstall } from "../../services/actions/r
 import { addPackageInstalledListener } from "../../services/native/system/accessibility/accessibilityService";
 import { abandonDuckFocus, requestDuckFocus } from "../../services/native/voice/audioFocusService";
 import { emitHudUpdate } from "../../services/hudBridge";
-import { handleVisionAnswerAudio, speakActionOutcome, speakNeuralPlainText } from "./ambientOutcomeAudio";
+import { getHybridVoiceFlags, handleVisionAnswerAudio, playWithHybridSherpa, pushHybridWakeConfig, speakActionOutcome, speakNeuralPlainText, stopLocalSherpa } from "./ambientOutcomeAudio";
 import { resolvePendingVoiceConfirm, waitForVoiceConfirmation } from "../../services/visualAgent/visualVoiceBridge";
 import { useSessionSensors } from "../sync/useSessionSensors";
 import { useDeviceContextSync } from "../sync/useDeviceContextSync";
@@ -131,48 +131,28 @@ export const useAmbientLoop = ({
     let lastActionRequestId = null;
 
     const resetOverlayLabel = () => {
-      if (useSessionStore.getState().ephemeralAction) {
-        useSessionStore.setState({ ephemeralAction: null });
-      }
+      if (useSessionStore.getState().ephemeralAction) useSessionStore.setState({ ephemeralAction: null });
       emitHudUpdate({ ephemeralAction: null, orbState: useSessionStore.getState().isActive ? "listening" : "idle" });
     };
 
     const stopNativeSpeaking = (isBargeIn = false) => {
-      if (replySpeakTimer) {
-        clearTimeout(replySpeakTimer);
-        replySpeakTimer = null;
-      }
+      if (replySpeakTimer) { clearTimeout(replySpeakTimer); replySpeakTimer = null; }
       pendingReplyMeta = null;
       const activeNow = useSessionStore.getState().isActive;
       useSessionStore.setState({ isSpeaking: false, orbState: activeNow ? "listening" : "idle" });
-      emitExternalSpeechState(
-        isBargeIn
-          ? { phase: "barge_in", isSpeaking: false, amplitude: 0 }
-          : { isSpeaking: false, amplitude: 0 }
-      );
+      emitExternalSpeechState(isBargeIn ? { phase: "barge_in", isSpeaking: false, amplitude: 0 } : { isSpeaking: false, amplitude: 0 });
       try { abandonDuckFocus().catch(() => {}); } catch { /* safe ignore */ }
     };
 
     const startNativeSpeaking = (meta, overrideDurationMs = 0) => {
       if (replySpeakTimer) clearTimeout(replySpeakTimer);
       try { requestDuckFocus().catch(() => {}); } catch { /* safe ignore */ }
-      const built = buildAccurateVisemeTimeline({
-        text: meta?.text || "",
-        durationMs: overrideDurationMs > 0 ? overrideDurationMs : 0,
-      });
-      const { gesture, emotion } = inferGestureAndEmotion({
-        text: meta?.text || "",
-        action: meta?.action || null,
-        emotion: meta?.emotion || "neutral",
-        avatarAction: meta?.avatarAction || "none",
-      });
+      const built = buildAccurateVisemeTimeline({ text: meta?.text || "", durationMs: overrideDurationMs > 0 ? overrideDurationMs : 0 });
+      const { gesture, emotion } = inferGestureAndEmotion({ text: meta?.text || "", action: meta?.action || null, emotion: meta?.emotion || "neutral", avatarAction: meta?.avatarAction || "none" });
       const finalMs = overrideDurationMs > 0 ? overrideDurationMs + 250 : built.durationMs;
       useSessionStore.setState({ isSpeaking: true, orbState: "speaking" });
       emitExternalSpeechState({
-        phase: "prepare",
-        timeline: built.timeline,
-        durationMs: finalMs,
-        source: built.source,
+        phase: "prepare", timeline: built.timeline, durationMs: finalMs, source: built.source,
         mood: emotion,
         energy: built.cues?.hasExclamation ? 1.18 : 1.0,
         gesture,
@@ -239,6 +219,10 @@ export const useAmbientLoop = ({
           }
         }
         if (e?.isReply && e?.text) {
+          if (useSessionStore.getState().voiceOutputMode === "local_sherpa") {
+            playWithHybridSherpa(e.text, { onPostDone: () => setWakeSessionState("FOLLOWUP_WINDOW", { mode: "online", action: "post_playback" }) }).catch(() => {});
+            return;
+          }
           pendingReplyMeta = {
             text: e.text,
             action: e?.action || null,
@@ -276,6 +260,7 @@ export const useAmbientLoop = ({
       addVoiceListener("onBargeIn", () => {
         console.log("[FlowVoice] barge-in detected");
         stopNativeSpeaking(true);
+        stopLocalSherpa().catch(() => {});
         resetOverlayLabel();
         setWakeSessionState("AWAKE_LISTENING", { mode: "online", action: "barge_in" });
       }),
@@ -288,7 +273,7 @@ export const useAmbientLoop = ({
         const running = Boolean(e?.running);
         nativeRunningRef.current = running;
         console.log(`[mic] state=${running ? "listening" : "stopped"} reason=native_service_state wsError=${e?.wsError || "none"}`);
-        if (e?.wsConnected) wakeCfgSync.push(true);
+        if (e?.wsConnected) { wakeCfgSync.push(true); pushHybridWakeConfig().catch(() => {}); }
         setRecordingState(running);
       }),
       addVoiceListener("onAction", async (e) => {
@@ -328,7 +313,8 @@ export const useAmbientLoop = ({
             onNarrate: (msg) => { if (msg) speakNeuralPlainText(msg).catch(() => {}); },
             confirmAction: ({ prompt }) => waitForVoiceConfirmation({ prompt, onSpeak: speakNeuralPlainText }),
           };
-          const res = await executeDeviceAction({ type: rawType, payload }, { callbacks, autoSendExplicitMessage: useSessionStore.getState().autoSendExplicitMessage ?? true });
+          const { skipTts, replyLangOverride } = await getHybridVoiceFlags();
+          const res = await executeDeviceAction({ type: rawType, payload }, { callbacks, skipTts, replyLangOverride, autoSendExplicitMessage: useSessionStore.getState().autoSendExplicitMessage ?? true });
           const execMs = Date.now() - execStart;
           let narrateMs = "skip";
           let visionExtra = "";

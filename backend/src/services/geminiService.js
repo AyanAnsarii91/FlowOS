@@ -223,7 +223,8 @@ export const respondFromAudio = async (
     signal = null,
     pendingAction = null,
     activeContext = null,
-    recentTurns = []
+    recentTurns = [],
+    replyLangOverride = null
 ) => {
     if (!buffer || buffer.length === 0) {
         return { transcript: "", intent: "noise", important_memory: null, reply: "", action: null, silent: true, model: null, geminiMs: 0 };
@@ -280,6 +281,7 @@ export const respondFromAudio = async (
     '  * If you emit SCREEN_QUERY, NEVER guess what is on screen (no "home screen", no app name) — return reply: "" so Vision answers accurately without contradicting itself.',
         'important_memory: concise 1-sentence fact ONLY if speech contains plans, deadlines, tasks, preferences, decisions, or names/dates worth remembering; else null.',
         'reply: populate ONLY when intent="addressed_to_ai". Dynamic depth: 1-2 short neutral sentences for device actions; 1-4 natural sentences for casual chat; THOROUGH, structured conversational explanation (NO short word cap!) for learning/concept/why/how/detail questions (Astronomy, AI/ML, Science, Coding, English). Use Roman English or Roman Hinglish (no Devanagari).',
+        ...(replyLangOverride === "en" ? ["LANGUAGE OVERRIDE: Reply in clear, natural ENGLISH only (no Roman Hinglish) for an English-only local TTS voice."] : []),
         ACTION_SCHEMA_HINT,
         `Saved Memories (${memories.length}, cite ONLY if relevant or conflict):`,
         formatMemories(memories),

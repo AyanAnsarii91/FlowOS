@@ -167,7 +167,7 @@ export const locateTargetOnScreen = async (base64, instruction) => {
 /**
  * Answers a natural-language question about a JPEG screenshot in one concise spoken sentence.
  */
-export const describeScreenStatus = async (base64, question, { includeTts = false, visionMode = "screen" } = {}) => {
+export const describeScreenStatus = async (base64, question, { includeTts = false, skipTts = false, replyLangOverride = null, visionMode = "screen" } = {}) => {
     const cleanQuestion = String(question || "").trim();
     if (!base64 || !cleanQuestion) {
         return { ok: false, reason: "missing_inputs" };
@@ -184,6 +184,7 @@ export const describeScreenStatus = async (base64, question, { includeTts = fals
         isCamera
             ? "Answer directly in 1–2 short, natural Roman Hinglish sentences (e.g., 'Saamne ek coffee mug aur laptop dikh raha hai.', 'Tumhare haath mein phone charger hai.')."
             : "Answer directly in 1–2 short, natural Roman Hinglish sentences (e.g., 'Abhi WhatsApp khula hai.', 'Settings screen khuli hui hai.', 'Screen abhi black dikh rahi hai, sirf ek icon hai.').",
+        ...(replyLangOverride === "en" ? ["LANGUAGE OVERRIDE: Answer in clear, natural ENGLISH only (no Roman Hinglish)."] : []),
         "Rules: NO Devanagari script (use Roman Latin only so English-IN voice stays warm), NO markdown, NO bullets, NO emojis, NO robotic 'You are currently looking at...'.",
     ].join("\n");
 
@@ -200,7 +201,8 @@ export const describeScreenStatus = async (base64, question, { includeTts = fals
         let audioBase64 = null;
         let lipSync = null;
         let ttsMs = 0;
-        if (includeTts && answer) {
+        const shouldSynthTts = Boolean(includeTts) && !Boolean(skipTts);
+        if (shouldSynthTts && answer) {
             try {
                 const ttsRes = await synthesizeSpeechWithMeta(answer, "en", { action: "SCREEN_QUERY" });
                 audioBase64 = ttsRes?.audioBase64 || null;
@@ -210,14 +212,16 @@ export const describeScreenStatus = async (base64, question, { includeTts = fals
                 ttsMs = timer.mark().dt;
             }
         }
-        console.log(`[vision:ask] mode=${visionMode} model=${modelName} img_bytes=${imgBytes} llm_ms=${ms} parse_ms=${parseMs} tts_ms=${ttsMs} words=${lipSync?.wordBoundaries?.length || 0} total=${timer.elapsed()}ms`);
+        console.log(`[vision:ask] mode=${visionMode} model=${modelName} img_bytes=${imgBytes} llm_ms=${ms} parse_ms=${parseMs} tts_ms=${ttsMs}${skipTts ? " tts_skipped=true" : ""} words=${lipSync?.wordBoundaries?.length || 0} total=${timer.elapsed()}ms`);
         return {
             ok: true,
             answer,
+            text: answer,
             audioBase64: audioBase64 || null,
             mimeType: audioBase64 ? "audio/mpeg" : null,
             lipSync,
             ttsMs,
+            ttsSkipped: Boolean(skipTts),
         };
     } catch (err) {
         return { ok: false, reason: err?.message || "vision_error" };
