@@ -128,7 +128,7 @@ export default function ControlScreen({ onOpenProfile }) {
     return (
       <View style={[styles.root, { backgroundColor: theme.bg }]}>
         <LinearGradient colors={theme.bgGradient} style={StyleSheet.absoluteFill} />
-        <ScrollView contentContainerStyle={[styles.inner, { paddingTop: insets.top + 14, paddingBottom: Math.max(insets.bottom, 12) + 96, paddingHorizontal: horizontalPadding, maxWidth: contentMaxWidth }]}>
+        <ScrollView contentContainerStyle={[styles.inner, { paddingTop: Math.max(insets.top, 28) + 14, paddingBottom: Math.max(insets.bottom, 12) + 96, paddingHorizontal: horizontalPadding, maxWidth: contentMaxWidth }]}>
           {renderBackHeader("Automation & Permissions")}
           <CapabilitiesChecklistCard accessEnabled={accessEnabled} />
         </ScrollView>
@@ -150,7 +150,7 @@ export default function ControlScreen({ onOpenProfile }) {
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}>
       <LinearGradient colors={theme.bgGradient} style={StyleSheet.absoluteFill} />
-      <ScrollView contentContainerStyle={[styles.inner, { paddingTop: insets.top + 14, paddingBottom: Math.max(insets.bottom, 12) + 96, paddingHorizontal: horizontalPadding, maxWidth: contentMaxWidth }]} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.inner, { paddingTop: Math.max(insets.top, 28) + 14, paddingBottom: Math.max(insets.bottom, 12) + 96, paddingHorizontal: horizontalPadding, maxWidth: contentMaxWidth }]} showsVerticalScrollIndicator={false}>
         <Text style={[styles.title, { color: theme.text }]}>Settings</Text>
         <Text style={[styles.subtitle, { color: theme.textMuted }]}>Personalize, memory, audio & account</Text>
 
@@ -236,7 +236,7 @@ const styles = StyleSheet.create({
   backBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   title: { fontSize: 26, fontWeight: "700", letterSpacing: -0.5 },
   subtitle: { fontSize: 13, fontWeight: "500", marginTop: 2, marginBottom: 18 },
-  sectionLabel: { fontSize: 11, fontWeight: "700", letterSpacing: 1.5, marginTop: 18, marginBottom: 8, marginLeft: 4 },
+  sectionLabel: { fontSize: 11, fontWeight: "700", letterSpacing: 1.5, marginTop: 22, marginBottom: 10, marginLeft: 4 },
   card: { borderRadius: 18, borderWidth: 1, padding: 14 },
   voiceCard: { flexDirection: "row", alignItems: "center", gap: 12 },
   groupedCard: { paddingVertical: 6 },

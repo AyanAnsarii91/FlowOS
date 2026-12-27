@@ -24,7 +24,7 @@ import {
 } from "../../services/native/system/device/systemService";
 import { canDrawOverlays, openOverlaySettings } from "../../services/native/ui/skydiveExtrasService";
 import { getUpcomingEvents } from "../../services/native/system/personal/calendarService";
-import { isBluetoothHeadsetConnected } from "../../services/native/voice/bluetoothScoService";
+import { getActiveInputSource } from "../../services/audio/audioService";
 import { checkPermissionStatus, openPermissionScreen } from "../../services/native/system/accessibility/intentBridgeService";
 import { openAutoStartSettings } from "../../services/native/system/device/deviceControlService";
 
@@ -59,7 +59,8 @@ export default function CapabilitiesChecklistCard({ accessEnabled }) {
     checkPermissionStatus("USAGE_STATS").then((r) => setUsageOk(Boolean(r?.granted))).catch(() => {});
     checkPermissionStatus("ALL_FILES").then((r) => setAllFilesOk(Boolean(r?.granted))).catch(() => {});
     checkPermissionStatus("EXACT_ALARM").then((r) => setExactAlarmOk(Boolean(r?.granted))).catch(() => {});
-    isBluetoothHeadsetConnected().then((r) => setBtConnected(Boolean(r?.connected ?? r))).catch(() => {});
+    const st = useSessionStore.getState();
+    setBtConnected(getActiveInputSource() === "bluetooth" || st.audioInputSource === "buds");
   }, [accessEnabled]);
 
   const items = [
