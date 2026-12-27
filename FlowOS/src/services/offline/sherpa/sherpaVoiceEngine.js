@@ -267,7 +267,7 @@ export const finishActivePcmCapture = () => {
 export const captureAndTranscribePcm = async ({
   modelId = "whisper-tiny",
   language = "auto",
-  maxMs = 6000,
+  maxMs = 8000,
   silenceMs = 650,
   abortSignal = null,
 } = {}) => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
@@ -21,6 +21,17 @@ import { runOfflineTurn, stopAllOfflineOutput } from "../../../services/offline/
 import { listenOnceOffline, stopOfflineStt, getOfflineSttStatus } from "../../../services/offline/voice/localSttService";
 import { isModelLoaded } from "../../../services/offline/llm/litertManager";
 import { getVoiceManifest, getVoiceModelMeta } from "../../../services/offline/sherpa/localVoiceModelManager";
+import {
+  getWakeSettingsSync,
+  hydrateWakeSettings,
+  updateWakeSettings,
+} from "../../../services/wake/wakeSessionController";
+import {
+  clearAmbientBuffer,
+  getAmbientBufferCount,
+} from "../../../services/wake/ambientMemoryBuffer";
+import { clearAmbientMemoriesApi } from "../../../services/ai/apiClient";
+import { sendControlFrame } from "../../../services/native/voice/voiceService";
 import ModeSwitcherCard from "./cards/ModeSwitcherCard";
 import ModelManagerCard from "./cards/ModelManagerCard";
 import GenerationConfigCard from "./cards/GenerationConfigCard";
@@ -40,9 +51,13 @@ export default function LocalAiSettingsScreen({ onBack }) {
   const [testOutput, setTestOutput] = useState("");
   const [testStream, setTestStream] = useState("");
   const [voiceManifest, setVoiceManifest] = useState({});
+  const [wakeCfg, setWakeCfg] = useState(() => getWakeSettingsSync());
+  const [ambientCount, setAmbientCount] = useState(0);
 
   useEffect(() => {
     hydrateLocalConfig().then(setConfig).catch(() => {});
+    hydrateWakeSettings().then(setWakeCfg).catch(() => {});
+    getAmbientBufferCount().then(setAmbientCount).catch(() => {});
     getVoiceManifest().then(setVoiceManifest).catch(() => {});
     const unsubCfg = subscribeLocalConfig((next) => {
       setConfig(next);
@@ -248,6 +263,64 @@ export default function LocalAiSettingsScreen({ onBack }) {
           ttsConfig={config.tts}
           onUpdateTts={(ttsPatch) => handleUpdateConfig({ tts: ttsPatch })}
         />
+
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Text style={[styles.cardTitle, { color: theme.text }]}>Wake Gate &amp; Ambient Context (RAG)</Text>
+          <View style={styles.toggleRow}>
+            <Text style={[styles.cardSub, { color: theme.text }]}>Wake Gate ("Hey / Hi Flow")</Text>
+            <Switch
+              value={Boolean(wakeCfg.wakeGateEnabled)}
+              onValueChange={(v) => updateWakeSettings({ wakeGateEnabled: v }).then(setWakeCfg)}
+              trackColor={{ false: theme.surfaceSoft, true: theme.accent }}
+              thumbColor="#fff"
+            />
+          </View>
+          <View style={styles.testRow}>
+            {["standard", "strict"].map((mode) => {
+              const active = wakeCfg.wakeStrictness === mode;
+              return (
+                <Pressable
+                  key={mode}
+                  onPress={() => updateWakeSettings({ wakeStrictness: mode }).then(setWakeCfg)}
+                  style={[styles.modeChip, { backgroundColor: active ? theme.accent : theme.surfaceSoft, borderColor: active ? theme.accent : theme.border }]}
+                >
+                  <Text style={[styles.modeChipText, { color: active ? theme.accentText : theme.text }]}>
+                    {mode === "standard" ? 'Standard (+ "Flow")' : 'Strict ("Hey/Hi Flow & OS")'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.toggleRow}>
+            <Text style={[styles.cardSub, { color: theme.text }]}>Dynamic Session Greeting</Text>
+            <Switch
+              value={Boolean(wakeCfg.sessionGreetingEnabled)}
+              onValueChange={(v) => updateWakeSettings({ sessionGreetingEnabled: v }).then(setWakeCfg)}
+              trackColor={{ false: theme.surfaceSoft, true: theme.accent }}
+              thumbColor="#fff"
+            />
+          </View>
+          <View style={styles.toggleRow}>
+            <Text style={[styles.cardSub, { color: theme.text }]}>Ambient Context Memory ({ambientCount} saved)</Text>
+            <Switch
+              value={Boolean(wakeCfg.ambientMemoryEnabled)}
+              onValueChange={(v) => updateWakeSettings({ ambientMemoryEnabled: v }).then(setWakeCfg)}
+              trackColor={{ false: theme.surfaceSoft, true: theme.accent }}
+              thumbColor="#fff"
+            />
+          </View>
+          <Pressable
+            onPress={() => {
+              clearAmbientBuffer().then(() => setAmbientCount(0));
+              sendControlFrame({ type: "clear_ambient" }).catch(() => {});
+              clearAmbientMemoriesApi().catch(() => {});
+              setTestOutput("Ambient buffer cleared (local + cloud).");
+            }}
+            style={[styles.clearBtn, { borderColor: "rgba(239,68,68,0.4)" }]}
+          >
+            <Text style={styles.clearBtnText}>Clear Ambient Buffer (Local + Cloud)</Text>
+          </Pressable>
+        </View>
       </ScrollView>
     </View>
   );
@@ -268,4 +341,9 @@ const styles = StyleSheet.create({
   testInput: { flex: 1, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 9, fontSize: 13 },
   sendBtn: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   testOut: { fontSize: 12, lineHeight: 17, fontWeight: "600" },
+  toggleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  modeChip: { flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
+  modeChipText: { fontSize: 11, fontWeight: "700" },
+  clearBtn: { alignItems: "center", paddingVertical: 8, borderRadius: 10, borderWidth: 1, backgroundColor: "rgba(239,68,68,0.12)" },
+  clearBtnText: { fontSize: 11.5, fontWeight: "700", color: "#ef4444" },
 });

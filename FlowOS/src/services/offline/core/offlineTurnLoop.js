@@ -1,31 +1,30 @@
 import * as Haptics from "expo-haptics";
 import { useSessionStore } from "../../../store/useSessionStore";
+import { useAuthStore } from "../../../store/useAuthStore";
 import { emitHudUpdate } from "../../hudBridge";
 import { executeDeviceAction } from "../../actions/actionExecutor";
 import { matchOfflineIntent } from "../../../utils/localIntentRouter";
 import { getFocusContextSnippet } from "../../focus/focusRagEngine";
+import { getBatteryInfo } from "../../native/system/device/deviceUtilsService";
 import { getLocalConfigSync, getRuntimeVoiceCaps, setRuntimeVoiceCaps } from "./offlineModeStore";
-import { getInstalledModelPath } from "../sherpa/localVoiceModelManager";
+import { retrieveAmbientContext } from "../../wake/ambientMemoryBuffer";
+import { getWakeSnapshot, hydrateWakeSettings, setWakeSessionState } from "../../wake/wakeSessionController";
 import {
-  cancelLocalGeneration,
-  generateStreamingReply,
-  isModelLoaded,
-  loadSelectedModel,
-  syncSystemPromptIfNeeded,
-} from "../llm/litertManager";
+  handleOfflineLoopError,
+  runOfflineBootGreeting,
+  runOfflineWakeCheck,
+  scheduleOfflineGreetingPrewarm,
+} from "../../wake/offlineWakeOrchestrator";
+import { getInstalledModelPath } from "../sherpa/localVoiceModelManager";
+import { cancelLocalGeneration, generateStreamingReply, isModelLoaded, loadSelectedModel, syncSystemPromptIfNeeded } from "../llm/litertManager";
 import { buildCompactVoiceContext, inferMoodFromText, trimToCompleteSentence } from "../llm/localVoiceProfile";
 import { speakLocalOffline, stopLocalSpeech } from "../voice/localTtsService";
 import { getTelemetrySnapshot } from "./localTelemetry";
 import { warmTtsEngines } from "../sherpa/sherpaVoiceEngine";
-import {
-  captureOfflineStt,
-  finishActiveOfflineCapture,
-  stopActiveOfflineCapture,
-} from "./offlineSttAdapter";
-import { cleanSpokenText, createTtsClauseBuffer } from "../voice/ttsClauseBuffer";
+import { captureOfflineStt, finishActiveOfflineCapture, stopActiveOfflineCapture } from "./offlineSttAdapter";
+import { cleanSpokenText } from "../voice/ttsClauseBuffer";
 
 const POST_TTS_TAIL_MS = 320;
-const UI_THROTTLE_MS = 110; // ~9 Hz max UI updates during LLM streaming
 const ERROR_BACKOFF_MS = [1200, 2500, 4000];
 const MAX_CONSECUTIVE_STT_ERRORS = 3;
 const FATAL_STT_REASONS = new Set([
@@ -116,29 +115,13 @@ const speakClauseAwait = (text, emotion = "neutral", token, onFirstAudio, skipPr
   });
 
 const createSerialTtsQueue = (token, speechEndMs, reportSpeaking, reportSynthesizing) => {
-  const queue = [];
-  let running = false;
-  let drainResolvers = [];
-  let firstAudioMs = 0;
-  let ttsEnterMs = 0;
-  let totalSynthMs = 0;
-  let totalBufMs = 0;
-  let totalPlayMs = 0;
-  let lastDriftMs = 0;
-  let chunksPlayed = 0;
-  let primarySrc = "none";
-  let primaryMode = "none";
-  let cacheSummary = "hit";
-  let tier0Summary = "miss";
-
+  const queue = []; let running = false; let drainResolvers = [];
+  let firstAudioMs = 0; let ttsEnterMs = 0; let totalSynthMs = 0; let totalBufMs = 0; let totalPlayMs = 0;
+  let lastDriftMs = 0; let chunksPlayed = 0; let primarySrc = "none"; let primaryMode = "none";
+  let cacheSummary = "hit"; let tier0Summary = "miss";
   const maybeDrain = () => {
-    if (!running && !queue.length) {
-      const list = drainResolvers;
-      drainResolvers = [];
-      list.forEach((r) => r());
-    }
+    if (!running && !queue.length) { const list = drainResolvers; drainResolvers = []; list.forEach((r) => r()); }
   };
-
   const pump = async () => {
     if (running) return;
     running = true;
@@ -146,58 +129,29 @@ const createSerialTtsQueue = (token, speechEndMs, reportSpeaking, reportSynthesi
       const { text, emotion } = queue.shift();
       reportSynthesizing?.();
       if (!ttsEnterMs) ttsEnterMs = Math.max(1, Date.now() - speechEndMs);
-      const skipPreStop = chunksPlayed > 0;
       const stats = await speakClauseAwait(text, emotion, token, () => {
         if (!firstAudioMs) firstAudioMs = Math.max(1, Date.now() - speechEndMs);
         reportSpeaking?.();
-      }, skipPreStop);
-      if (stats.aborted || token !== loopToken) {
-        queue.length = 0;
-        break;
-      }
-      chunksPlayed += stats.segments || 1;
-      totalSynthMs += stats.synthMs;
-      totalBufMs += stats.bufMs || 0;
-      totalPlayMs += stats.playMs;
-      lastDriftMs = stats.endDriftMs || 0;
+      }, chunksPlayed > 0);
+      if (stats.aborted || token !== loopToken) { queue.length = 0; break; }
+      chunksPlayed += stats.segments || 1; totalSynthMs += stats.synthMs;
+      totalBufMs += stats.bufMs || 0; totalPlayMs += stats.playMs; lastDriftMs = stats.endDriftMs || 0;
       if (stats.ttsCache === "miss") cacheSummary = "miss";
       if (stats.tier0Cache === "hit") tier0Summary = "hit";
       if (stats.ttsSrc && stats.ttsSrc !== "none") primarySrc = stats.ttsSrc;
       if (stats.ttsMode && stats.ttsMode !== "none") primaryMode = stats.ttsMode;
     }
-    running = false;
-    maybeDrain();
+    running = false; maybeDrain();
   };
-
   return {
-    enqueue(text, emotion = "neutral") {
-      if (!text || token !== loopToken) return;
-      queue.push({ text, emotion });
-      pump();
-    },
-    cancel() {
-      queue.length = 0;
-      maybeDrain();
-    },
-    waitForDrain() {
-      if (!running && !queue.length) return Promise.resolve();
-      return new Promise((res) => drainResolvers.push(res));
-    },
-    getStats() {
-      return {
-        ttsSrc: primarySrc,
-        ttsMode: primaryMode,
-        ttsCache: chunksPlayed > 0 ? cacheSummary : "na",
-        tier0Cache: tier0Summary,
-        ttsEnterMs,
-        ttfaMs: firstAudioMs,
-        chunks: chunksPlayed,
-        synthMs: totalSynthMs,
-        bufMs: totalBufMs,
-        playMs: totalPlayMs,
-        endDriftMs: lastDriftMs,
-      };
-    },
+    enqueue(text, emotion = "neutral") { if (text && token === loopToken) { queue.push({ text, emotion }); pump(); } },
+    cancel() { queue.length = 0; maybeDrain(); },
+    waitForDrain() { return !running && !queue.length ? Promise.resolve() : new Promise((r) => drainResolvers.push(r)); },
+    getStats: () => ({
+      ttsSrc: primarySrc, ttsMode: primaryMode, ttsCache: chunksPlayed > 0 ? cacheSummary : "na",
+      tier0Cache: tier0Summary, ttsEnterMs, ttfaMs: firstAudioMs, chunks: chunksPlayed,
+      synthMs: totalSynthMs, bufMs: totalBufMs, playMs: totalPlayMs, endDriftMs: lastDriftMs,
+    }),
   };
 };
 
@@ -255,7 +209,9 @@ export const runSingleOfflineMicTurn = async ({ onStatus, token = loopToken } = 
   // Soft <150ms acknowledgment haptic right on speech end (zero audio focus grab!)
   try { Haptics.selectionAsync().catch(() => {}); } catch { /* ignore */ }
 
-  // Anchor ALL post-speech phase metrics to true speechEndMs (right after mic stop, BEFORE STT!)
+  // Wake-word gate: side-talk stays silent & feeds selective ambient RAG buffer (0 LLM/TTS!)
+  const wakeSnap = getWakeSnapshot();
+  const wakeCfg = wakeSnap.settings;
   const speechEndMs = stt.speechEndMs > 0 ? stt.speechEndMs : Math.max(0, Date.now() - (stt.sttMs || 0));
   const voiceCaps = await refreshRuntimeVoiceCaps();
   const ttsQueue = createSerialTtsQueue(
@@ -264,17 +220,24 @@ export const runSingleOfflineMicTurn = async ({ onStatus, token = loopToken } = 
     () => report("Offline · Speaking…", "speaking", false),
     () => report("Preparing voice…", "thinking", true)
   );
-  const hit = matchOfflineIntent(stt.text, voiceCaps);
+  const wakeRes = await runOfflineWakeCheck({
+    text: stt.text,
+    wakeSnap,
+    voiceCaps,
+    ttsQueue,
+    sttSrc: stt.sttSrc,
+  });
+  if (!wakeRes.proceed) return wakeRes.result;
+  const commandText = wakeRes.commandText;
+  const hit = matchOfflineIntent(commandText, voiceCaps);
 
   let route = "intent";
   let backendUsed = getLocalConfigSync().backend || "cpu";
-  let modelLabel = "none";
   let tokPerSec = 0;
   let llmTtftMs = 0;
   let llmTotalMs = 0;
   let llmReqMs = 0;
   let llmResolveMs = 0;
-  let llmEndMs = speechEndMs;
   let outTok = 0;
   let reply = "";
   let rawReply = "";
@@ -310,67 +273,45 @@ export const runSingleOfflineMicTurn = async ({ onStatus, token = loopToken } = 
 
     report("Offline · Thinking…", "thinking", true);
     let focusSnippet = "";
-    try { focusSnippet = getFocusContextSnippet({ query: stt.text, maxChars: 160 }); } catch { /* optional */ }
-    // Do NOT repeat recentTurns inside user prompt — LiteRT-LM already holds conversation KV cache
-    const promptText = buildCompactVoiceContext(stt.text, { focusSnippet, recentTurns: [] });
+    try { focusSnippet = getFocusContextSnippet({ query: commandText, maxChars: 140 }); } catch { /* optional */ }
+    const ambientSnippet = wakeCfg.ambientMemoryEnabled
+      ? await retrieveAmbientContext(commandText, { maxItems: 2, maxChars: 180 }).catch(() => "")
+      : "";
+    const combinedContext = [focusSnippet, ambientSnippet ? `Heard: ${ambientSnippet}` : ""].filter(Boolean).join(" | ");
+    const promptText = buildCompactVoiceContext(commandText, { focusSnippet: combinedContext, recentTurns: [] });
 
-    // On <=2 A76 cores (Dimensity 6100), overlapping Sherpa TTS with LiteRT-LM decode halves tok_s (2.9 vs 4.7).
-    // Finish short maxTokens=28 LLM decode cleanly first, then synthesize 1 single matched-voice clip.
-    const allowOverlap = false;
-    const clauseBuf = createTtsClauseBuffer({
-      holdShortWords: 14,
-      onClause: (clause) => {
-        if (allowOverlap && token === loopToken) ttsQueue.enqueue(clause, inferMoodFromText(clause));
-      },
-    });
-    let lastUiUpdate = 0;
+    // Non-overlapping single-shot reply preserves 9.1-9.8 tok/s on dual-A76;
+    // sherpaTtsPool handles Post-LLM Clause-1 fast start seamlessly in AudioTrack.
     const res = await generateStreamingReply(promptText, {
       sttMs: stt.sttMs,
       mode: "offline_only",
       plainVoiceMode: true,
-      onToken: (tok) => {
-        if (token !== loopToken) return;
-        if (allowOverlap) clauseBuf.pushToken(tok);
-        const now = Date.now();
-        if (now - lastUiUpdate >= UI_THROTTLE_MS) {
-          lastUiUpdate = now;
-          if (!ttsQueue.getStats().chunks) emitHudUpdate({ ephemeralAction: "Offline · Thinking…", orbState: "thinking" });
-        }
-      },
     });
     if (token !== loopToken) {
       ttsQueue.cancel();
       return { ok: false, stopped: true };
     }
-    if (allowOverlap) clauseBuf.flushRemaining();
-    llmEndMs = Date.now();
     llmReqMs = res?.reqTs ? Math.max(0, res.reqTs - speechEndMs) : 0;
     llmResolveMs = res?.resolveTs ? Math.max(0, res.resolveTs - speechEndMs) : 0;
     backendUsed = res?.backend || backendUsed;
-    modelLabel = res?.modelId || getLocalConfigSync().selectedModelId || "local";
     tokPerSec = Number(res?.telemetry?.tokPerSec || getTelemetrySnapshot().avgTokPerSec || 0);
     llmTtftMs = Number(res?.telemetry?.ttftMs) || 0;
     llmTotalMs = Number(res?.telemetry?.llmTotalMs) || 0;
     outTok = Number(res?.telemetry?.outputTokens) || 0;
     if (res?.action) await executeDeviceAction(res.action);
-    rawReply = String(res?.rawText || clauseBuf.getRawText() || "").trim();
+    rawReply = String(res?.rawText || "").trim();
     reply = cleanSpokenText(res?.reply || "");
-    if (res?.stopReason === "max_tokens") {
-      reply = trimToCompleteSentence(reply);
-    }
-    if (!allowOverlap || !clauseBuf.getChunkCount()) {
-      if (reply) ttsQueue.enqueue(reply, res?.emotion || inferMoodFromText(reply));
-      spokenText = reply;
-    } else {
-      spokenText = clauseBuf.getEmittedText() || reply;
-    }
+    if (res?.stopReason === "max_tokens") reply = trimToCompleteSentence(reply);
+    if (reply) ttsQueue.enqueue(reply, res?.emotion || inferMoodFromText(reply));
+    spokenText = reply;
     if (typeof __DEV__ !== "undefined" && __DEV__) {
-      console.log(`[offline:debug] stt="${stt.text.slice(0, 120)}" llm_raw="${rawReply.slice(0, 160)}" tts_text="${spokenText.slice(0, 160)}" caps=hi:${voiceCaps.hasHi}/en:${voiceCaps.hasEn}`);
+      console.log(`[offline:debug] stt="${commandText.slice(0, 120)}" llm_raw="${rawReply.slice(0, 160)}" tts_text="${spokenText.slice(0, 160)}" caps=hi:${voiceCaps.hasHi}/en:${voiceCaps.hasEn}`);
     }
     await ttsQueue.waitForDrain();
   }
 
   setPhase("COOLDOWN");
+  setWakeSessionState("FOLLOWUP_WINDOW", { mode: "offline", action: "post_reply" });
   const ts = ttsQueue.getStats();
   const ttfaMs = ts.ttfaMs || 0;
   const totalPostSpeechMs = Date.now() - speechEndMs;
@@ -399,6 +340,17 @@ export const stopOfflineTurnLoop = async (isBargeIn = true) => {
   } catch { /* ignore */ }
   setPhase("IDLE");
   emitHudUpdate({ ephemeralAction: null, orbState: "idle" });
+  const stoppedToken = loopToken;
+  scheduleOfflineGreetingPrewarm({
+    caps: getRuntimeVoiceCaps(),
+    isModelLoadedFn: isModelLoaded,
+    generateReplyFn: generateStreamingReply,
+    getBatteryFn: getBatteryInfo,
+    userName: useAuthStore.getState().user?.name || useSessionStore.getState().userName || "",
+    audioSource: useSessionStore.getState().audioInputSource || "phone",
+    sessionGreetingEnabled: getWakeSnapshot().settings.sessionGreetingEnabled,
+    shouldAbortFn: () => loopActive || stoppedToken !== loopToken,
+  });
 };
 
 export const startOfflineTurnLoop = ({ recorder = null, onStatus, onRecordingChange, onError } = {}) => {
@@ -442,25 +394,37 @@ export const startOfflineTurnLoop = ({ recorder = null, onStatus, onRecordingCha
       return;
     }
 
-    const reason = String(result?.reason || "stt_error");
-    const sttSrc = result?.sttSrc || "android_offline_stt";
-    if ((reason === "no_speech" || reason === "non_speech_artifact") && (sttSrc === "sherpa_whisper" || sttSrc === "sherpa_stream_en")) {
-      consecutiveFails = 0;
-      nextTurnTimer = setTimeout(tick, 400);
-      return;
-    }
-    if (FATAL_STT_REASONS.has(reason)) { stopWithError(reason, sttSrc); return; }
-    consecutiveFails += 1;
-    if (consecutiveFails >= MAX_CONSECUTIVE_STT_ERRORS) { stopWithError(reason, sttSrc); return; }
-    const delayMs = (ERROR_BACKOFF_MS[consecutiveFails - 1] || 4000) + (reason === "stt_error_8" ? 1000 : 0);
-    console.warn(`[offline:loop] retry ${consecutiveFails}/${MAX_CONSECUTIVE_STT_ERRORS} reason=${reason} backoff_ms=${delayMs}`);
-    nextTurnTimer = setTimeout(tick, delayMs);
+    handleOfflineLoopError({
+      result,
+      consecutiveFails,
+      maxFails: MAX_CONSECUTIVE_STT_ERRORS,
+      backoffMs: ERROR_BACKOFF_MS,
+      fatalReasons: FATAL_STT_REASONS,
+      onStop: (r, src, fails) => { consecutiveFails = fails; stopWithError(r, src); },
+      onRetry: (fails, delayMs, r, quiet) => {
+        consecutiveFails = fails;
+        if (!quiet) console.warn(`[offline:loop] retry ${fails}/${MAX_CONSECUTIVE_STT_ERRORS} reason=${r} backoff_ms=${delayMs}`);
+        nextTurnTimer = setTimeout(tick, delayMs);
+      },
+    });
   };
 
-  // Single-flight boot: warm TTS pool strictly BEFORE arming Turn 1 mic (zero CPU thrashing!)
   (async () => {
-    await refreshRuntimeVoiceCaps().catch(() => {});
+    await hydrateWakeSettings().catch(() => {});
+    const caps = await refreshRuntimeVoiceCaps().catch(() => ({ hasHi: false, hasEn: false }));
     await ensureVoicesWarmedBeforeMic().catch(() => {});
+    if (!loopActive || myToken !== loopToken) return;
+    await runOfflineBootGreeting({
+      myToken,
+      isStillActive: () => loopActive && myToken === loopToken,
+      caps,
+      getBatteryFn: getBatteryInfo,
+      userName: useAuthStore.getState().user?.name || useSessionStore.getState().userName || "",
+      audioSource: useSessionStore.getState().audioInputSource || "phone",
+      fallbackMemory: useSessionStore.getState().memoryItems?.[0]?.text || "",
+      createQueue: createSerialTtsQueue,
+      setStatus,
+    });
     if (loopActive && myToken === loopToken) tick();
   })();
 };

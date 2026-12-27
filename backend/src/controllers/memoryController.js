@@ -190,6 +190,27 @@ export const clearChatMemories = async (req, res, next) => {
 };
 
 /**
+ * DELETE /api/memory/ambient — Clears only passive ambient_context chunks (preserves profile & chat).
+ */
+export const clearAmbientMemories = async (req, res, next) => {
+    try {
+        const result = await MemoryChunk.deleteMany({
+            userId: req.user.id,
+            sessionId: "ambient_context",
+            category: { $ne: "profile" },
+        });
+        const remaining = await MemoryChunk.find({ userId: req.user.id }).select("text category key").lean();
+        return res.status(200).json({
+            success: true,
+            deletedCount: result.deletedCount,
+            stats: computeMemoryStats(remaining),
+        });
+    } catch (error) {
+        return next(error);
+    }
+};
+
+/**
  * DELETE /api/memory/:id — Deletes a single memory chunk owned by the current user.
  */
 export const deleteMemory = async (req, res, next) => {

@@ -5,21 +5,36 @@ import MemoryChunk from "../models/MemoryChunk.js";
 import User from "../models/User.js";
 import { getJwtSecret } from "../middleware/authMiddleware.js";
 import { buildUserProfileContext } from "../utils/profileContext.js";
+import { byteLengthUtf8, MEMORY_LIMIT_BYTES } from "../utils/personalizeUtils.js";
 import { createStepTimer } from "../utils/stepTimer.js";
-import { respondFromAudio } from "./geminiService.js";
+import { generateSessionGreeting, respondFromAudio } from "./geminiService.js";
 import { synthesizeSpeechWithMeta } from "./ttsService.js";
 
 const DEV_USER_ID = "dev-user-01";
 const WS_PATH = "/ws/live-voice";
 const MIN_WAV_BYTES = 48000; // ~1.5s at 16 kHz, 16-bit mono PCM (drops short ambient clips)
 const REPLY_COOLDOWN_MS = 1800; // Ignore immediate post-reply tail/echo frames
-const FOLLOW_UP_WINDOW_MS = 25000; // Active follow-up window after a direct turn
+const FOLLOW_UP_WINDOW_MS = 10000; // Active follow-up window after a direct turn / greeting
+const MAX_AMBIENT_CHUNKS = 25; // Keep newest ambient_context rows so profile memories are never crowded
+const GREETING_LLM_TIMEOUT_MS = 2500;
+const GREETING_CONFIG_WAIT_MS = 220;
 const PENDING_ACTION_TTL_MS = 45000; // Slot-filling & draft confirmation TTL (45s)
 const MAX_RECENT_TURNS = 6; // Last 4-6 compact turns for context continuity
 const STALE_REQUEST_MS = 4000; // Cancel stuck request if a newer audio frame arrives after 4s
 
-const WAKE_WORD_RE = /\bflow\b/i;
+const WAKE_WORD_RE = /^(?:(?:ok(?:ay)?|uh+|um+|haan|sun(?:o)?)\s+)?(?:(?:hey|hi|hello|oye)\s+(?:flow\s*os|flowos|flow|flo|floor)\b|(?:high|i)\s+(?:flow|flo|floor)\b|(?:flow\s*os|flowos|flo\s*os|low\s*os)\b|(?:हे|हाय|हाई|हैलो)\s*(?:फ्लो\s*ओ\s*एस|फ्लोओएस|फ्लो)(?:\s+|[,.:;!?।]+|$))/i;
+const SOLO_FLOW_RE = /^(?:(?:ok(?:ay)?|uh+|um+|haan)\s+)?(?:flow|फ्लो)(?:\s+|[,.:;!?।]+|$)/i;
+const SOLO_FLOW_BLOCK_RE = /\b(?:cash\s+flow|work\s+flow|workflow|air\s+flow|water\s+flow|data\s+flow|go\s+with\s+the\s+flow)\b/i;
+const SENSITIVE_AMBIENT_RE = /\b(?:otp|pin|cvv|password|passcode|secret|aadhaar|aadhar|pan\s*card|bank\s*account|ifsc|upi\s*pin)\b|\b\d{6}\b|\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/i;
+const TASK_AMBIENT_RE = /\b(?:remind|deadline|submit|assignment|exam|project|deploy|buy|call|meeting|schedule|todo|task|tomorrow|kal|parso|yaad)\b|कल|याद|मीटिंग|एग्जाम/i;
 const ALARM_INTENT_RE = /\b(alarm|wake\s*me|utha\s*de|utha\s*dena|jaga\s*de)\b|अलार्म|उठा\s*दे|जगा\s*दे/i;
+
+const matchesOnlineWake = (text, strictness = "standard") => {
+    const s = String(text || "").trim();
+    if (!s) return false;
+    if (WAKE_WORD_RE.test(s)) return true;
+    return strictness !== "strict" && !SOLO_FLOW_BLOCK_RE.test(s) && SOLO_FLOW_RE.test(s);
+};
 
 const resolveWsUserId = (reqUrl) => {
     try {
@@ -81,6 +96,167 @@ export const attachLiveVoiceWs = (server) => {
         const recentTurns = [];
         let awakeUntil = 0;
         let lastFrameReceivedAt = 0;
+        let wakeConfig = {
+            wakeGateEnabled: true,
+            wakeStrictness: "standard",
+            ambientMemoryEnabled: true,
+            sessionGreetingEnabled: true,
+            followupWindowMs: FOLLOW_UP_WINDOW_MS,
+            batteryPct: -1,
+            isCharging: false,
+            audioSource: "phone",
+            language: "en",
+        };
+        const ambientBatch = [];
+        let wsClosed = false;
+        let resolveFirstConfig = null;
+        const firstConfigPromise = new Promise((resolve) => { resolveFirstConfig = resolve; });
+
+        const pushWakeState = (nextState, untilMs = 0) => {
+            safeSend(ws, { type: "wake_state", state: nextState, followupUntilMs: untilMs });
+        };
+
+        /**
+         * Prunes oldest sessionId="ambient_context" rows (never touches category="profile")
+         * to keep ambient chunks <= MAX_AMBIENT_CHUNKS and under the 500 KB MEMORY_LIMIT_BYTES cap.
+         */
+        const pruneAmbientChunks = async (incomingBytes = 0) => {
+            const [ambientRows, allRows] = await Promise.all([
+                MemoryChunk.find({ userId, sessionId: "ambient_context", category: { $ne: "profile" } })
+                    .sort({ createdAt: 1 })
+                    .select("_id text")
+                    .lean(),
+                MemoryChunk.find({ userId }).select("text").lean(),
+            ]);
+            let usedBytes = allRows.reduce((sum, r) => sum + byteLengthUtf8(r.text), 0);
+            const toDeleteIds = [];
+            let remainingAmbient = ambientRows.length;
+
+            for (const row of ambientRows) {
+                const overCount = remainingAmbient + 1 > MAX_AMBIENT_CHUNKS;
+                const overBytes = usedBytes + incomingBytes > MEMORY_LIMIT_BYTES;
+                if (!overCount && !overBytes) break;
+                toDeleteIds.push(row._id);
+                usedBytes -= byteLengthUtf8(row.text);
+                remainingAmbient -= 1;
+            }
+            if (toDeleteIds.length) {
+                await MemoryChunk.deleteMany({ _id: { $in: toDeleteIds }, userId, category: { $ne: "profile" } });
+                console.log(`[liveVoiceWs] ambient_prune deleted=${toDeleteIds.length} userId=${userId}`);
+            }
+            return usedBytes + incomingBytes <= MEMORY_LIMIT_BYTES;
+        };
+
+        const flushAmbientBatch = async () => {
+            if (!ambientBatch.length) return;
+            const batch = ambientBatch.splice(0, ambientBatch.length);
+            for (const rawText of batch) {
+                const text = String(rawText || "").trim().slice(0, 220);
+                if (!text) continue;
+                try {
+                    const hasRoom = await pruneAmbientChunks(byteLengthUtf8(text));
+                    if (!hasRoom) {
+                        console.warn(`[liveVoiceWs] ambient_rag skipped (500KB cap full) userId=${userId}`);
+                        continue;
+                    }
+                    await MemoryChunk.create({
+                        userId, text, embedding: [],
+                        speaker: "owner", type: TASK_AMBIENT_RE.test(text) ? "plan" : "note",
+                        category: "chat", sessionId: "ambient_context",
+                    });
+                } catch { /* non-fatal */ }
+            }
+            console.log(`[liveVoiceWs] ambient_rag synced=${batch.length} userId=${userId}`);
+        };
+
+        const clearAmbientServerData = async () => {
+            ambientBatch.length = 0;
+            try {
+                const del = await MemoryChunk.deleteMany({
+                    userId,
+                    sessionId: "ambient_context",
+                    category: { $ne: "profile" },
+                });
+                console.log(`[liveVoiceWs] ambient_clear deleted=${del.deletedCount} userId=${userId}`);
+            } catch { /* non-fatal */ }
+        };
+
+        const buildFallbackGreeting = (userName, topPlanText, batPct, isCharging, lang) => {
+            const first = String(userName || "").trim().split(/\s+/)[0] || "";
+            const namePart = first && first.length <= 16 ? ` ${first}` : "";
+            const lowBat = typeof batPct === "number" && batPct > 0 && batPct <= 25 && !isCharging;
+            if (lang === "hi") {
+                if (lowBat) return `Namaste${namePart}, battery ${batPct}% hai. Kya jaldi koi madad karoon?`;
+                if (topPlanText) return `Welcome back${namePart}. "${String(topPlanText).slice(0, 34)}" par kaam shuru karein?`;
+                return `Namaste${namePart}, main ready hoon. Aaj kya help karoon?`;
+            }
+            if (lowBat) return `Heads up${namePart}, battery is at ${batPct}%. How can I help first?`;
+            if (topPlanText) return `Welcome back${namePart}. Want help with ${String(topPlanText).slice(0, 38)}?`;
+            return `I'm ready and listening${namePart}. How can I help right now?`;
+        };
+
+        // Proactive LLM-generated context-aware greeting on WS connect (<= 2.5s cap, template fallback)
+        (async () => {
+            try {
+                await Promise.race([
+                    firstConfigPromise,
+                    new Promise((r) => setTimeout(r, GREETING_CONFIG_WAIT_MS)),
+                ]);
+                if (wsClosed || !wakeConfig.sessionGreetingEnabled) return;
+
+                const [userDoc, profileFacts, recentMems] = await Promise.all([
+                    userId !== DEV_USER_ID
+                        ? User.findById(userId).select("name dob gender city address occupation bio").lean().catch(() => null)
+                        : Promise.resolve(null),
+                    MemoryChunk.find({ userId, category: "profile" }).limit(12).select("text speaker type").lean().catch(() => []),
+                    MemoryChunk.find({ userId, category: { $ne: "profile" } }).sort({ createdAt: -1 }).limit(5).select("text speaker type").lean().catch(() => []),
+                ]);
+                if (wsClosed) return;
+
+                const profileContext = buildUserProfileContext(userDoc);
+                const topPlan = recentMems.find((m) => m.type === "plan");
+                const greetStart = Date.now();
+                let greet = "";
+                let greetSource = "fallback";
+                try {
+                    const llmGreet = await generateSessionGreeting({
+                        profileContext,
+                        memories: [...profileFacts, ...recentMems],
+                        deviceContext: {
+                            batteryPct: wakeConfig.batteryPct,
+                            isCharging: wakeConfig.isCharging,
+                            audioSource: wakeConfig.audioSource,
+                        },
+                        language: wakeConfig.language,
+                        timeoutMs: GREETING_LLM_TIMEOUT_MS,
+                    });
+                    greet = llmGreet.reply;
+                    greetSource = "llm";
+                } catch (err) {
+                    console.warn(`[liveVoiceWs] greeting llm fallback: ${err?.message || err}`);
+                    greet = buildFallbackGreeting(userDoc?.name, topPlan?.text, wakeConfig.batteryPct, wakeConfig.isCharging, wakeConfig.language);
+                }
+                if (wsClosed || !greet) return;
+                const greetMs = Date.now() - greetStart;
+                const wordCount = greet.split(/\s+/).filter(Boolean).length;
+                console.log(`[liveVoiceWs] greeting source=${greetSource} ms=${greetMs} words=${wordCount}`);
+
+                // Reserve follow-up window after estimated TTS playback finishes
+                const estTtsMs = Math.max(1500, wordCount * 380);
+                awakeUntil = Date.now() + estTtsMs + (wakeConfig.followupWindowMs || FOLLOW_UP_WINDOW_MS);
+                pushWakeState("FOLLOWUP_WINDOW", awakeUntil);
+                safeSend(ws, { type: "reply", requestId: 0, text: greet, emotion: "happy", avatarAction: "wave", action: null, params: {} });
+
+                const tts = await synthesizeSpeechWithMeta(greet);
+                if (wsClosed) return;
+                if (tts?.audioBase64) {
+                    const durMs = Number(tts?.lipSync?.durationMs) || estTtsMs;
+                    awakeUntil = Date.now() + durMs + (wakeConfig.followupWindowMs || FOLLOW_UP_WINDOW_MS);
+                    pushWakeState("FOLLOWUP_WINDOW", awakeUntil);
+                    safeSend(ws, { type: "audio", data: tts.audioBase64, lipSync: tts.lipSync || null });
+                }
+            } catch { /* non-fatal */ }
+        })();
 
         const pushTurn = (role, text) => {
             const clean = String(text || "").trim().slice(0, 140);
@@ -95,6 +271,21 @@ export const attachLiveVoiceWs = (server) => {
                     const msg = JSON.parse(data.toString());
                     if (msg?.type === "pending_action") {
                         pendingAction = msg.pendingAction || null;
+                    } else if (msg?.type === "clear_ambient") {
+                        clearAmbientServerData().catch(() => {});
+                    } else if (msg?.type === "wake_config") {
+                        wakeConfig = {
+                            wakeGateEnabled: msg.wakeGateEnabled !== false,
+                            wakeStrictness: msg.wakeStrictness === "strict" ? "strict" : "standard",
+                            ambientMemoryEnabled: msg.ambientMemoryEnabled !== false,
+                            sessionGreetingEnabled: msg.sessionGreetingEnabled !== false,
+                            followupWindowMs: Math.max(5000, Math.min(30000, Number(msg.followupWindowMs) || FOLLOW_UP_WINDOW_MS)),
+                            batteryPct: typeof msg.batteryPct === "number" ? msg.batteryPct : wakeConfig.batteryPct,
+                            isCharging: msg.isCharging !== undefined ? Boolean(msg.isCharging) : wakeConfig.isCharging,
+                            audioSource: msg.audioSource ? String(msg.audioSource).slice(0, 16) : wakeConfig.audioSource,
+                            language: msg.language === "hi" ? "hi" : (msg.language === "en" ? "en" : wakeConfig.language),
+                        };
+                        if (resolveFirstConfig) { resolveFirstConfig(); resolveFirstConfig = null; }
                     } else if (msg?.type === "context") {
                         activeContext = {
                             ...(activeContext || {}),
@@ -188,8 +379,13 @@ export const attachLiveVoiceWs = (server) => {
                 const isScreenQuery = shot.action?.type === "SCREEN_QUERY";
                 if (!isScreenQuery && !shot.reply) return;
 
-                // Dynamic standby gate: bypass wake word when a pendingAction or recent action (<60s) is active
-                if (!isAwake && !activePending && !hasRecentAction && !WAKE_WORD_RE.test(shot.transcript)) {
+                // Dynamic standby gate: bypass wake word when awake, pendingAction, or gate disabled
+                if (wakeConfig.wakeGateEnabled && !isAwake && !activePending && !hasRecentAction && !matchesOnlineWake(shot.transcript, wakeConfig.wakeStrictness)) {
+                    if (wakeConfig.ambientMemoryEnabled && TASK_AMBIENT_RE.test(shot.transcript) && !SENSITIVE_AMBIENT_RE.test(shot.transcript)) {
+                        ambientBatch.push(shot.transcript.trim());
+                        if (ambientBatch.length >= 4) flushAmbientBatch().catch(() => {});
+                    }
+                    pushWakeState("AMBIENT_STANDBY", 0);
                     console.log(`[liveVoiceWs] #${requestId} Dropped non-wake standby transcript="${shot.transcript}"`);
                     return;
                 }
@@ -242,7 +438,8 @@ export const attachLiveVoiceWs = (server) => {
                 }
                 pushTurn("user", shot.transcript);
                 pushTurn("assistant", shot.reply);
-                awakeUntil = Date.now() + FOLLOW_UP_WINDOW_MS;
+                awakeUntil = Date.now() + (wakeConfig.followupWindowMs || 10000);
+                pushWakeState("FOLLOWUP_WINDOW", awakeUntil);
                 safeSend(ws, {
                     type: "reply",
                     requestId,
@@ -283,7 +480,9 @@ export const attachLiveVoiceWs = (server) => {
         });
 
         ws.on("close", () => {
+            wsClosed = true;
             clearInterval(pingInterval);
+            flushAmbientBatch().catch(() => {});
             if (currentAbortController) {
                 currentAbortController.abort();
                 currentAbortController = null;

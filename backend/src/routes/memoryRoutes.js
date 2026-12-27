@@ -1,6 +1,7 @@
 import { Router } from "express";
 
 import {
+    clearAmbientMemories,
     clearChatMemories,
     createMemory,
     deleteMemory,
@@ -15,6 +16,7 @@ const router = Router();
 router.get("/stats", getMemoryStats);
 router.get("/personalize", getPersonalization);
 router.post("/personalize", savePersonalization);
+router.delete("/ambient", clearAmbientMemories);
 router.delete("/chat", clearChatMemories);
 
 router.get("/", getMemories);

@@ -420,3 +420,60 @@ export const generateProactiveCheckIn = async ({ memories = [], weatherSummary =
 };
 
 export const generateProactiveResponse = generateAssistantReply;
+
+/**
+ * Generates a fresh, natural 1-sentence (<= 16 words) session-start greeting via Gemini
+ * using live device & memory context. Strictly capped at timeoutMs (default 2500ms).
+ */
+export const generateSessionGreeting = async ({
+    profileContext = "",
+    memories = [],
+    deviceContext = {},
+    language = "en",
+    timeoutMs = 2500,
+    signal = null,
+} = {}) => {
+    const genAI = getClient();
+    const bat = typeof deviceContext?.batteryPct === "number" && deviceContext.batteryPct > 0
+        ? `${deviceContext.batteryPct}%${deviceContext.isCharging ? " (charging)" : ""}`
+        : "unknown";
+    const audioSrc = String(deviceContext?.audioSource || "phone");
+    const langHint = language === "hi"
+        ? "Reply in natural warm Roman Hinglish (Latin script ONLY, never Devanagari)."
+        : "Reply in crisp, friendly English (or natural light Hinglish if user profile prefers Hindi).";
+    const prompt = [
+        `Current IST time: ${getIstNow()}`,
+        ...(profileContext ? [profileContext] : []),
+        `Device: battery=${bat}, audio=${audioSrc}`,
+        `Recent memories/tasks (reference ONE only if truly relevant, never force it):`,
+        formatMemories(memories.slice(0, 4)),
+        langHint,
+        "Greet the user as FlowOS starting a live voice session.",
+        "STRICT: exactly 1 short, natural, non-robotic spoken sentence (max 14-16 words). No quotes, markdown, emojis, or explanations.",
+    ].join("\n");
+
+    const modelName = buildModelChain(false)[0];
+    const isGemma = modelName.toLowerCase().startsWith("gemma-");
+    const cfg = { model: modelName, generationConfig: { maxOutputTokens: 48, temperature: 0.7 } };
+    if (!isGemma) cfg.systemInstruction = SYSTEM_INSTRUCTION;
+
+    const startedAt = Date.now();
+    const instance = genAI.getGenerativeModel(cfg);
+    const result = await withTimeout(
+        instance.generateContent(isGemma ? `${SYSTEM_INSTRUCTION}\n\n${prompt}` : prompt),
+        timeoutMs,
+        `session_greeting (${modelName})`,
+        signal
+    );
+    const raw = String(result?.response?.text?.() || "")
+        .replace(/[`*_#]+/g, "")
+        .replace(/^["']+|["']+$/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    const words = raw.split(/\s+/).filter(Boolean);
+    const trimmed = words.length > 18 ? `${words.slice(0, 16).join(" ").replace(/[,;:\-]+$/, "")}.` : raw;
+    if (!trimmed || /^silent$/i.test(trimmed)) {
+        throw new Error("Empty greeting output");
+    }
+    return { reply: trimmed, model: modelName, ms: Date.now() - startedAt, words: trimmed.split(/\s+/).length };
+};

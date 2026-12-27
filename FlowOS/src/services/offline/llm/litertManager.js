@@ -215,18 +215,19 @@ export const loadSelectedModel = async (overrideModelId = null, overrideBackend 
       exactStats: true,
     });
 
-    // Run 1-token smoke decode on GPU before clearing crash-guard flag
-    if (isGpuProbe) {
-      try {
-        await inst.execute([{ type: "text", text: "Hi" }], () => {}, { maxOutputTokens: 1 });
-        inst.resetConversation(undefined, sysPrompt);
-        await markGpuProbeSucceeded();
-      } catch (smokeErr) {
+    // Run 1-token smoke/XNNPACK kernel warm-up (eliminates Turn 1's 15.2s cold TTFT!)
+    try {
+      await inst.execute([{ type: "text", text: "ok" }], () => {}, { maxOutputTokens: 1 });
+      inst.resetConversation(undefined, sysPrompt);
+      if (isGpuProbe) await markGpuProbeSucceeded();
+    } catch (smokeErr) {
+      if (isGpuProbe) {
         console.warn("[litertManager] GPU smoke failed, falling back to CPU:", smokeErr?.message);
         try { await inst.unload?.(); } catch { /* ignore */ }
         await markGpuProbeSucceeded();
         return loadSelectedModel(meta.id, "cpu");
       }
+      // Non-fatal on CPU warm-up
     }
 
     if (typeof inst.setMemoryWarningCallback === "function") {

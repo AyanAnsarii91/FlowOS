@@ -185,8 +185,10 @@ const playWavSegment = (wavUri, { text, durationMs, envelope, emotion, token, on
 const trySherpaNeuralSpeech = async (clean, localCfg, emotion, token, onFirstAudioStart) => {
   if (!isSherpaAvailable()) return { used: false };
   const vm = localCfg.voiceModels || {};
-  const hiPath = await getInstalledModelPath(vm.hindiVoiceId || "hi_IN-rohan-medium");
-  const enPath = await getInstalledModelPath(vm.englishVoiceId || "en_US-ryan-medium");
+  const [hiPath, enPath] = await Promise.all([
+    getInstalledModelPath(vm.hindiVoiceId || "hi_IN-rohan-medium"),
+    getInstalledModelPath(vm.englishVoiceId || "en_US-ryan-medium"),
+  ]);
   if (!hiPath && !enPath) return { used: false };
   if (token !== currentToken) return { used: true, ok: false, aborted: true, synthMs: 0, bufMs: 0, playMs: 0 };
 

@@ -68,7 +68,11 @@ export const matchOfflineIntent = (transcript, voiceCaps = null) => {
   }
 
   // 2a. Zero-LLM high-frequency conversational turns (time / date / greetings / identity)
-  if (/^(?:hi|hello|hey|namaste|hi flow|hi flo|i flow|hey flow|hey flo|high floor|high flow|hello flow|oye flow|sun flow|good morning|good evening)$/.test(t)) {
+  const wordCount = t.split(" ").filter(Boolean).length;
+  if (
+    /^(?:hi|hello|hey|namaste|hi flow|hi flo|i flow|hey flow|hey flo|high floor|high flow|hello flow|oye flow|sun flow|good morning|good evening)$/.test(t) ||
+    (wordCount <= 6 && /^(?:hi flow|hi flo|i flow|hey flow|hey flo|high floor|high flow)\b/.test(t) && !/\b(open|khol|time|date|scroll|file|folder|whats|who|tell)\b/.test(t))
+  ) {
     return {
       action: null,
       reply: hiOnly ? "नमस्ते, मैं फ्लो ओएस हूँ। बताइए क्या मदद करूँ?" : "Hi, I am FlowOS. How can I help?",

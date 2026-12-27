@@ -75,7 +75,7 @@ export const captureOfflineStt = async ({ onPartial = null } = {}) => {
     const res = await captureAndTranscribePcm({
       modelId: picked.modelId,
       language: vm.sttLanguage || "auto",
-      maxMs: 6000,
+      maxMs: 8000,
       silenceMs: 650,
     });
     const rawText = String(res?.text || "").trim();

@@ -142,6 +142,15 @@ export const deleteMemory = async (memoryId) => {
   }
 };
 
+export const clearAmbientMemoriesApi = async () => {
+  try {
+    const { data } = await client.delete("/api/memory/ambient");
+    return data;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error));
+  }
+};
+
 export const askAssistant = async ({ text, calendarContext = "", speaker = "owner" }) => {
   try {
     const { data } = await client.post("/api/assistant", { text, calendarContext, speaker });

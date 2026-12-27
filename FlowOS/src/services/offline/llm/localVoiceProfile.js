@@ -104,7 +104,7 @@ export const buildPlainVoiceSystemPrompt = ({
         ? "Be direct and technical."
         : "";
 
-  let langRule = "Reply in ONE language only — match the user's language. Never translate your answer. Never write 'In English:' or 'In Hindi:'.";
+  let langRule = "You speak both English and Hindi. Reply in ONE language only — match the user's language. Never translate your answer. Never write 'In English:' or 'In Hindi:'.";
   if (hasHi && !hasEn) {
     langRule = `Reply ONLY in simple Devanagari Hindi. No English words or translations. ${HINDI_EXAMPLE}`;
   } else if (!hasHi && hasEn) {

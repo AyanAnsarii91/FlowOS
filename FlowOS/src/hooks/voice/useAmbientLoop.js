@@ -15,9 +15,17 @@ import { useDeviceContextSync } from "../sync/useDeviceContextSync";
 import {
   addVoiceListener,
   isNativeVoiceAvailable,
+  sendControlFrame,
   startVoiceService,
   stopVoiceService,
 } from "../../services/native/voice/voiceService";
+import { getBatteryInfo } from "../../services/native/system/device/deviceUtilsService";
+import {
+  createOnlineWakeConfigSync,
+  hydrateWakeSettings,
+  setWakeSessionState,
+  subscribeWakeState,
+} from "../../services/wake/wakeSessionController";
 import {
   disableSessionMicRouting,
   enableSessionMicRouting,
@@ -188,6 +196,13 @@ export const useAmbientLoop = ({
 
     let startTimer = null;
     let started = false;
+    const wakeCfgSync = createOnlineWakeConfigSync({
+      sendControlFrame,
+      getBatteryInfo,
+      getAudioSource: () => useSessionStore.getState().audioInputSource || "phone",
+    });
+    hydrateWakeSettings().then(() => { if (started) wakeCfgSync.push(); }).catch(() => {});
+    const unsubWakeCfg = subscribeWakeState((snap) => { if (started && snap?.settings) wakeCfgSync.push(); });
     enableSessionMicRouting();
     startTimer = setTimeout(() => {
       started = true;
@@ -247,6 +262,8 @@ export const useAmbientLoop = ({
       }),
       addVoiceListener("onPlaybackEnd", () => {
         stopNativeSpeaking();
+        // Start follow-up countdown strictly AFTER greeting/reply audio playback ends
+        setWakeSessionState("FOLLOWUP_WINDOW", { mode: "online", action: "post_playback" });
       }),
       addVoiceListener("onPlaybackRms", (e) => {
         const rms = Number(e?.rms);
@@ -258,11 +275,18 @@ export const useAmbientLoop = ({
         console.log("[FlowVoice] barge-in detected");
         stopNativeSpeaking(true);
         resetOverlayLabel();
+        setWakeSessionState("AWAKE_LISTENING", { mode: "online", action: "barge_in" });
+      }),
+      addVoiceListener("wake_state", (e) => {
+        if (e?.state) {
+          setWakeSessionState(String(e.state), { mode: "online", action: "ws_sync" });
+        }
       }),
       addVoiceListener("onServiceState", (e) => {
         const running = Boolean(e?.running);
         nativeRunningRef.current = running;
         console.log(`[mic] state=${running ? "listening" : "stopped"} reason=native_service_state wsError=${e?.wsError || "none"}`);
+        if (e?.wsConnected) wakeCfgSync.push(true);
         setRecordingState(running);
       }),
       addVoiceListener("onAction", async (e) => {
@@ -341,6 +365,7 @@ export const useAmbientLoop = ({
       stopNativeSpeaking();
       subs.forEach((s) => s?.remove?.());
       unsubInstall?.();
+      unsubWakeCfg?.();
       if (started) stopVoiceService();
       disableSessionMicRouting();
       setRecordingState(false);

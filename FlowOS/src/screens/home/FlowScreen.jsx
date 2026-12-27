@@ -29,6 +29,7 @@ import { clearPendingAction, executeDeviceAction, getPendingAction } from "../..
 import { subscribeHudUpdates } from "../../services/hudBridge";
 import { isOfflineOnlySync } from "../../services/offline/core/offlineModeStore";
 import { finishOfflineListeningNow, isOfflineLoopActive } from "../../services/offline/core/offlineTurnLoop";
+import { getWakeSnapshot, subscribeWakeState } from "../../services/wake/wakeSessionController";
 
 const TEST_UTTERANCE = "Dost bol raha hai 4 baje movie chalte hain";
 const formatTimer = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -44,6 +45,8 @@ export default function FlowScreen() {
   const insets = useSafeAreaInsets();
 
   const [checkingFriend, setCheckingFriend] = useState(false);
+  const [wakeSnap, setWakeSnap] = useState(() => getWakeSnapshot());
+  useEffect(() => subscribeWakeState(setWakeSnap), []);
   const [localError, setLocalError] = useState(null);
   const [pendingBadge, setPendingBadge] = useState(null);
   const [appState, setAppState] = useState(AppState.currentState);
@@ -150,15 +153,22 @@ export default function FlowScreen() {
           ? "listening"
           : "idle";
 
+  const followupSecs = wakeSnap.state === "FOLLOWUP_WINDOW" && wakeSnap.followupUntilMs > Date.now()
+    ? Math.max(1, Math.ceil((wakeSnap.followupUntilMs - Date.now()) / 1000))
+    : 0;
+  const memSuffix = wakeSnap.settings?.ambientMemoryEnabled ? " · Memory ON" : "";
+
   const statusPillMeta = isSpeaking
     ? { label: "Speaking…", icon: Volume2, tone: "cyan" }
     : isThinking
       ? { label: "Thinking…", icon: Sparkles, tone: "cyan" }
-      : isActive && isAwake
-        ? { label: "Listening…", icon: Mic, tone: "active" }
-        : isActive
-          ? { label: 'Standby for "Hi Flow"', icon: Mic, tone: "muted" }
-          : null;
+      : isActive && followupSecs > 0
+        ? { label: `Listening · Follow-up (${followupSecs}s)`, icon: Mic, tone: "active" }
+        : isActive && isAwake
+          ? { label: "Listening…", icon: Mic, tone: "active" }
+          : isActive
+            ? { label: `Standby · Say "Hey Flow"${memSuffix}`, icon: Mic, tone: "muted" }
+            : null;
 
   const headline = isSpeaking
     ? "SPEAKING"

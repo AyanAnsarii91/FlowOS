@@ -100,22 +100,43 @@ export const dedupeWhisperTranscript = (raw = "", maxChars = 200) => {
 
   let changed = false;
 
-  // 1. Split by sentence boundary and drop consecutive identical (or near-identical) sentences
+  // 1. Split by sentence boundary and drop consecutive OR non-adjacent repeated phrases
   const parts = original.match(/[^.।?!]+[.।?!]*/g) || [original];
   const kept = [];
-  let prevNorm = "";
+  const seenNorms = new Set();
   for (const p of parts) {
     const clean = p.trim();
     if (!clean) continue;
     const norm = clean.toLowerCase().replace(/[^a-z0-9\u0900-\u097F]+/g, " ").trim();
-    if (norm && norm === prevNorm) {
+    if (norm && norm.length >= 12 && seenNorms.has(norm)) {
       changed = true;
       continue;
     }
+    if (norm && kept.length > 0 && norm === kept[kept.length - 1].toLowerCase().replace(/[^a-z0-9\u0900-\u097F]+/g, " ").trim()) {
+      changed = true;
+      continue;
+    }
+    if (norm && norm.length >= 12) seenNorms.add(norm);
     kept.push(clean);
-    prevNorm = norm;
   }
   let text = kept.join(" ").trim();
+
+  // 1b. Non-adjacent repeated prefix phrase check (e.g. "A, B? A,")
+  const segs = text.split(/(?<=[,.।?!])\s+/).filter(Boolean);
+  if (segs.length >= 2) {
+    const seenSeg = new Set();
+    const outSeg = [];
+    for (const seg of segs) {
+      const sn = seg.toLowerCase().replace(/[^a-z0-9\u0900-\u097F]+/g, " ").trim();
+      if (sn.split(" ").length >= 4 && seenSeg.has(sn)) {
+        changed = true;
+        continue;
+      }
+      if (sn.split(" ").length >= 4) seenSeg.add(sn);
+      outSeg.push(seg);
+    }
+    text = outSeg.join(" ").trim();
+  }
 
   // 2. Collapse consecutive repeated n-grams (n = 8 down to 3 words, sliding window)
   let words = text.split(/\s+/).filter(Boolean);

@@ -13,7 +13,7 @@ import { tryLocalFastPath } from "../utils/localIntentRouter";
 import { DEFAULT_CHARACTER_ID } from "../avatar/characters";
 
 const DEFAULT_DURATION_SECONDS = 30 * 60;
-const AWAKE_WINDOW_MS = 25 * 1000;
+const DEFAULT_AWAKE_WINDOW_MS = 10 * 1000;
 const MAX_TIMELINE_EVENTS = 30;
 const CONFLICT_REGEX = /conflict|overlap|clash|already have|busy|cricket|movie/i;
 
@@ -43,7 +43,10 @@ const INITIAL_EVENTS = [
 export const useSessionStore = create(
   persist(
     (set, get) => {
-      const extendAwake = () => ({ isAwake: true, awakeUntil: Date.now() + AWAKE_WINDOW_MS });
+      const extendAwake = () => ({
+        isAwake: true,
+        awakeUntil: Date.now() + (get().awakeWindowMs || DEFAULT_AWAKE_WINDOW_MS),
+      });
 
       const dispatchSpokenReply = async (reply, transcript = "", audioBase64 = null) => {
         const isConflict = CONFLICT_REGEX.test(reply);
@@ -81,6 +84,7 @@ export const useSessionStore = create(
         isActive: false,
         isAwake: false,
         awakeUntil: 0,
+        awakeWindowMs: DEFAULT_AWAKE_WINDOW_MS,
         timeRemaining: DEFAULT_DURATION_SECONDS,
         orbState: "idle",
         earbudsConnected: false,
@@ -107,6 +111,8 @@ export const useSessionStore = create(
         setRecordingState: (isRecording) => set({ isRecording }),
         setSelectedCharacterId: (id) => set({ selectedCharacterId: id || DEFAULT_CHARACTER_ID }),
         setOrbState: (orbState) => set({ orbState }),
+        setAwakeWindowMs: (ms) =>
+          set({ awakeWindowMs: Math.max(5000, Math.min(30000, Number(ms) || DEFAULT_AWAKE_WINDOW_MS)) }),
         toggleMediaDucking: () => set((s) => ({ mediaDucking: !s.mediaDucking })),
         wakeNow: () => set({ ...extendAwake(), lastInteractionAt: Date.now(), orbState: "listening" }),
 
