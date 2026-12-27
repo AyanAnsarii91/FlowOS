@@ -37,8 +37,8 @@ export const useLipSync = ({ webViewRef, isReady }) => {
     else if (ephemeralAction) mode = "action_running";
     else if (isActiveStore) mode = "listening";
     dispatch({ type: "state", mode });
-    // Throttle 3D WebGL loop to free Mali-G57 GPU / A76 CPU during THINKING & synthesis
-    const fps = mode === "speaking" ? 30 : (mode === "thinking" || mode === "action_running") ? 2 : 20;
+    // Gentle adaptive FPS: smooth 28fps speaking, cool 12fps idle, 5fps thinking (no 2fps slow-mo!)
+    const fps = mode === "speaking" ? 28 : (mode === "thinking" || mode === "action_running") ? 5 : 12;
     dispatch({ type: "renderRate", fps });
 
     const emotion =

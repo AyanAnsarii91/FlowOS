@@ -6,11 +6,25 @@
  * - Anchors playback strictly to a single audio clock (smooth slew, hard-snap if drift > 100ms).
  * - Instant zero-lag mouth close on stop/barge-in. Zero per-frame React bridge spam.
  */
+/**
+ * Pure asymmetric attack/release mouth damper (unit-testable):
+ * - Attack (~55ms, lambda=18) opens crisply on syllable onset
+ * - Release (~115ms, lambda=8.7) closes softly (kills spiky 0->1->0 flapping!)
+ */
+export const smoothMouthEnvelope = (cur, target, dt = 0.016) => {
+  const safeDt = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0.016));
+  const safeCur = Math.max(0, Math.min(0.7, Number.isFinite(cur) ? cur : 0));
+  const safeTgt = Math.max(0, Math.min(0.7, Number.isFinite(target) ? target : 0));
+  const lambda = safeTgt > safeCur ? 18.0 : 8.7;
+  const alpha = 1 - Math.exp(-lambda * safeDt);
+  return Math.max(0, Math.min(0.7, safeCur + (safeTgt - safeCur) * alpha));
+};
+
 export const LIP_SYNC_ENGINE_JS = `
 const createLipSyncEngine = ({ cfg, post } = {}) => {
   const mouthKeys = ["aa", "ih", "ou", "ee", "oh"];
   const emotionKeys = ["happy", "joy", "fun", "angry", "sad", "sorrow", "surprised", "neutral"];
-  const MOUTH_CAPS = (cfg && cfg.mouthCaps) || { aa: 0.90, oh: 0.78, ou: 0.62, ih: 0.64, ee: 0.70 };
+  const MOUTH_CAPS = (cfg && cfg.mouthCaps) || { aa: 0.64, oh: 0.62, ou: 0.54, ih: 0.54, ee: 0.58 };
   const DRIFT_SNAP_MS = (cfg && cfg.driftSnapMs) || 100;
   const DRIFT_SLEW = (cfg && cfg.driftSlewRate) || 10.0;
   const ENV_HZ = (cfg && cfg.envelopeHz) || 35;
@@ -280,8 +294,11 @@ const createLipSyncEngine = ({ cfg, post } = {}) => {
       Object.keys(exprTarget).forEach((k) => {
         if ((k === "blinkLeft" || k === "blinkRight") && !rig.hasBlinkLR) return;
         const isMouth = Boolean(MOUTH_CAPS[k]);
-        const rate = Math.min(1, dt * (isMouth ? 26 : 12));
-        exprCurrent[k] += (exprTarget[k] - exprCurrent[k]) * rate;
+        const safeDt = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0.016));
+        // Asymmetric attack (~55ms) / release (~115ms) kills spiky open-close flapping!
+        const lambda = isMouth ? (exprTarget[k] > exprCurrent[k] ? 18.0 : 8.7) : 10.0;
+        const alpha = 1 - Math.exp(-lambda * safeDt);
+        exprCurrent[k] += (exprTarget[k] - exprCurrent[k]) * alpha;
         applySafe(em, k, exprCurrent[k]);
       });
     }

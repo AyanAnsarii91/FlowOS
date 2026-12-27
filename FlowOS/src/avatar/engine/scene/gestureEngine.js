@@ -5,6 +5,13 @@
  * - Real PCM energy-peak speech accents (explain, beat, nod, tilt) with randomized cooldowns
  * - Smooth velocity-matched blending and instant settle on urgent/barge-in.
  */
+export const clampArmClearance = (upperZ, upperX, armDirSign = -1, side = "right") => {
+  const s = side === "right" ? -armDirSign : armDirSign;
+  const mag = Math.max(0.48, Math.min(1.22, Math.abs(Number.isFinite(upperZ) ? upperZ : 1.18)));
+  const clampedX = Math.max(-0.85, Math.min(-0.02, Number.isFinite(upperX) ? upperX : -0.06));
+  return { upperZ: s * mag, upperX: clampedX };
+};
+
 export const GESTURE_ENGINE_JS = `
 const createGestureEngine = ({ cfg } = {}) => {
   const gCfg = (cfg && cfg.gesture) || { baseEnergy: 1.0, accentCooldownSec: 1.25, minPeakDelta: 0.18 };
@@ -22,8 +29,13 @@ const createGestureEngine = ({ cfg } = {}) => {
     lLowerY: 0, rLowerY: 0, lLowerZ: 0, rLowerZ: 0,
   };
 
-  const lerp = (cur, target, rate) => cur + (target - cur) * rate;
+  const expDamp = (cur, target, lambda, dt) => {
+    const safeDt = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0.016));
+    const a = 1 - Math.exp(-Math.max(0.1, lambda) * safeDt);
+    return cur + (target - cur) * a;
+  };
   const drift = (t, f1, f2) => Math.sin(t * f1) * 0.62 + Math.sin(t * f2 + 2.1) * 0.38;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
   const setEnergy = (val) => {
     const num = Number(val);
@@ -59,65 +71,78 @@ const createGestureEngine = ({ cfg } = {}) => {
     const { bones, armDirSign, sway, headYawOffset, headPitchOffset, postureReset, stance } = idle;
     if (!bones) return { hipsYOffset: 0 };
 
-    energyBoost = lerp(energyBoost, 1.0, Math.min(1, dt * 0.55));
-    speechPulse = lerp(speechPulse, 0, Math.min(1, dt * 4.5));
+    energyBoost = expDamp(energyBoost, 1.0, 0.7, dt);
+    speechPulse = expDamp(speechPulse, 0, 5.2, dt);
     accentCooldown = Math.max(0, accentCooldown - dt);
 
-    const baseUpperZ = (stance && stance.upperArmZ) || 1.12;
-    const baseShoulderZ = (stance && stance.shoulderZ) || 0.03;
-    const baseLowerY = (stance && stance.lowerArmY) || 0.24;
-    const baseLowerZ = (stance && stance.lowerArmZ) || 0.14;
+    const baseUpperZ = (stance && stance.upperArmZ) || 1.28;
+    const baseUpperX = (stance && stance.upperArmX) || 0.08;
+    const baseShoulderZ = (stance && stance.shoulderZ) || 0.025;
+    const baseLowerY = (stance && stance.lowerArmY) || 0.16;
+    const baseLowerZ = (stance && stance.lowerArmZ) || 0.10;
 
-    // Confident neutral resting targets with non-repeating micro-drift
-    let tSpineX = -0.015;
+    // Relaxed neutral standing targets (arms tucked naturally near torso — zero A-pose!)
+    let tSpineX = -0.01;
     let tChestX = 0;
     let tHipsY = 0;
     let tHeadX = headPitchOffset + drift(t, 0.83, 1.49) * 0.018;
     let tHeadY = headYawOffset + drift(t, 0.41, 0.79) * 0.028;
-    let tHeadZ = drift(t, 0.53, 1.07) * 0.03 - sway * 0.028;
+    let tHeadZ = drift(t, 0.53, 1.07) * 0.028 - sway * 0.026;
 
     let tLShoulderZ = armDirSign * baseShoulderZ;
     let tRShoulderZ = -armDirSign * baseShoulderZ;
-    const armBreath = drift(t, 0.91, 1.63) * 0.026 + (postureReset || 0) * 0.045;
+    const armBreath = drift(t, 0.91, 1.63) * 0.022 + (postureReset || 0) * 0.035;
     let tLUpperZ = armDirSign * (baseUpperZ + armBreath);
-    let tRUpperZ = -armDirSign * (baseUpperZ - armBreath);
-    let tLUpperX = 0.03;
-    let tRUpperX = 0.03;
+    let tRUpperZ = -armDirSign * (baseUpperZ - armBreath * 0.8);
+    let tLUpperX = baseUpperX;
+    let tRUpperX = baseUpperX;
     let tLLowerY = -baseLowerY;
     let tRLowerY = baseLowerY;
     let tLLowerZ = armDirSign * baseLowerZ;
     let tRLowerZ = -armDirSign * baseLowerZ;
 
-    // Intent/state posture layers
+    // Intent/state posture layers (asymmetric natural human silhouettes!)
     if (mode === "speaking" || isSpeaking) {
-      const e = energyBoost + speechPulse * 0.25;
-      tSpineX = 0.035;
-      tHeadX += speechPulse * 0.045 + drift(t, 1.9, 3.1) * 0.018;
-      tHeadY += drift(t, 0.95, 1.71) * 0.042;
-      tHeadZ += drift(t, 1.13, 1.97) * 0.034;
-      // Engaged open posture without repeating robotic arm loop
-      tLUpperZ = armDirSign * (baseUpperZ - 0.14 - speechPulse * 0.06 * e);
-      tRUpperZ = -armDirSign * (baseUpperZ - 0.14 - speechPulse * 0.06 * e);
-      tLUpperX = -0.18 - speechPulse * 0.08 * e;
-      tRUpperX = -0.18 - speechPulse * 0.08 * e;
-      tLLowerY = -0.52 - speechPulse * 0.18 * e;
-      tRLowerY = 0.52 + speechPulse * 0.18 * e;
-      tLLowerZ = armDirSign * (0.28 + speechPulse * 0.06);
-      tRLowerZ = -armDirSign * (0.28 + speechPulse * 0.06);
+      const e = clamp(energyBoost + speechPulse * 0.25, 0.8, 1.45);
+      // Alternating asymmetric low-frequency wave so arms never mirror as "( )" brackets
+      const domWave = drift(t, 1.15, 2.03) * 0.5 + 0.5;
+      const offWave = drift(t + 1.9, 0.87, 1.61) * 0.5 + 0.5;
+      tSpineX = 0.028 + speechPulse * 0.015;
+      tHeadX += speechPulse * 0.04 + drift(t, 1.9, 3.1) * 0.018;
+      tHeadY += drift(t, 0.95, 1.71) * 0.04;
+      tHeadZ += drift(t, 1.13, 1.97) * 0.032;
+      // Right (dominant): gentle forward conversational lift close to torso
+      tRUpperZ = -armDirSign * (baseUpperZ - 0.05 - speechPulse * 0.05 * domWave);
+      tRUpperX = -0.14 - (0.14 + 0.10 * speechPulse) * domWave * e;
+      tRLowerY = 0.34 + (0.28 + 0.18 * speechPulse) * domWave * e;
+      tRLowerZ = -armDirSign * (0.14 + 0.10 * domWave);
+      // Left (non-dominant): softer tucked counter-motion
+      tLUpperZ = armDirSign * (baseUpperZ - 0.02 - 0.03 * offWave);
+      tLUpperX = -0.02 - 0.09 * offWave * e;
+      tLLowerY = -0.22 - 0.18 * offWave * e;
+      tLLowerZ = armDirSign * (0.11 + 0.06 * offWave);
     } else if (mode === "listening") {
-      tSpineX = 0.048;
-      tHeadX += 0.02 + drift(t, 0.67, 1.29) * 0.02;
-      tHeadZ += 0.028;
-      tLShoulderZ = armDirSign * (baseShoulderZ - 0.015);
-      tRShoulderZ = -armDirSign * (baseShoulderZ - 0.015);
+      tSpineX = 0.042;
+      tHeadX += 0.018 + drift(t, 0.67, 1.29) * 0.018;
+      tHeadZ += 0.035;
+      tLShoulderZ = armDirSign * (baseShoulderZ - 0.012);
+      tRShoulderZ = -armDirSign * (baseShoulderZ - 0.012);
+      tLLowerY = -0.22;
+      tRLowerY = 0.22;
     } else if (mode === "thinking") {
-      tHeadZ += 0.10;
-      tHeadY -= 0.07;
-      tHeadX -= 0.04;
-      tRUpperZ = -armDirSign * 0.72;
-      tRUpperX = -0.44;
+      // Clear, visible tucked thinking pose IN FRONT of chest/chin (zero skirt clip!)
+      tSpineX = 0.018;
+      tHeadZ += 0.085;
+      tHeadY -= 0.075;
+      tHeadX -= 0.035;
+      tRUpperZ = -armDirSign * 1.10;
+      tRUpperX = -0.38;
       tRLowerY = 0.88;
-      tRLowerZ = -armDirSign * 0.24;
+      tRLowerZ = -armDirSign * 0.42;
+      tLUpperZ = armDirSign * 1.16;
+      tLUpperX = -0.08;
+      tLLowerY = -0.26;
+      tLLowerZ = armDirSign * 0.16;
     } else if (mode === "vision_looking") {
       tSpineX = 0.055;
       tHeadX += 0.055;
@@ -153,12 +178,13 @@ const createGestureEngine = ({ cfg } = {}) => {
       const k = activeGesture.intensity;
 
       if (activeGesture.name === "wave") {
-        tRUpperZ = -armDirSign * (0.28 * holdEnv + baseUpperZ * (1 - holdEnv));
-        tRUpperX = -0.16 * holdEnv;
-        tRLowerY = 0.48 * holdEnv;
-        tRLowerZ = -armDirSign * (0.34 + Math.sin(t * 9.8) * 0.30) * holdEnv;
-        tHeadZ -= 0.065 * holdEnv;
-        exprTarget.joy = Math.max(exprTarget.joy || 0, 0.13 * holdEnv);
+        // Keep wave comfortably inside camera FOV safe zone (never swings off left edge!)
+        tRUpperZ = -armDirSign * (0.58 * holdEnv + baseUpperZ * (1 - holdEnv));
+        tRUpperX = -0.22 * holdEnv - 0.06 * (1 - holdEnv);
+        tRLowerY = 0.42 * holdEnv;
+        tRLowerZ = -armDirSign * (0.28 + Math.sin(t * 8.6) * 0.22) * holdEnv;
+        tHeadZ -= 0.055 * holdEnv;
+        exprTarget.joy = Math.max(exprTarget.joy || 0, 0.12 * holdEnv);
       } else if (activeGesture.name === "explain") {
         tLUpperZ = armDirSign * (baseUpperZ - 0.30 * env * k);
         tRUpperZ = -armDirSign * (baseUpperZ - 0.28 * env * k);
@@ -217,23 +243,34 @@ const createGestureEngine = ({ cfg } = {}) => {
       if (activeGesture.timer >= activeGesture.duration) activeGesture = null;
     }
 
-    const r = Math.min(1, dt * (mode === "urgent" ? 14.0 : 8.0));
-    pose.spineX = lerp(pose.spineX, tSpineX, r);
-    pose.chestX = lerp(pose.chestX, tChestX, r);
-    pose.hipsYOffset = lerp(pose.hipsYOffset, tHipsY, Math.min(1, dt * 11.0));
-    pose.headX = lerp(pose.headX, tHeadX, r);
-    pose.headY = lerp(pose.headY, tHeadY, r);
-    pose.headZ = lerp(pose.headZ, tHeadZ, r);
-    pose.lShoulderZ = lerp(pose.lShoulderZ, tLShoulderZ, r);
-    pose.rShoulderZ = lerp(pose.rShoulderZ, tRShoulderZ, r);
-    pose.lUpperZ = lerp(pose.lUpperZ, tLUpperZ, r);
-    pose.rUpperZ = lerp(pose.rUpperZ, tRUpperZ, r);
-    pose.lUpperX = lerp(pose.lUpperX, tLUpperX, r);
-    pose.rUpperX = lerp(pose.rUpperX, tRUpperX, r);
-    pose.lLowerY = lerp(pose.lLowerY, tLLowerY, r);
-    pose.rLowerY = lerp(pose.rLowerY, tRLowerY, r);
-    pose.lLowerZ = lerp(pose.lLowerZ, tLLowerZ, r);
-    pose.rLowerZ = lerp(pose.rLowerZ, tRLowerZ, r);
+    // Enforce torso/skirt clearance & camera FOV bounds so arm never clips or disappears
+    const clampSide = (uz, ux, side) => {
+      const s = side === "right" ? -armDirSign : armDirSign;
+      const mag = clamp(Math.abs(uz), 0.48, 1.22);
+      return { z: s * mag, x: clamp(ux, -0.85, -0.02) };
+    };
+    const lSafe = clampSide(tLUpperZ, tLUpperX, "left");
+    const rSafe = clampSide(tRUpperZ, tRUpperX, "right");
+    tLUpperZ = lSafe.z; tLUpperX = lSafe.x;
+    tRUpperZ = rSafe.z; tRUpperX = rSafe.x;
+
+    const lambda = mode === "urgent" ? 12.0 : ((cfg && cfg.blendRate) || 5.2);
+    pose.spineX = expDamp(pose.spineX, tSpineX, lambda, dt);
+    pose.chestX = expDamp(pose.chestX, tChestX, lambda, dt);
+    pose.hipsYOffset = expDamp(pose.hipsYOffset, tHipsY, 9.0, dt);
+    pose.headX = expDamp(pose.headX, tHeadX, lambda, dt);
+    pose.headY = expDamp(pose.headY, tHeadY, lambda, dt);
+    pose.headZ = expDamp(pose.headZ, tHeadZ, lambda, dt);
+    pose.lShoulderZ = expDamp(pose.lShoulderZ, tLShoulderZ, lambda, dt);
+    pose.rShoulderZ = expDamp(pose.rShoulderZ, tRShoulderZ, lambda, dt);
+    pose.lUpperZ = expDamp(pose.lUpperZ, tLUpperZ, lambda, dt);
+    pose.rUpperZ = expDamp(pose.rUpperZ, tRUpperZ, lambda, dt);
+    pose.lUpperX = expDamp(pose.lUpperX, tLUpperX, lambda, dt);
+    pose.rUpperX = expDamp(pose.rUpperX, tRUpperX, lambda, dt);
+    pose.lLowerY = expDamp(pose.lLowerY, tLLowerY, lambda, dt);
+    pose.rLowerY = expDamp(pose.rLowerY, tRLowerY, lambda, dt);
+    pose.lLowerZ = expDamp(pose.lLowerZ, tLLowerZ, lambda, dt);
+    pose.rLowerZ = expDamp(pose.rLowerZ, tRLowerZ, lambda, dt);
 
     if (bones.spine) bones.spine.rotation.x = pose.spineX;
     if (bones.chest && Math.abs(pose.chestX) > 0.001) bones.chest.rotation.x += pose.chestX;
@@ -265,6 +302,6 @@ const createGestureEngine = ({ cfg } = {}) => {
     return { hipsYOffset: pose.hipsYOffset };
   };
 
-  return { setEnergy, trigger, onEnergyPeak, update };
+  return { setEnergy, trigger, onEnergyPeak, getSpeechPulse: () => speechPulse, update };
 };
 `;

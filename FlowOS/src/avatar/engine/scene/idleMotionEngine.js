@@ -6,9 +6,9 @@
  */
 export const IDLE_MOTION_ENGINE_JS = `
 const createIdleMotionEngine = ({ THREE, getBone, cfg }) => {
-  const stance = (cfg && cfg.stance) || {
-    upperArmZ: 1.12, shoulderZ: 0.03, chinLift: -0.025, lowerArmY: 0.24, lowerArmZ: 0.14,
-  };
+    const stance = (cfg && cfg.stance) || {
+      upperArmZ: 1.28, upperArmX: 0.08, shoulderZ: 0.025, chinLift: -0.025, lowerArmY: 0.16, lowerArmZ: 0.10,
+    };
   let bones = {};
   let armDirSign = -1;
   let baseVrmY = 0;

@@ -32,32 +32,51 @@ export const splitPcmIntoChunks = (samples = [], chunkSize = PCM_WRITE_CHUNK, fi
   return out;
 };
 
+// Rolling measured TTS Real-Time Factor (gen_ms / dur_ms) to prevent AudioTrack starvation
+let lastMeasuredRtf = 0.72;
+export const getLastMeasuredTtsRtf = () => lastMeasuredRtf;
+export const setMeasuredTtsRtfForTest = (val) => { lastMeasuredRtf = Number(val) || 0.72; };
+
 /**
- * Splits a single-language reply > 7 words (> ~40 chars) into Clause 1 (4-6 words or
- * natural punctuation boundary) + remainder so AudioTrack starts ~1.0-1.3s earlier
- * while Clause 2 synthesizes in parallel. Short replies stay 1 single clip.
+ * Pure clause splitter — NEVER chops a single sentence mid-phrase!
+ * - Short/single sentences (<= ~95 chars without strong punctuation) stay 1 unbroken utterance.
+ * - Multi-sentence or punctuated clauses split ONLY at real punctuation (. ? ! ; : ,)
+ *   with minimum clause length >= 20 chars AND >= 4 words so prosody stays natural.
  */
 export const splitClauseOneFastStart = (text = "") => {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
   if (!clean) return [];
-  const words = clean.split(" ").filter(Boolean);
-  if (words.length <= 7 && clean.length <= 42) return [clean];
+  if (clean.length <= 52) return [clean];
 
-  // Prefer natural punctuation boundary inside first 2..7 words
-  const headSearch = words.slice(0, Math.min(8, words.length)).join(" ");
-  const pm = headSearch.match(/^(.{12,}?[.।?!,;:])\s+(.+)$/);
-  if (pm) {
-    const head = pm[1].trim();
-    const rest = clean.slice(clean.indexOf(head) + head.length).trim();
-    if (head && rest && rest.length >= 4) return [head, rest];
+  // Prefer real sentence boundary first (. ? ! ।)
+  const sentMatch = clean.match(/^(.{20,}?[.।?!])\s+(.{12,})$/);
+  if (sentMatch) {
+    const head = sentMatch[1].trim();
+    const rest = sentMatch[2].trim();
+    if (head.split(" ").length >= 4 && rest.split(" ").length >= 3) return [head, rest];
   }
 
-  // Fallback: split cleanly after word 5 (keeps 4-6 word fast Clause 1)
-  const splitAt = Math.min(5, Math.max(3, words.length - 3));
-  const head = words.slice(0, splitAt).join(" ");
-  const rest = words.slice(splitAt).join(" ");
-  return rest.length >= 4 ? [head, rest] : [clean];
+  // Only allow comma/semicolon/colon split on longer replies (> 95 chars)
+  if (clean.length > 95) {
+    const softMatch = clean.match(/^(.{24,}?[;:,])\s+(.{20,})$/);
+    if (softMatch) {
+      const head = softMatch[1].trim();
+      const rest = softMatch[2].trim();
+      if (head.split(" ").length >= 4 && rest.split(" ").length >= 4) return [head, rest];
+    }
+  }
+
+  // Keep single sentence intact — zero awkward mid-phrase chops!
+  return [clean];
 };
+
+/**
+ * Adaptive buffer decision: stream Clause 1 early ONLY when measured device RTF < 0.95
+ * AND a real sentence boundary exists; otherwise pre-buffer full audio before opening
+ * AudioTrack so throttled devices never freeze mid-sentence!
+ */
+export const shouldStreamClauseOneEarly = (clauses = [], rtf = lastMeasuredRtf) =>
+  Array.isArray(clauses) && clauses.length > 1 && Number(rtf) < 0.95 && /[.।?!]$/.test(String(clauses[0] || "").trim());
 
 const cacheTier0Entry = (key, entry) => {
   if (!key || !entry || entry.durationMs > MAX_TIER0_DURATION_MS) return;
@@ -146,6 +165,11 @@ export const acquireTtsEngine = async (sdk, modelId) => {
   try { return await loadPromise; } finally { inFlight.delete(modelId); }
 };
 
+export const roundSpeedKey = (speed) => {
+  const s = Math.max(0.6, Math.min(1.6, Number(speed) || 1.0));
+  return Number((Math.round(s * 20) / 20).toFixed(2)); // 0.98 & 1.0 both bucket cleanly to 1!
+};
+
 export const normalizeTier0Key = (modelId, speed, text) => {
   const norm = String(text || "")
     .toLowerCase()
@@ -153,7 +177,7 @@ export const normalizeTier0Key = (modelId, speed, text) => {
     .trim()
     .replace(/[.।!?,;:'"]+$/g, "")
     .trim();
-  return `${modelId}|${speed}|${norm}`;
+  return `${modelId}|${roundSpeedKey(speed)}|${norm}`;
 };
 
 const synthOrCache = async (engine, modelId, clause, speed, computeEnvelope) => {
@@ -175,8 +199,28 @@ const synthOrCache = async (engine, modelId, clause, speed, computeEnvelope) => 
   return { ...entry, genMs, envMs, tier0Hit: false };
 };
 
+export const prewarmTier0Phrase = async (sdk, modelId, phrase, computeEnvelope, speed = 1.0) => {
+  const clean = String(phrase || "").trim();
+  if (!clean || !sdk || !modelId) return false;
+  try {
+    const safeSpeed = Number(Math.max(0.6, Math.min(1.6, Number(speed) || 1.0)).toFixed(2));
+    const cacheKey = normalizeTier0Key(modelId, safeSpeed, clean);
+    if (tier0PcmCache.has(cacheKey)) return true;
+    const { engine } = await acquireTtsEngine(sdk, modelId);
+    if (!engine?.generateSpeechStream) return false;
+    const res = await synthOrCache(engine, modelId, clean, safeSpeed, computeEnvelope);
+    if (res.tier0Hit || res.samples.length > 0) {
+      console.log(`[sherpa:tts] tier0_prewarm ok model=${modelId} phrase="${clean}" gen_ms=${res.genMs}`);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+};
+
 export const computeClauseDeadlineMs = (totalDurMs, clause2WaitMs = 0, clauseCount = 1) =>
-  Math.max(1000, (Number(totalDurMs) || 0) + (clauseCount > 1 ? (Number(clause2WaitMs) || 0) + 420 : 280));
+  Math.max(1000, (Number(totalDurMs) || 0) + (clauseCount > 1 ? (Number(clause2WaitMs) || 0) + 260 : 220));
 
 export const playPooledAudioTrack = async (
   sdk,
@@ -190,6 +234,7 @@ export const playPooledAudioTrack = async (
   const t0 = Date.now();
   const safeSpeed = Number(Math.max(0.6, Math.min(1.6, Number(speed) || 1.0)).toFixed(2));
   const clauses = splitClauseOneFastStart(clean);
+  const streamEarly = shouldStreamClauseOneEarly(clauses, lastMeasuredRtf);
 
   try {
     const { engine, cacheHit, initMs } = await acquireTtsEngine(sdk, modelId);
@@ -198,8 +243,8 @@ export const playPooledAudioTrack = async (
     }
     if (isAborted?.()) return { ok: false, aborted: true, ttsMode: "audiotrack", cacheHit, tier0Hit: false };
 
-    // 1. Synthesize Clause 1 first (~450-600ms) for instant AudioTrack start
-    const c1 = await synthOrCache(engine, modelId, clauses[0], safeSpeed, computeEnvelope);
+    // 1. Synthesize Clause 1 (or FULL unbroken utterance when single sentence / RTF >= 0.95)
+    let c1 = await synthOrCache(engine, modelId, streamEarly ? clauses[0] : clean, safeSpeed, computeEnvelope);
     if (!c1.samples.length) return { ok: false, reason: "empty_samples", ttsMode: "audiotrack", cacheHit, tier0Hit: false };
     if (isAborted?.()) return { ok: false, aborted: true, ttsMode: "audiotrack", cacheHit, tier0Hit: c1.tier0Hit };
 
@@ -207,14 +252,15 @@ export const playPooledAudioTrack = async (
     let totalEnvMs = c1.envMs;
     let totalDurMs = c1.durationMs;
     let tier0Hit = c1.tier0Hit;
+    const effectiveClauses = streamEarly ? clauses : [clean];
 
-    // 2. Open AudioTrack immediately (defer WebView JS prep until right after chunk 0 starts!)
+    // 2. Open AudioTrack immediately (zero mid-sentence gap when RTF >= 0.95!)
     const tOpen = Date.now();
     await engine.startPcmPlayer(c1.sampleRate, 1);
     const openMs = Date.now() - tOpen;
 
-    // 3. Kick off Clause 2 synth IN PARALLEL while Clause 1 plays into the SAME AudioTrack
-    const restPromise = clauses.length > 1
+    // 3. Only overlap Clause 2 synthesis when RTF < 0.95 at a real sentence boundary
+    const restPromise = streamEarly
       ? synthOrCache(engine, modelId, clauses.slice(1).join(" "), safeSpeed, computeEnvelope).catch(() => null)
       : null;
 
@@ -227,11 +273,9 @@ export const playPooledAudioTrack = async (
       const chunks = splitPcmIntoChunks(samples, PCM_WRITE_CHUNK, useSmallFirst ? PCM_FIRST_CHUNK : PCM_WRITE_CHUNK);
       for (let i = 0; i < chunks.length; i += 1) {
         if (isAborted?.()) { aborted = true; return; }
-        // Extend wall-clock cap by c2_wait_ms + drain safety on clauses=2 so final words never clip
-        if (Date.now() - playStart > computeClauseDeadlineMs(totalDurMs, clause2WaitMs, clauses.length)) return;
+        if (Date.now() - playStart > computeClauseDeadlineMs(totalDurMs, clause2WaitMs, effectiveClauses.length)) return;
         if (!notified) {
           notified = true;
-          // Emit prepare BEFORE start so AvatarWebView receives timeline + energyEnv and fires [lipSync]!
           onPrepared?.({ durationMs: c1.durationMs, envelope: c1.envelope });
           onFirstAudio?.("sherpa");
         }
@@ -266,10 +310,16 @@ export const playPooledAudioTrack = async (
     try { await engine.stopPcmPlayer(); } catch { /* safe ignore */ }
     const tailMs = Date.now() - tTail;
 
+    // Update rolling measured RTF (ignore tier0 instant hits)
+    if (!tier0Hit && totalGenMs > 0 && totalDurMs > 0) {
+      const curRtf = totalGenMs / totalDurMs;
+      lastMeasuredRtf = Number((lastMeasuredRtf * 0.55 + curRtf * 0.45).toFixed(2));
+    }
+
     const playMs = Date.now() - playStart;
     const endDriftMs = Math.round(playMs - totalDurMs);
-    console.log(`[sherpa:tts] mode=audiotrack clauses=${clauses.length} model=${modelId} tts_cache=${cacheHit ? "hit" : "miss"} tier0=${tier0Hit ? "hit" : "miss"} init_ms=${initMs} open_ms=${openMs} c2_wait_ms=${clause2WaitMs} tail_ms=${tailMs} chars=${clean.length} dur_ms=${totalDurMs} gen_ms=${totalGenMs} env_ms=${totalEnvMs} play_ms=${playMs} end_drift_ms=${endDriftMs} total_ms=${Date.now() - t0}`);
-    return { ok: !aborted, aborted, ttsMode: "audiotrack", cacheHit, tier0Hit, initMs, genMs: totalGenMs, envMs: totalEnvMs, openMs, tailMs, durationMs: totalDurMs, playMs, endDriftMs };
+    console.log(`[sherpa:tts] mode=audiotrack clauses=${effectiveClauses.length} prebuf=${!streamEarly} rtf=${lastMeasuredRtf} model=${modelId} tts_cache=${cacheHit ? "hit" : "miss"} tier0=${tier0Hit ? "hit" : "miss"} init_ms=${initMs} open_ms=${openMs} c2_wait_ms=${clause2WaitMs} tail_ms=${tailMs} chars=${clean.length} dur_ms=${totalDurMs} gen_ms=${totalGenMs} env_ms=${totalEnvMs} play_ms=${playMs} end_drift_ms=${endDriftMs} total_ms=${Date.now() - t0}`);
+    return { ok: !aborted, aborted, ttsMode: "audiotrack", cacheHit, tier0Hit, initMs, genMs: totalGenMs, envMs: totalEnvMs, openMs, tailMs, durationMs: totalDurMs, playMs, endDriftMs, clauses: effectiveClauses.length, prebuffered: !streamEarly, rtf: lastMeasuredRtf };
   } catch (err) {
     try { await stopAllPcmPlayers(); } catch { /* ignore */ }
     return { ok: false, reason: err?.message || "audiotrack_error", ttsMode: "audiotrack" };

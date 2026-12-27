@@ -1,4 +1,5 @@
 import { matchLocalFastPath } from "../services/actions/localFastPath";
+import { matchOfflineExternalAction } from "../services/actions/offlineExternalActions";
 import { matchOfflineFileIntent } from "./localFileIntent";
 
 const norm = (s) =>
@@ -148,7 +149,16 @@ export const matchOfflineIntent = (transcript, voiceCaps = null) => {
     return { action: { type: "MEDIA_CONTROL", payload: { command: "PREVIOUS" } }, reply: "Previous song laga raha hoon.", emotion: "focused" };
   }
 
-  // 7. Play Store update all
+  // 7. Play Store update all / search / WhatsApp offline draft parity
+  const extHit = matchOfflineExternalAction(transcript, { isOffline: true });
+  if (extHit) {
+    return {
+      action: extHit.needsConfirmation ? null : { type: extHit.type, payload: extHit },
+      externalAction: extHit,
+      reply: extHit.reply,
+      emotion: extHit.emotion || "focused",
+    };
+  }
   if (/\b(play\s*store|playstore)\b/.test(t) && /\b(update all|sab update|update karo)\b/.test(t)) {
     return { action: { type: "PLAYSTORE_UPDATE_ALL", payload: {} }, reply: "Play Store updates check kar raha hoon.", emotion: "focused" };
   }

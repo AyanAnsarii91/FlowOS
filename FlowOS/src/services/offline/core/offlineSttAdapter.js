@@ -48,9 +48,10 @@ export const resolvePreferredSttEngine = async (voiceModels = null, forceRefresh
 
   let picked = { engine: "android_offline_stt", modelId: "system", reason: "sherpa_unavailable" };
   if (isSherpaNativeAvailable()) {
-    const streamPath = lang === "en" ? await getInstalledModelPath(STREAMING_MODEL_ID) : null;
-    if (streamPath && (selectedId === STREAMING_MODEL_ID || lang === "en")) {
-      picked = { engine: "sherpa_stream_en", modelId: STREAMING_MODEL_ID, reason: "lang_en_stream_installed" };
+    const wantsStream = selectedId === STREAMING_MODEL_ID || lang === "en";
+    const streamPath = wantsStream && lang !== "hi" ? await getInstalledModelPath(STREAMING_MODEL_ID) : null;
+    if (streamPath) {
+      picked = { engine: "sherpa_stream_en", modelId: STREAMING_MODEL_ID, reason: selectedId === STREAMING_MODEL_ID ? "explicit_stream_selected" : "lang_en_stream_installed" };
     } else {
       const whisperId = selectedId === STREAMING_MODEL_ID ? WHISPER_FALLBACK_ID : selectedId;
       const whisperPath = await getInstalledModelPath(whisperId);
@@ -109,12 +110,12 @@ export const captureOfflineStt = async ({ onPartial = null } = {}) => {
   }
 
   if (picked.engine === "sherpa_whisper") {
-    await unloadStreamingStt();
+    if (activeBackend === "sherpa_stream_en") await unloadStreamingStt();
     const res = await captureAndTranscribePcm({
       modelId: picked.modelId,
       language: vm.sttLanguage || "auto",
       maxMs: 8000,
-      silenceMs: 650,
+      silenceMs: 480,
     });
     const rawText = String(res?.text || "").trim();
     const isNoise = Boolean(res?.ok && rawText && isWhisperHallucination(rawText));

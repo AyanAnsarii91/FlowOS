@@ -6,27 +6,38 @@
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { saveMemory } from "../ai/apiClient";
+import { extractClaim, pruneExpiredClaims } from "../proactive/claimExtractor";
+import { detectContradiction } from "../proactive/contradictionEngine";
 
 const STORAGE_KEY = "flowos_ambient_memory_buf_v1";
+const CLAIMS_KEY = "flowos_active_claims_v1";
 const MAX_ITEMS = 40;
 const TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
 const SYNC_BATCH_SIZE = 4;
 const SYNC_DEBOUNCE_MS = 50000; // ~50s
 
-const SENSITIVE_RE = /\b(?:otp|pin|cvv|cvc|password|passwd|passcode|secret|aadhaar|aadhar|pan\s*card|bank\s*account|ifsc|upi\s*pin|debit\s*card|credit\s*card|one\s*time\s*password)\b|ओटीपी|पासवर्ड|पिन|आधार/i;
-const DIGIT_SECRET_RE = /(?:\b\d{4}[\s-]?\d{4}[\s-]?\d{4}(?:[\s-]?\d{4})?\b|\b\d{6}\b(?=\s*(?:is|hai|code|otp)?))/i;
+const SENSITIVE_RE = /\b(?:otp|pin|cvv|cvc|password|passwd|passcode|secret|aadhaar|aadhar|pan\s*card|bank\s*account|ifsc|upi\s*pin|debit\s*card|credit\s*card|one\s*time\s*password|account\s*(?:no|num|number)|a\/c\s*(?:no|num)?)\b|ओटीपी|पासवर्ड|पिन|आधार/i;
+const DIGIT_SECRET_RE = /(?:\b\d{4}[\s-]?\d{4}[\s-]?\d{4}(?:[\s-]?\d{4})?\b|\b\d{6}\b(?=\s*(?:is|hai|code|otp)?)|\b(?:account|a\/c|acc)\s*(?:no|num|number)?\s*[:#-]?\s*\d{4,}\b)/i;
+const EMAIL_RE = /\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/i;
+const UPI_RE = /\b[a-z0-9._-]{2,}@(?:okaxis|okhdfcbank|okicici|oksbi|ybl|paytm|upi|ibl|axl|apl)\b/i;
 const PAN_RE = /\b[A-Z]{5}\d{4}[A-Z]\b/;
 const PHONE_RE = /(?:\+91[\s-]?)?[6-9]\d{9}\b/;
 
-const TASK_SIGNAL_RE = /\b(?:remind|reminder|deadline|submit|assignment|homework|exam|test|project|deploy|finish|complete|buy|pick\s*up|call|meeting|schedule|todo|task|pay|bill|yaad|karna\s*hai|dena\s*hai|bhejna\s*hai|milna\s*hai|jana\s*hai)\b|याद|करना\s*है|मीटिंग|एग्जाम|परीक्षा|प्रोजेक्ट|असाइनमेंट/i;
+const TASK_SIGNAL_RE = /\b(?:remind|reminder|deadline|submit|assignment|homework|exam|test|project|deploy|finish|complete|buy|pick\s*up|call|meeting|schedule|todo|task|pay|bill|yaad|karna\s*hai|dena\s*hai|bhejna\s*hai|milna\s*hai|jana\s*hai|pakka|jaunga|nahi\s+jaunga)\b|याद|करना\s*है|मीटिंग|एग्जाम|परीक्षा|प्रोजेक्ट|असाइनमेंट/i;
 const EVENT_SIGNAL_RE = /\b(?:tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|kal|parso|aaj|subah|shaam|morning|evening|afternoon|\d{1,2}\s*(?:am|pm|baje))\b|कल|परसों|सुबह|शाम|बजे/i;
 const PREF_SIGNAL_RE = /\b(?:i\s+like|i\s+love|i\s+prefer|i\s+hate|my\s+favorite|mera\s+favorite|pasand\s+hai|nahi\s+pasand)\b|पसंद/i;
 const FACT_SIGNAL_RE = /\b(?:decide|decided|plan|planning|remember|important|address|room|building|doctor|train|flight|class|college|office)\b|ज़रूरी|जरूरी|प्लान|ऑफिस|कॉलेज/i;
 const CHATTER_ONLY_RE = /^(?:haan|ha|han|ok|okay|theek|thik|bhai|achha|acha|hello|hi|hey|hmm+|uh+|bye|good|nice|cool|yes|no|nahi|sure|thanks|thank you|hmm|arre|oye)[.\s,!]*$/i;
 
-const STOP_WORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "have", "your", "hai", "hain", "mein", "aur", "kya", "ko", "se", "ka", "ki", "ke"]);
+const STOP_WORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "have", "your", "hai", "hain", "mein", "aur", "kya", "ko", "se", "ka", "ki", "ke", "mera", "meri", "mere", "kab", "nahi"]);
+const SYNONYM_MAP = {
+  kal: "tomorrow", aaj: "today", parso: "dayafter",
+  paper: "exam", test: "exam", workout: "gym", film: "movie",
+};
 
 let bufferCache = null;
+let claimsCache = [];
+let cooldownMap = {};
 let syncTimer = null;
 let syncing = false;
 
@@ -40,7 +51,7 @@ const mapKindToMemoryType = (kind) => {
 export const containsSensitiveData = (raw = "") => {
   const s = String(raw || "");
   if (!s) return false;
-  return SENSITIVE_RE.test(s) || DIGIT_SECRET_RE.test(s) || PAN_RE.test(s) || PHONE_RE.test(s);
+  return SENSITIVE_RE.test(s) || DIGIT_SECRET_RE.test(s) || EMAIL_RE.test(s) || UPI_RE.test(s) || PAN_RE.test(s) || PHONE_RE.test(s);
 };
 
 /**
@@ -101,31 +112,79 @@ const tokenize = (text = "") =>
     .toLowerCase()
     .replace(/[^a-z0-9\u0900-\u097F\s]/g, " ")
     .split(/\s+/)
-    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w))
+    .map((w) => SYNONYM_MAP[w] || w);
+
+export const getActiveClaimsSync = (nowMs = Date.now()) => {
+  claimsCache = pruneExpiredClaims(claimsCache, nowMs);
+  return claimsCache.slice();
+};
+
+export const getAmbientItemsSync = () => (Array.isArray(bufferCache) ? bufferCache.slice() : []);
+
+const loadClaims = async () => {
+  if (claimsCache.length) return getActiveClaimsSync();
+  try {
+    const raw = await AsyncStorage.getItem(CLAIMS_KEY);
+    claimsCache = pruneExpiredClaims(raw ? JSON.parse(raw) : [], Date.now());
+  } catch {
+    claimsCache = [];
+  }
+  return claimsCache;
+};
+
+const saveClaims = async (list) => {
+  claimsCache = pruneExpiredClaims(list, Date.now()).slice(-30);
+  try { await AsyncStorage.setItem(CLAIMS_KEY, JSON.stringify(claimsCache)); } catch { /* safe ignore */ }
+};
 
 export const recordAmbientCandidate = async (text, { enabled = true, canSyncOnline = false, mode = "offline" } = {}) => {
   if (!enabled) return { kept: false, reason: "disabled" };
   // Online standby transcripts are saved server-side by liveVoiceWs.js — prevent double-save!
   if (mode === "online") return { kept: false, reason: "online_handled_server_side" };
+
+  // Privacy check BEFORE claim extraction (never extract from OTP/UPI/email/account!)
+  if (containsSensitiveData(text)) {
+    return { kept: false, reason: "sensitive_blocked", score: 0 };
+  }
+
+  // Run deterministic Phase A claim extraction (catches negations like "aaj gym nahi jaunga"!)
+  const nowMs = Date.now();
+  const claim = extractClaim(text, { nowMs, source: "ambient" });
+  let conflict = null;
+  if (claim && claim.confidence >= 0.65) {
+    const existingClaims = await loadClaims();
+    conflict = detectContradiction(claim, existingClaims, { nowMs, cooldownMap });
+    if (conflict) {
+      cooldownMap = { ...cooldownMap, [conflict.pairKey]: nowMs };
+      console.log(`[proactive:conflict] type=${conflict.type} conf=${conflict.confidence} key=${conflict.pairKey}`);
+    }
+    await saveClaims([...existingClaims, claim]);
+  }
+
   const verdict = scoreAmbientSnippet(text);
-  if (!verdict.keep) {
+  // Allow structured claims (including short negations) to bypass low_signal drop!
+  if (!verdict.keep && !(claim && claim.confidence >= 0.65)) {
     if (typeof __DEV__ !== "undefined" && __DEV__) {
       console.log(`[ambient:rag] dropped=true reason=${verdict.reason} score=${verdict.score} chars=${String(text || "").length}`);
     }
-    return { kept: false, reason: verdict.reason, score: verdict.score };
+    return { kept: false, reason: verdict.reason, score: verdict.score, claim: claim || null, conflict };
   }
+  const effectiveText = verdict.keep ? verdict.sanitized : claim.rawText;
+  const effectiveKind = verdict.keep ? verdict.kind : (claim.kind === "promise" ? "task" : claim.kind);
+  const effectiveScore = verdict.keep ? verdict.score : claim.confidence;
 
   const items = await loadBuffer();
-  const normKey = verdict.sanitized.toLowerCase().replace(/[^a-z0-9\u0900-\u097F]+/g, " ").trim();
+  const normKey = effectiveText.toLowerCase().replace(/[^a-z0-9\u0900-\u097F]+/g, " ").trim();
   const dup = items.some((it) => it.normKey === normKey && Date.now() - it.ts < 6 * 60 * 60 * 1000);
-  if (dup) return { kept: false, reason: "duplicate", score: verdict.score };
+  if (dup) return { kept: false, reason: "duplicate", score: effectiveScore, claim: claim || null, conflict };
 
   const entry = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    text: verdict.sanitized,
+    text: effectiveText,
     normKey,
-    kind: verdict.kind,
-    score: verdict.score,
+    kind: effectiveKind,
+    score: effectiveScore,
     ts: Date.now(),
     synced: false,
     mode,
@@ -145,7 +204,7 @@ export const recordAmbientCandidate = async (text, { enabled = true, canSyncOnli
       }, SYNC_DEBOUNCE_MS);
     }
   }
-  return { kept: true, entry, queued: unsyncedCount };
+  return { kept: true, entry, queued: unsyncedCount, claim: claim || null, conflict };
 };
 
 /**
@@ -193,7 +252,10 @@ export const retrieveAmbientContextSync = (query, opts = {}) => {
   return rankAmbientItems(bufferCache, query, opts);
 };
 
-export const hydrateAmbientBuffer = () => loadBuffer();
+export const hydrateAmbientBuffer = async () => {
+  await Promise.all([loadBuffer(), loadClaims()]);
+  return bufferCache || [];
+};
 
 export const getTopPendingAmbientItem = async () => {
   const items = await loadBuffer();
@@ -237,8 +299,10 @@ export const flushAmbientMemorySync = async () => {
 export const clearAmbientBuffer = async () => {
   if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
   bufferCache = [];
-  try { await AsyncStorage.removeItem(STORAGE_KEY); } catch { /* safe ignore */ }
-  console.log("[ambient:rag] buffer cleared");
+  claimsCache = [];
+  cooldownMap = {};
+  try { await Promise.all([AsyncStorage.removeItem(STORAGE_KEY), AsyncStorage.removeItem(CLAIMS_KEY)]); } catch { /* safe ignore */ }
+  console.log("[ambient:rag] buffer & claims cleared");
 };
 
 export const getAmbientBufferCount = async () => (await loadBuffer()).length;

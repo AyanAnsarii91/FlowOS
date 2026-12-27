@@ -7,7 +7,9 @@ import { matchOfflineIntent } from "../../../utils/localIntentRouter";
 import { getFocusContextSnippet } from "../../focus/focusRagEngine";
 import { getBatteryInfo } from "../../native/system/device/deviceUtilsService";
 import { getLocalConfigSync, getRuntimeVoiceCaps, setRuntimeVoiceCaps } from "./offlineModeStore";
-import { hydrateAmbientBuffer, retrieveAmbientContextSync } from "../../wake/ambientMemoryBuffer";
+import { getActiveClaimsSync, getAmbientItemsSync, hydrateAmbientBuffer, retrieveAmbientContextSync } from "../../wake/ambientMemoryBuffer";
+import { composeGroundedContext } from "../../proactive/groundingComposer";
+import { verifyOfflineReply } from "../llm/outputVerifier";
 import { getWakeSnapshot, hydrateWakeSettings, setWakeSessionState } from "../../wake/wakeSessionController";
 import {
   cancelPendingPrewarm,
@@ -184,21 +186,31 @@ const ensureEnginesWarmedBeforeMic = async () => {
   await hydrateAmbientBuffer().catch(() => {});
   const vm = getLocalConfigSync().voiceModels || {};
   if (!cachedVoicePaths) await refreshRuntimeVoiceCaps(true);
-  const toWarm = [
-    cachedVoicePaths?.enPath ? vm.englishVoiceId || "en_US-ryan-medium" : null,
-    cachedVoicePaths?.hiPath ? vm.hindiVoiceId || "hi_IN-rohan-medium" : null,
-  ].filter(Boolean);
+  // Lazy-load secondary Hindi voice on-demand when English/Auto is active (saves ~3.2s boot + RAM!)
+  const sttLang = vm.sttLanguage || "auto";
+  const enId = vm.englishVoiceId || "en_US-ryan-medium";
+  const hiId = vm.hindiVoiceId || "hi_IN-rohan-medium";
+  const ttsRate = Number(getLocalConfigSync().tts?.rate) || 0.98;
+  const toWarm = sttLang === "hi" && cachedVoicePaths?.hiPath
+    ? [hiId]
+    : cachedVoicePaths?.enPath
+      ? [enId]
+      : cachedVoicePaths?.hiPath ? [hiId] : [];
+  const tier0Seed = sttLang === "hi" ? ["नमस्ते, मैं तैयार हूँ।"] : ["Hey! I'm ready whenever you are."];
   if (toWarm.length && !ttsWarmedOnce) {
     ttsWarmedOnce = true;
     setPhase("BOOT_WARMING");
     setStatus("Warming offline voice…", "thinking", true);
-    await warmTtsEngines(toWarm).catch(() => {});
+    await warmTtsEngines(toWarm, tier0Seed, ttsRate).catch(() => {});
   }
   if (!sttWarmedOnce) {
     sttWarmedOnce = true;
     setPhase("BOOT_WARMING");
     setStatus("Warming speech engine…", "thinking", true);
     await warmPreferredOfflineStt().catch(() => {});
+    getInstalledModelPath("streaming-zipformer-en-20m")
+      .then((p) => console.log(`[offline:stt_hint] stream_en_installed=${Boolean(p)}`))
+      .catch(() => {});
   }
 };
 
@@ -301,25 +313,30 @@ export const runSingleOfflineMicTurn = async ({ onStatus, token = loopToken } = 
     }
 
     report("Offline · Thinking…", "thinking", true);
-    let focusSnippet = "";
-    try { focusSnippet = getFocusContextSnippet({ query: commandText, maxChars: 140 }); } catch { /* optional */ }
-    const ambientSnippet = wakeCfg.ambientMemoryEnabled
-      ? retrieveAmbientContextSync(commandText, { maxItems: 2, maxChars: 180 })
-      : "";
-    const combinedContext = [focusSnippet, ambientSnippet ? `Heard: ${ambientSnippet}` : ""].filter(Boolean).join(" | ");
-    const promptText = buildCompactVoiceContext(commandText, { focusSnippet: combinedContext, recentTurns: [] });
-
-    // Non-overlapping single-shot reply preserves 9.1-9.8 tok/s on dual-A76;
-    // sherpaTtsPool handles Post-LLM Clause-1 fast start seamlessly in AudioTrack.
-    const res = await generateStreamingReply(promptText, {
-      sttMs: stt.sttMs,
-      mode: "offline_only",
-      plainVoiceMode: true,
+    const batInfo = /\b(?:battery|charge|charging|charger|percent|%)\b|बैटरी/i.test(commandText)
+      ? await getBatteryInfo().catch(() => null)
+      : null;
+    const grounded = composeGroundedContext({
+      queryText: commandText,
+      batteryInfo: batInfo,
+      audioRoute: useSessionStore.getState().audioInputSource || "phone",
+      ambientItems: wakeCfg.ambientMemoryEnabled ? getAmbientItemsSync() : [],
+      activeClaims: wakeCfg.ambientMemoryEnabled ? getActiveClaimsSync() : [],
     });
-    if (token !== loopToken) {
-      ttsQueue.cancel();
-      return { ok: false, stopped: true };
+    if (grounded.mode === "direct" && grounded.directReply) {
+      reply = grounded.directReply;
+      ttsQueue.enqueue(reply, "focused");
+      await ttsQueue.waitForDrain();
+      setPhase("COOLDOWN");
+      setWakeSessionState("FOLLOWUP_WINDOW", { mode: "offline", action: "post_reply" });
+      return { ok: true, transcript: stt.text, reply, route: "tool_direct", sttSrc: stt.sttSrc };
     }
+    const ambientSnippet = wakeCfg.ambientMemoryEnabled ? retrieveAmbientContextSync(commandText, { maxItems: 2, maxChars: 180 }) : "";
+    const promptBase = buildCompactVoiceContext(commandText, { focusSnippet: ambientSnippet, recentTurns: [] });
+    const promptText = grounded.factsBlock ? `${promptBase}\n${grounded.factsBlock}` : promptBase;
+
+    const res = await generateStreamingReply(promptText, { sttMs: stt.sttMs, mode: "offline_only", plainVoiceMode: true });
+    if (token !== loopToken) { ttsQueue.cancel(); return { ok: false, stopped: true }; }
     llmReqMs = res?.reqTs ? Math.max(0, res.reqTs - speechEndMs) : 0;
     llmResolveMs = res?.resolveTs ? Math.max(0, res.resolveTs - speechEndMs) : 0;
     backendUsed = res?.backend || backendUsed;
@@ -329,12 +346,16 @@ export const runSingleOfflineMicTurn = async ({ onStatus, token = loopToken } = 
     outTok = Number(res?.telemetry?.outputTokens) || 0;
     if (res?.action) await executeDeviceAction(res.action);
     rawReply = String(res?.rawText || "").trim();
-    reply = cleanSpokenText(res?.reply || "");
-    if (res?.stopReason === "max_tokens") reply = trimToCompleteSentence(reply);
+    const cleaned = cleanSpokenText(res?.stopReason === "max_tokens" ? trimToCompleteSentence(res?.reply || "") : (res?.reply || ""));
+    const verified = verifyOfflineReply({
+      reply: cleaned, userQuery: commandText, facts: grounded.facts,
+      fallbackDirectReply: grounded.directReply, modelId: res?.modelId || getLocalConfigSync().selectedModelId,
+    });
+    reply = verified.text;
     if (reply) ttsQueue.enqueue(reply, res?.emotion || inferMoodFromText(reply));
     spokenText = reply;
     if (typeof __DEV__ !== "undefined" && __DEV__) {
-      console.log(`[offline:debug] stt="${commandText.slice(0, 120)}" llm_raw="${rawReply.slice(0, 160)}" tts_text="${spokenText.slice(0, 160)}" caps=hi:${voiceCaps.hasHi}/en:${voiceCaps.hasEn}`);
+      console.log(`[offline:debug] stt="${commandText.slice(0, 120)}" llm_raw="${rawReply.slice(0, 160)}" tts_text="${spokenText.slice(0, 160)}" verified_replaced=${verified.replaced} caps=hi:${voiceCaps.hasHi}/en:${voiceCaps.hasEn}`);
     }
     await ttsQueue.waitForDrain();
   }

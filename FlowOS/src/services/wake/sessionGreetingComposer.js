@@ -15,9 +15,9 @@ export const isCachedGreetingValid = (entry, { nowMs = Date.now(), maxAgeMs = LL
   if (!entry || typeof entry !== "object") return false;
   const text = String(entry.text || "").trim();
   const ts = Number(entry.ts) || 0;
-  if (!text || ts <= 0 || nowMs - ts > maxAgeMs) return false;
+  if (!text || text.length > 58 || ts <= 0 || nowMs - ts > maxAgeMs) return false;
   const words = text.split(/\s+/).filter(Boolean).length;
-  if (words < 2 || words > 22) return false;
+  if (words < 2 || words > 14) return false;
   if (language === "en" && DEVANAGARI_RE.test(text)) return false;
   return true;
 };
@@ -100,37 +100,20 @@ const buildCandidates = (ctx = {}) => {
 
   if (isHi) {
     if (lowBat) {
-      list.push({ id: "hi_bat_1", text: `${dayHi}${nameSuffixHi}, बैटरी ${ctx.batteryPct}% है। क्या जल्दी कोई मदद करूँ?` });
-      list.push({ id: "hi_bat_2", text: `बैटरी कम है, ${ctx.batteryPct}%। बताइए${nameSuffixHi}, पहले क्या काम करें?` });
+      list.push({ id: "hi_bat_1", text: `बैटरी ${ctx.batteryPct}% है, चार्ज कर लें।` });
     }
-    if (task) {
-      list.push({ id: "hi_task_1", text: `${dayHi}${nameSuffixHi}, आपका एक काम बाकी है: ${task}। शुरू करें?` });
-      list.push({ id: "hi_task_2", text: `${modeNoteHi}। क्या पहले "${task}" पर बात करें?` });
-    }
-    list.push({ id: "hi_gen_1", text: `${dayHi}${nameSuffixHi}, ${modeNoteHi}। बताइए आज क्या मदद करूँ?` });
-    list.push({ id: "hi_gen_2", text: `नमस्ते${nameSuffixHi}, मैं सुन रहा हूँ। अभी क्या करना है?` });
-    list.push({ id: "hi_gen_3", text: `${modeNoteHi}${nameSuffixHi}, कोई काम या सवाल हो तो बोलिए।` });
-    list.push({ id: "hi_gen_4", text: `सब तैयार है${nameSuffixHi}। कैसे शुरुआत करें आज?` });
+    list.push({ id: "hi_gen_1", text: "नमस्ते, मैं तैयार हूँ।" });
+    list.push({ id: "hi_gen_2", text: "नमस्ते, बताइए क्या मदद करूँ?" });
     return list;
   }
 
   if (lowBat) {
-    list.push({ id: "en_bat_1", text: `Good ${dayEn}${nameSuffixEn}, battery is ${ctx.batteryPct}%. Need a quick hand?` });
-    list.push({ id: "en_bat_2", text: `Heads up, battery's at ${ctx.batteryPct}%. How can I help first?` });
+    list.push({ id: "en_bat_1", text: `Battery is at ${ctx.batteryPct}%.` });
   }
-  if (task) {
-    list.push({ id: "en_task_1", text: `Good ${dayEn}${nameSuffixEn}, want help with ${task}?` });
-    list.push({ id: "en_task_2", text: `${modeNoteEn}. Shall we tackle ${task} first?` });
-  }
-  if (ctx.audioSource === "buds") {
-    list.push({ id: "en_buds_1", text: `Buds connected${nameSuffixEn}, ${modeNoteEn}. What's on your mind?` });
-  }
-  list.push({ id: "en_gen_1", text: `Good ${dayEn}${nameSuffixEn}, ${modeNoteEn}. How can I help?` });
-  list.push({ id: "en_gen_2", text: `Hey${nameSuffixEn}, I'm listening. What should we do first?` });
-  list.push({ id: "en_gen_3", text: `${modeNoteEn}${nameSuffixEn}. Ask anything whenever you're ready.` });
-  list.push({ id: "en_gen_4", text: `All set${nameSuffixEn}. What's the plan right now?` });
-  list.push({ id: "en_gen_5", text: `Welcome back${nameSuffixEn}. Need anything quick right now?` });
-  list.push({ id: "en_gen_6", text: `Good ${dayEn}${nameSuffixEn}, ready whenever you are.` });
+  // Short, warm, single-clause (<= 36 chars) so it NEVER splits & hits tier0=hit in 0ms!
+  list.push({ id: "en_gen_1", text: "Hey! I'm ready whenever you are." });
+  list.push({ id: "en_gen_2", text: "Hey, I'm listening!" });
+  list.push({ id: "en_gen_3", text: "Hi! FlowOS is ready." });
   return list;
 };
 

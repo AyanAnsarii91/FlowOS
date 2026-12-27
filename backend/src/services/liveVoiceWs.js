@@ -5,8 +5,8 @@ import MemoryChunk from "../models/MemoryChunk.js";
 import User from "../models/User.js";
 import { getJwtSecret } from "../middleware/authMiddleware.js";
 import { buildUserProfileContext } from "../utils/profileContext.js";
-import { byteLengthUtf8, MEMORY_LIMIT_BYTES } from "../utils/personalizeUtils.js";
 import { createStepTimer } from "../utils/stepTimer.js";
+import { clearAmbientForUser, flushAmbientBatchForUser } from "./ambientSyncHelper.js";
 import { generateSessionGreeting, respondFromAudio } from "./geminiService.js";
 import { synthesizeSpeechWithMeta } from "./ttsService.js";
 
@@ -14,8 +14,7 @@ const DEV_USER_ID = "dev-user-01";
 const WS_PATH = "/ws/live-voice";
 const MIN_WAV_BYTES = 48000; // ~1.5s at 16 kHz, 16-bit mono PCM (drops short ambient clips)
 const REPLY_COOLDOWN_MS = 1800; // Ignore immediate post-reply tail/echo frames
-const FOLLOW_UP_WINDOW_MS = 10000; // Active follow-up window after a direct turn / greeting
-const MAX_AMBIENT_CHUNKS = 25; // Keep newest ambient_context rows so profile memories are never crowded
+const FOLLOW_UP_WINDOW_MS = 7000; // Active follow-up window after a direct turn / greeting
 const GREETING_LLM_TIMEOUT_MS = 2500;
 const GREETING_CONFIG_WAIT_MS = 220;
 const PENDING_ACTION_TTL_MS = 45000; // Slot-filling & draft confirmation TTL (45s)
@@ -116,70 +115,8 @@ export const attachLiveVoiceWs = (server) => {
             safeSend(ws, { type: "wake_state", state: nextState, followupUntilMs: untilMs });
         };
 
-        /**
-         * Prunes oldest sessionId="ambient_context" rows (never touches category="profile")
-         * to keep ambient chunks <= MAX_AMBIENT_CHUNKS and under the 500 KB MEMORY_LIMIT_BYTES cap.
-         */
-        const pruneAmbientChunks = async (incomingBytes = 0) => {
-            const [ambientRows, allRows] = await Promise.all([
-                MemoryChunk.find({ userId, sessionId: "ambient_context", category: { $ne: "profile" } })
-                    .sort({ createdAt: 1 })
-                    .select("_id text")
-                    .lean(),
-                MemoryChunk.find({ userId }).select("text").lean(),
-            ]);
-            let usedBytes = allRows.reduce((sum, r) => sum + byteLengthUtf8(r.text), 0);
-            const toDeleteIds = [];
-            let remainingAmbient = ambientRows.length;
-
-            for (const row of ambientRows) {
-                const overCount = remainingAmbient + 1 > MAX_AMBIENT_CHUNKS;
-                const overBytes = usedBytes + incomingBytes > MEMORY_LIMIT_BYTES;
-                if (!overCount && !overBytes) break;
-                toDeleteIds.push(row._id);
-                usedBytes -= byteLengthUtf8(row.text);
-                remainingAmbient -= 1;
-            }
-            if (toDeleteIds.length) {
-                await MemoryChunk.deleteMany({ _id: { $in: toDeleteIds }, userId, category: { $ne: "profile" } });
-                console.log(`[liveVoiceWs] ambient_prune deleted=${toDeleteIds.length} userId=${userId}`);
-            }
-            return usedBytes + incomingBytes <= MEMORY_LIMIT_BYTES;
-        };
-
-        const flushAmbientBatch = async () => {
-            if (!ambientBatch.length) return;
-            const batch = ambientBatch.splice(0, ambientBatch.length);
-            for (const rawText of batch) {
-                const text = String(rawText || "").trim().slice(0, 220);
-                if (!text) continue;
-                try {
-                    const hasRoom = await pruneAmbientChunks(byteLengthUtf8(text));
-                    if (!hasRoom) {
-                        console.warn(`[liveVoiceWs] ambient_rag skipped (500KB cap full) userId=${userId}`);
-                        continue;
-                    }
-                    await MemoryChunk.create({
-                        userId, text, embedding: [],
-                        speaker: "owner", type: TASK_AMBIENT_RE.test(text) ? "plan" : "note",
-                        category: "chat", sessionId: "ambient_context",
-                    });
-                } catch { /* non-fatal */ }
-            }
-            console.log(`[liveVoiceWs] ambient_rag synced=${batch.length} userId=${userId}`);
-        };
-
-        const clearAmbientServerData = async () => {
-            ambientBatch.length = 0;
-            try {
-                const del = await MemoryChunk.deleteMany({
-                    userId,
-                    sessionId: "ambient_context",
-                    category: { $ne: "profile" },
-                });
-                console.log(`[liveVoiceWs] ambient_clear deleted=${del.deletedCount} userId=${userId}`);
-            } catch { /* non-fatal */ }
-        };
+        const flushAmbientBatch = () => flushAmbientBatchForUser(userId, ambientBatch);
+        const clearAmbientServerData = () => clearAmbientForUser(userId, ambientBatch);
 
         const buildFallbackGreeting = (userName, topPlanText, batPct, isCharging, lang) => {
             const first = String(userName || "").trim().split(/\s+/)[0] || "";

@@ -50,6 +50,8 @@ let loadedModelId = null;
 let loadedBackend = "cpu";
 let loadedSystemPrompt = "";
 let inFlightCancelRequested = false;
+let inFlightLoadPromise = null;
+let inFlightLoadKey = null;
 
 /** Lazy-loads react-native-litert-lm safely so older builds never crash. */
 const getSdk = () => {
@@ -186,8 +188,20 @@ export const loadSelectedModel = async (overrideModelId = null, overrideBackend 
   if (llmInstance && loadedModelId === meta.id && loadedBackend === chosenBackend) {
     return llmInstance;
   }
+  const loadKey = `${meta.id}|${chosenBackend}`;
+  // Strict singleton in-flight lock prevents duplicate concurrent 58s+78s loads!
+  if (inFlightLoadPromise && inFlightLoadKey === loadKey) {
+    return inFlightLoadPromise;
+  }
+  if (inFlightLoadPromise) {
+    try { await inFlightLoadPromise; } catch { /* wait for prior load to settle */ }
+    if (llmInstance && loadedModelId === meta.id && loadedBackend === chosenBackend) {
+      return llmInstance;
+    }
+  }
   if (llmInstance) await unloadOfflineModel();
 
+  const doLoad = async () => {
   recordModelStatus({
     loadState: "loading",
     modelName: meta.name,
@@ -215,13 +229,15 @@ export const loadSelectedModel = async (overrideModelId = null, overrideBackend 
       exactStats: true,
     });
 
-    // Run 1-token smoke/XNNPACK kernel warm-up (eliminates Turn 1's 15.2s cold TTFT!)
+    // 1-token XNNPACK kernel warm-up (keep resident prefix cached — do NOT reset unless GPU probe!)
     const tWarm = Date.now();
     try {
-      await inst.execute([{ type: "text", text: "ok" }], () => {}, { maxOutputTokens: 1 });
-      inst.resetConversation(undefined, sysPrompt);
+      await inst.execute([{ type: "text", text: "hi" }], () => {}, { maxOutputTokens: 1 });
+      if (isGpuProbe) {
+        inst.resetConversation(undefined, sysPrompt);
+        await markGpuProbeSucceeded();
+      }
       console.log(`[litertManager] warmup_ms=${Date.now() - tWarm} backend=${chosenBackend}`);
-      if (isGpuProbe) await markGpuProbeSucceeded();
     } catch (smokeErr) {
       if (isGpuProbe) {
         console.warn("[litertManager] GPU smoke failed, falling back to CPU:", smokeErr?.message);
@@ -229,7 +245,6 @@ export const loadSelectedModel = async (overrideModelId = null, overrideBackend 
         await markGpuProbeSucceeded();
         return loadSelectedModel(meta.id, "cpu");
       }
-      // Non-fatal on CPU warm-up
     }
 
     if (typeof inst.setMemoryWarningCallback === "function") {
@@ -265,6 +280,18 @@ export const loadSelectedModel = async (overrideModelId = null, overrideBackend 
     }
     recordModelStatus({ loadState: "error" });
     throw err;
+  }
+  };
+
+  inFlightLoadKey = loadKey;
+  inFlightLoadPromise = doLoad();
+  try {
+    return await inFlightLoadPromise;
+  } finally {
+    if (inFlightLoadKey === loadKey) {
+      inFlightLoadPromise = null;
+      inFlightLoadKey = null;
+    }
   }
 };
 
@@ -302,6 +329,7 @@ export const generateStreamingReply = async (userText, { onToken, sttMs = 0, int
   const prompt = String(userText || "").trim();
   if (!prompt) return { reply: "", emotion: "neutral", avatarAction: "none", action: null, stopReason: "empty" };
 
+  const tPrep0 = Date.now();
   inFlightCancelRequested = false;
   const cfg = getLocalConfigSync();
   const rollingTokPerSec = getTelemetrySnapshot().avgTokPerSec || 0;
@@ -319,20 +347,32 @@ export const generateStreamingReply = async (userText, { onToken, sttMs = 0, int
   if (plainVoiceMode) syncSystemPromptIfNeeded();
   const trace = startGenerationTrace();
   const reqTs = Date.now();
+  const prepMs = reqTs - tPrep0;
   let raw = "";
   let stopReason = "eos";
 
+  let lastTokenUiEmit = 0;
+  let pendingUiBuf = "";
   try {
     raw = await llm.execute(
       [{ type: "text", text: prompt }],
       (tok, done) => {
         if (tok && !done) {
           trace.onToken(tok);
-          onToken?.(tok);
+          if (onToken) {
+            pendingUiBuf += tok;
+            const now = Date.now();
+            if (now - lastTokenUiEmit >= 110) {
+              lastTokenUiEmit = now;
+              onToken(pendingUiBuf);
+              pendingUiBuf = "";
+            }
+          }
         }
       },
       { maxOutputTokens: voiceMaxTokens }
     );
+    if (onToken && pendingUiBuf) { onToken(pendingUiBuf); pendingUiBuf = ""; }
   } catch (err) {
     if (inFlightCancelRequested || /INFERENCE_CANCELLED/i.test(String(err?.message || ""))) {
       stopReason = "barge_in";
@@ -343,20 +383,26 @@ export const generateStreamingReply = async (userText, { onToken, sttMs = 0, int
     }
   }
   const resolveTs = Date.now();
+  const execMs = resolveTs - reqTs;
 
   const tStats = Date.now();
   let stats = null;
   let memory = null;
   let contextUsed = null;
   try { stats = llm.getStats?.() || null; } catch { /* ignore */ }
-  // Only query memory/context in benchmark mode or __DEV__ diagnostics (keep hot voice path lean)
+  // Only query memory/context in benchmark mode (keep hot voice path lean)
   if (mode === "benchmark") {
     try { memory = llm.getMemoryUsage?.() || null; } catch { /* ignore */ }
     try { contextUsed = llm.getContextTokenCount?.(); } catch { /* ignore */ }
   }
-  const statsMs = Date.now() - tStats;
-  if (typeof __DEV__ !== "undefined" && __DEV__ && statsMs > 20) {
-    console.log(`[litertManager] stats_ms=${statsMs}`);
+  const cleanupMs = Date.now() - tStats;
+  const nativeTotalMs = Math.round(stats?.totalTime || execMs);
+  const gapVsNativeMs = execMs - nativeTotalMs;
+  if (typeof __DEV__ !== "undefined" && __DEV__) {
+    console.log(`[litertManager:micro] prep_ms=${prepMs} exec_ms=${execMs} native_ms=${nativeTotalMs} gap_ms=${gapVsNativeMs} cleanup_ms=${cleanupMs}`);
+  }
+  if (stats?.tokensPerSecond > 0 && stats.tokensPerSecond < 4.0) {
+    console.warn(`[offline:perf] throttle_suspected=true tok_s=${Number(stats.tokensPerSecond).toFixed(1)} backend=${loadedBackend}`);
   }
   if (stopReason === "eos" && stats?.completionTokens >= voiceMaxTokens) {
     stopReason = "max_tokens";

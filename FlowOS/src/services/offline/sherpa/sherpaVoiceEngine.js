@@ -6,6 +6,7 @@ import {
   acquireTtsEngine,
   destroyAllTtsEngines,
   playPooledAudioTrack,
+  prewarmTier0Phrase,
   splitPcmIntoChunks,
   stopAllPcmPlayers,
   synthesizeStreamSamples,
@@ -20,9 +21,9 @@ import {
 const ENV_HZ = 35;
 const PCM_SAMPLE_RATE = 16000;
 const PCM_DEFAULT_FLOOR_DB = -52;
-const PCM_ONSET_WAIT_MS = 5000;
+const PCM_ONSET_WAIT_MS = 4200;
 const MIN_SPEECH_ONSET_SAMPLES = Math.round(PCM_SAMPLE_RATE * 0.14); // ~140ms sustained speech
-const MIN_UTTERANCE_MS = 950; // Fast endpoint once speech starts
+const MIN_UTTERANCE_MS = 650; // Snappy endpoint once speech starts (cuts 2-3s trailing dead air)
 const MIN_TRIMMED_SAMPLES = Math.round(PCM_SAMPLE_RATE * 0.55); // 0.55s min sent to Whisper
 const MAX_PCM_SAMPLES = PCM_SAMPLE_RATE * 7; // ~7s PCM buffer cap
 
@@ -114,10 +115,17 @@ export const warmTtsEngine = async (modelId) => {
   }
 };
 
-export const warmTtsEngines = async (modelIds = []) => {
+export const warmTtsEngines = async (modelIds = [], tier0Phrases = [], speed = 1.0) => {
   const unique = Array.from(new Set(modelIds.filter(Boolean))).slice(0, 2);
+  const sdk = getTtsSdk();
   for (const id of unique) {
     await warmTtsEngine(id);
+  }
+  // Pre-warm default single-clause greeting into Tier 0 PCM using actual configured speed!
+  if (sdk && unique[0] && Array.isArray(tier0Phrases) && tier0Phrases.length) {
+    for (const p of tier0Phrases.slice(0, 2)) {
+      await prewarmTier0Phrase(sdk, unique[0], p, computePcmEnergyEnvelope, speed).catch(() => {});
+    }
   }
 };
 
@@ -214,6 +222,10 @@ const ensureSttEngine = async (modelId, language = "auto") => {
 export const warmSttEngine = async (modelId = "whisper-tiny", language = "auto") => {
   try {
     if (!isSherpaNativeAvailable() || !modelId) return false;
+    const langCode = language === "hi" ? "hi" : language === "en" ? "en" : "";
+    if (activeSttEngine && activeSttModelId === modelId && activeSttLang === langCode) {
+      return true; // Already warm — avoid cold reload after background bounce!
+    }
     const { initMs, cacheHit } = await ensureSttEngine(modelId, language);
     if (!cacheHit) console.log(`[sherpa:stt] warmed model=${modelId} lang=${language} init_ms=${initMs}`);
     return true;
@@ -280,7 +292,7 @@ export const captureAndTranscribePcm = async ({
   modelId = "whisper-tiny",
   language = "auto",
   maxMs = 8000,
-  silenceMs = 650,
+  silenceMs = 480,
   abortSignal = null,
 } = {}) => {
   const audioSdk = getAudioSdk();

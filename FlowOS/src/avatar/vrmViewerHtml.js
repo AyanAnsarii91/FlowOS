@@ -2,6 +2,7 @@ import { AVATAR_CONFIG_JS } from "./engine/scene/avatarConfig";
 import { AVATAR_STAGE_JS } from "./engine/scene/avatarStage";
 import { IDLE_MOTION_ENGINE_JS } from "./engine/scene/idleMotionEngine";
 import { GESTURE_ENGINE_JS } from "./engine/scene/gestureEngine";
+import { HAND_FINGER_RIG_JS } from "./engine/scene/handFingerRig";
 import { LIP_SYNC_ENGINE_JS } from "./engine/lipsync/lipSyncEngine";
 
 /**
@@ -98,11 +99,13 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     ${AVATAR_STAGE_JS}
     ${IDLE_MOTION_ENGINE_JS}
     ${GESTURE_ENGINE_JS}
+    ${HAND_FINGER_RIG_JS}
     ${LIP_SYNC_ENGINE_JS}
 
     const avatarStage = createAvatarStage({ THREE, scene, cfg: AVATAR_CONFIG });
     const idleEngine = createIdleMotionEngine({ THREE, getBone, cfg: AVATAR_CONFIG });
     const gestureEngine = createGestureEngine({ cfg: AVATAR_CONFIG });
+    const fingerRig = createHandFingerRig({ getBone });
     const lipSyncEngine = createLipSyncEngine({ cfg: AVATAR_CONFIG, post });
 
     lipSyncEngine.setCueListener((cue) => {
@@ -199,6 +202,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
             scene.add(vrm.scene);
             currentVrm = vrm;
             idleEngine.init(vrm);
+            fingerRig.init(vrm);
             lipSyncEngine.probeRig(vrm);
             avatarStage.groundToVrm(vrm);
             frameCameraFullBody(vrm);
@@ -323,7 +327,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
       const minInterval = 1000 / targetFps;
       if (lastRenderTs > 0 && nowTs - lastRenderTs < minInterval) return;
       lastRenderTs = nowTs;
-      const dt = Math.min(clock.getDelta(), 0.05);
+      const dt = Math.min(clock.getDelta(), 0.1);
       const t = clock.elapsedTime;
 
       if (currentVrm) {
@@ -342,6 +346,14 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           idle,
           isSpeaking: lipSyncEngine.getIsSpeaking(),
           exprTarget: lipSyncEngine.exprTarget,
+        });
+        fingerRig.update({
+          dt,
+          t,
+          mode: avatarMode,
+          speechPulse: gestureEngine.getSpeechPulse(),
+          idleBones: idle.bones,
+          armDirSign: idle.armDirSign,
         });
         lipSyncEngine.update({ vrm: currentVrm, dt, t });
         avatarStage.update({

@@ -37,6 +37,7 @@ import ModelManagerCard from "./cards/ModelManagerCard";
 import GenerationConfigCard from "./cards/GenerationConfigCard";
 import LocalTtsCard from "./cards/LocalTtsCard";
 import LocalVoiceModelsSection from "./LocalVoiceModelsSection";
+import ProactiveAlertsCard from "./ProactiveAlertsCard";
 import TelemetryCard from "./cards/TelemetryCard";
 
 export default function LocalAiSettingsScreen({ onBack }) {
@@ -257,6 +258,24 @@ export default function LocalAiSettingsScreen({ onBack }) {
         <LocalVoiceModelsSection
           voiceModels={config.voiceModels}
           onUpdateVoiceModels={(vmPatch) => handleUpdateConfig({ voiceModels: vmPatch })}
+        />
+
+        <ProactiveAlertsCard
+          theme={theme}
+          streamEnInstalled={Boolean(voiceManifest?.["streaming-zipformer-en-20m"])}
+          onEnableStreamEn={() =>
+            handleUpdateConfig({
+              voiceModels: {
+                ...(config.voiceModels || {}),
+                sttModelId: "streaming-zipformer-en-20m",
+                sttLanguage: "en",
+              },
+            })
+          }
+          onCleared={() => {
+            setAmbientCount(0);
+            setTestOutput("Promises & ambient buffer cleared (local + cloud).");
+          }}
         />
 
         <LocalTtsCard

@@ -109,20 +109,21 @@ export const buildPlainVoiceSystemPrompt = ({
         : "Be warm, natural, and helpful (never robotic like 'I understand you.').";
 
   const smallEn = isSmallEnglishModel(modelId);
+  // Byte-identical ultra-short static prefix (no leakable Hindi-limit meta rules inside prompt!)
   let langRule = smallEn
-    ? "Reply in clear natural English (1 helpful sentence, 8-18 words). If asked to speak complex Hindi offline, answer honestly in simple English that offline Hindi quality is limited on this small model."
-    : "You speak both English and Hindi. Reply in ONE language only — match the user's language. Never translate your answer. Never write 'In English:' or 'In Hindi:'.";
+    ? "Reply in clear, natural English only."
+    : "Match the user's language in one language only. Never translate.";
   if (hasHi && !hasEn) {
-    langRule = `Reply ONLY in simple Devanagari Hindi. No English words or translations. ${HINDI_EXAMPLE}`;
+    langRule = `Reply only in simple Devanagari Hindi. ${HINDI_EXAMPLE}`;
   } else if (!hasHi && hasEn) {
-    langRule = "Reply ONLY in clear, natural English. Never translate your answer.";
+    langRule = "Reply only in clear, natural English.";
   }
 
   return [
     "You are FlowOS, a helpful voice companion.",
     tone,
     langRule,
-    "1 crisp spoken sentence (8-18 words), plain text only, no JSON, no markdown.",
+    "Answer in 1 natural spoken sentence (8-18 words), plain text only.",
   ].filter(Boolean).join(" ");
 };
 
