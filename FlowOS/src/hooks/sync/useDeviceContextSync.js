@@ -12,6 +12,7 @@ import { addHeadsetEventListener, addPowerEventListener } from "../../services/n
 import { addUserUnlockListener } from "../../services/native/system/telemetry/contextService";
 import { getForegroundAppFallback, getRecentApps, hasUsagePermission } from "../../services/native/system/telemetry/usageStatsService";
 import { evaluateHabitNudge, hydrateHabits, recordAppOpen, seedFromUsageStats } from "../../services/habits/habitOrchestrator";
+import { isProactiveAllowedByProfile, hydrateCompanionProfile } from "../../services/personalization/companionProfileStore";
 import { isVisualTaskRunning } from "../../services/visualAgent/visualActionLoop";
 import { sendControlFrame } from "../../services/native/voice/voiceService";
 import { getActiveInputSource, setAudioSourceListener } from "../../services/audio/audioService";
@@ -40,6 +41,7 @@ export const useDeviceContextSync = (isActive, { onPanicStop } = {}) => {
     };
 
     const maybeSuggestHabit = (reason) => {
+      if (!isProactiveAllowedByProfile()) return;
       const st = useSessionStore.getState();
       const voiceState = st.isSpeaking || st.isThinking ? "THINKING" : (st.isAwake ? "AWAKE_LISTENING" : "AMBIENT_STANDBY");
       evaluateHabitNudge({
@@ -54,6 +56,7 @@ export const useDeviceContextSync = (isActive, { onPanicStop } = {}) => {
 
     startContextWatch().catch(() => {});
     hydrateHabits().catch(() => {});
+    hydrateCompanionProfile().catch(() => {});
     const unsubUnlock = addUserUnlockListener(() => maybeSuggestHabit("user_unlock"));
 
     const unsubPanic = addPanicStopListener(() => {

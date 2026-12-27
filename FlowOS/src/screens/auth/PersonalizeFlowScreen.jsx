@@ -1,188 +1,244 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
-import { ArrowLeft, ArrowRight, CheckCircle2, Sparkles } from "lucide-react-native";
+import { ArrowLeft, Check, RotateCcw } from "lucide-react-native";
 
-import { PERSONALIZE_QUESTIONS } from "../../config/personalizeQuestions";
 import { fetchPersonalization, savePersonalization } from "../../services/ai/apiClient";
+import {
+  DEFAULT_COMPANION_PROFILE,
+  getCompanionProfileSync,
+  hydrateCompanionProfile,
+  resetCompanionProfile,
+  saveCompanionProfile,
+} from "../../services/personalization/companionProfileStore";
 import { useAppTheme } from "../../store/useThemeStore";
 import { useResponsive } from "../../utils/responsive";
 
-const TOTAL_STEPS = PERSONALIZE_QUESTIONS.length;
+const LANG_OPTIONS = [
+  { key: "hinglish", label: "Hinglish" },
+  { key: "english", label: "English" },
+  { key: "auto", label: "Auto" },
+];
+const DEPTH_OPTIONS = [
+  { key: "concise", label: "Concise" },
+  { key: "adaptive", label: "Adaptive" },
+  { key: "detailed", label: "Detailed" },
+];
+const TONE_OPTIONS = [
+  { key: "warm_peer", label: "Warm Peer" },
+  { key: "calm_mentor", label: "Calm Mentor" },
+  { key: "sharp_minimal", label: "Sharp Minimal" },
+];
+const PROACTIVE_OPTIONS = [
+  { key: "off", label: "Off" },
+  { key: "subtle", label: "Subtle" },
+  { key: "balanced", label: "Balanced" },
+];
+const INTEREST_TAGS = ["AI/ML", "Coding", "English", "Science", "Astronomy", "Fitness", "Finance", "Design"];
 
+/**
+ * Clean single-screen Companion Preferences editor (replaces the repetitive 18-step quiz).
+ * Saves locally FIRST (atomic onboardingCompleted=true) and syncs to backend profile memory.
+ */
 export default function PersonalizeFlowScreen({ onBack, onComplete }) {
   const { theme } = useAppTheme();
   const { horizontalPadding, contentMaxWidth } = useResponsive();
   const insets = useSafeAreaInsets();
 
-  const [step, setStep] = useState(0);
-  const [answers, setAnswers] = useState({});
-  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState(() => getCompanionProfileSync());
   const [saving, setSaving] = useState(false);
-  const [done, setDone] = useState(false);
-  const [error, setError] = useState(null);
+  const [statusMsg, setStatusMsg] = useState("");
 
   useEffect(() => {
-    let active = true;
-    fetchPersonalization()
-      .then((res) => { if (active && res?.answers) setAnswers(res.answers); })
-      .catch(() => {})
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    hydrateCompanionProfile({
+      remoteFetchFn: async () => {
+        const res = await fetchPersonalization();
+        return res?.answers ? { ...res.answers, displayName: res.answers.nickname || res.answers.displayName || "" } : null;
+      },
+    }).then(setForm).catch(() => {});
   }, []);
 
-  const current = PERSONALIZE_QUESTIONS[step];
-  const currentVal = String(answers[current?.key] || "");
-  const progressPct = Math.round(((step + 1) / TOTAL_STEPS) * 100);
+  const toggleInterest = (tag) => {
+    Haptics.selectionAsync();
+    setForm((prev) => {
+      const exists = prev.interests.includes(tag);
+      return {
+        ...prev,
+        interests: exists ? prev.interests.filter((t) => t !== tag) : [...prev.interests, tag].slice(0, 8),
+      };
+    });
+  };
 
-  const setAnswer = (val) => setAnswers((prev) => ({ ...prev, [current.key]: val }));
-
-  const handleFinish = async (finalAnswers = answers) => {
+  const handleSave = async () => {
     setSaving(true);
-    setError(null);
+    setStatusMsg("");
     try {
-      await savePersonalization(finalAnswers);
+      const res = await saveCompanionProfile(form, {
+        remoteSaveFn: (profile) =>
+          savePersonalization({
+            nickname: profile.displayName,
+            language: profile.languageStyle,
+            reply_length: profile.defaultDepth,
+            tone: profile.tone,
+            hobbies: profile.interests.join(", "),
+            goal: profile.goals,
+            onboardingCompleted: true,
+            updatedAt: profile.updatedAt,
+          }),
+      });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setDone(true);
+      setStatusMsg(res.synced ? "Saved & synced!" : "Saved locally (offline).");
+      setTimeout(() => { (onComplete || onBack)?.(); }, 550);
     } catch (err) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      setError(err?.message || "Could not save personalization.");
+      setStatusMsg(err?.message || "Save failed.");
     } finally {
       setSaving(false);
     }
   };
 
-  const handleNext = () => {
+  const handleReset = async () => {
     Haptics.selectionAsync();
-    if (step < TOTAL_STEPS - 1) setStep((s) => s + 1);
-    else handleFinish(answers);
+    const fresh = await resetCompanionProfile();
+    setForm({ ...DEFAULT_COMPANION_PROFILE, ...fresh });
+    setStatusMsg("Reset to defaults.");
   };
 
-  const handleSkip = () => {
-    Haptics.selectionAsync();
-    if (step < TOTAL_STEPS - 1) setStep((s) => s + 1);
-    else handleFinish(answers);
-  };
-
-  if (done) {
-    return (
-      <View style={[styles.root, { backgroundColor: theme.bg }]}>
-        <LinearGradient colors={theme.bgGradient} style={StyleSheet.absoluteFill} />
-        <View style={[styles.doneWrap, { paddingHorizontal: horizontalPadding }]}>
-          <View style={[styles.doneBadge, { backgroundColor: theme.accentSoft }]}>
-            <CheckCircle2 size={42} color={theme.accent} />
-          </View>
-          <Text style={[styles.doneTitle, { color: theme.text }]}>FlowOS Knows You Now</Text>
-          <Text style={[styles.doneSub, { color: theme.textMuted }]}>
-            Your preferences, vibe, and goals are saved to your isolated memory profile and prioritized in every reply.
-          </Text>
+  const renderSegment = (options, selected, onPick) => (
+    <View style={styles.segRow}>
+      {options.map((opt) => {
+        const active = selected === opt.key;
+        return (
           <Pressable
-            onPress={() => { Haptics.selectionAsync(); (onComplete || onBack)?.(); }}
-            style={[styles.primaryBtn, { backgroundColor: theme.accent, width: "100%", maxWidth: 280 }]}
+            key={opt.key}
+            onPress={() => { Haptics.selectionAsync(); onPick(opt.key); }}
+            style={[
+              styles.segBtn,
+              {
+                backgroundColor: active ? theme.accent : theme.surfaceSoft,
+                borderColor: active ? theme.accent : theme.border,
+              },
+            ]}
           >
-            <Text style={[styles.primaryText, { color: theme.accentText }]}>Done</Text>
+            <Text style={[styles.segText, { color: active ? theme.accentText : theme.text }]}>{opt.label}</Text>
           </Pressable>
-        </View>
-      </View>
-    );
-  }
+        );
+      })}
+    </View>
+  );
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}>
       <LinearGradient colors={theme.bgGradient} style={StyleSheet.absoluteFill} />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
-        <View style={[styles.inner, { paddingTop: insets.top + 14, paddingBottom: Math.max(insets.bottom, 18) + 12, paddingHorizontal: horizontalPadding, maxWidth: contentMaxWidth }]}>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.inner,
+            {
+              paddingTop: Math.max(insets.top, 28) + 12,
+              paddingBottom: Math.max(insets.bottom, 16) + 32,
+              paddingHorizontal: horizontalPadding,
+              maxWidth: contentMaxWidth,
+            },
+          ]}
+        >
           <View style={styles.topBar}>
             <Pressable onPress={onBack} style={[styles.iconBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}>
               <ArrowLeft size={18} color={theme.text} />
             </Pressable>
-            <Text style={[styles.stepText, { color: theme.textMuted }]}>Step {step + 1} of {TOTAL_STEPS}</Text>
-            <Pressable onPress={handleSkip}>
-              <Text style={[styles.skipText, { color: theme.accent }]}>Skip</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.title, { color: theme.text }]}>Personalize FlowOS</Text>
+              <Text style={[styles.sub, { color: theme.textMuted }]}>Tone, depth, interests &amp; quiet hours</Text>
+            </View>
+            <Pressable onPress={handleReset} style={[styles.iconBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+              <RotateCcw size={16} color={theme.textMuted} />
             </Pressable>
           </View>
 
-          <View style={[styles.progressTrack, { backgroundColor: theme.surfaceSoft }]}>
-            <View style={[styles.progressFill, { width: `${progressPct}%`, backgroundColor: theme.accent }]} />
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.label, { color: theme.textMuted }]}>DISPLAY NAME</Text>
+            <TextInput
+              value={form.displayName}
+              onChangeText={(v) => setForm((p) => ({ ...p, displayName: v }))}
+              placeholder="What should FlowOS call you?"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, backgroundColor: theme.surfaceSoft, borderColor: theme.border }]}
+            />
+
+            <Text style={[styles.label, { color: theme.textMuted }]}>LANGUAGE STYLE</Text>
+            {renderSegment(LANG_OPTIONS, form.languageStyle, (v) => setForm((p) => ({ ...p, languageStyle: v })))}
+
+            <Text style={[styles.label, { color: theme.textMuted }]}>RESPONSE DEPTH</Text>
+            {renderSegment(DEPTH_OPTIONS, form.defaultDepth, (v) => setForm((p) => ({ ...p, defaultDepth: v })))}
+
+            <Text style={[styles.label, { color: theme.textMuted }]}>COMPANION TONE</Text>
+            {renderSegment(TONE_OPTIONS, form.tone, (v) => setForm((p) => ({ ...p, tone: v })))}
           </View>
 
-          {loading ? (
-            <View style={styles.center}><ActivityIndicator size="large" color={theme.accent} /></View>
-          ) : (
-            <ScrollView contentContainerStyle={styles.cardScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.borderStrong }]}>
-                <View style={styles.groupRow}>
-                  <Sparkles size={13} color={theme.accent} />
-                  <Text style={[styles.groupLabel, { color: theme.accent }]}>{current.group.toUpperCase()}</Text>
-                </View>
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.label, { color: theme.textMuted }]}>INTERESTS</Text>
+            <View style={styles.chipWrap}>
+              {INTEREST_TAGS.map((tag) => {
+                const active = form.interests.includes(tag);
+                return (
+                  <Pressable
+                    key={tag}
+                    onPress={() => toggleInterest(tag)}
+                    style={[
+                      styles.chip,
+                      { backgroundColor: active ? theme.accentSoft : theme.surfaceSoft, borderColor: active ? theme.accent : theme.border },
+                    ]}
+                  >
+                    <Text style={[styles.chipText, { color: active ? theme.accent : theme.text }]}>{tag}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
-                <Text style={[styles.question, { color: theme.text }]}>{current.question}</Text>
+            <Text style={[styles.label, { color: theme.textMuted }]}>CURRENT GOAL</Text>
+            <TextInput
+              value={form.goals}
+              onChangeText={(v) => setForm((p) => ({ ...p, goals: v }))}
+              placeholder="e.g., Master Android & AI agents"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, backgroundColor: theme.surfaceSoft, borderColor: theme.border }]}
+            />
+          </View>
 
-                {current.chips.length > 0 ? (
-                  <View style={styles.chipsWrap}>
-                    {current.chips.map((chip) => {
-                      const active = currentVal.toLowerCase() === chip.toLowerCase();
-                      return (
-                        <Pressable
-                          key={chip}
-                          onPress={() => { Haptics.selectionAsync(); setAnswer(active ? "" : chip); }}
-                          style={[
-                            styles.chip,
-                            {
-                              backgroundColor: active ? theme.accent : theme.surfaceSoft,
-                              borderColor: active ? theme.accent : theme.border,
-                            },
-                          ]}
-                        >
-                          <Text style={[styles.chipText, { color: active ? theme.accentText : theme.text }]}>
-                            {chip}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                ) : null}
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.label, { color: theme.textMuted }]}>PROACTIVE NUDGES</Text>
+            {renderSegment(PROACTIVE_OPTIONS, form.proactiveLevel, (v) => setForm((p) => ({ ...p, proactiveLevel: v })))}
 
-                {current.allowCustom ? (
-                  <TextInput
-                    value={currentVal}
-                    onChangeText={setAnswer}
-                    placeholder={current.placeholder || "Type your answer..."}
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { color: theme.text, backgroundColor: theme.surfaceSoft, borderColor: theme.border }]}
-                  />
-                ) : null}
+            <View style={styles.switchRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.switchTitle, { color: theme.text }]}>Quiet Hours (11 PM – 7 AM)</Text>
+                <Text style={[styles.sub, { color: theme.textMuted }]}>Mute proactive habit/check-in nudges overnight</Text>
               </View>
-
-              {error ? <Text style={[styles.errorText, { color: theme.danger }]}>{error}</Text> : null}
-            </ScrollView>
-          )}
-
-          <View style={styles.footer}>
-            <Pressable
-              onPress={() => { Haptics.selectionAsync(); setStep((s) => Math.max(0, s - 1)); }}
-              disabled={step === 0 || saving}
-              style={[styles.secondaryBtn, { backgroundColor: theme.surfaceSoft, borderColor: theme.border, opacity: step === 0 ? 0.4 : 1 }]}
-            >
-              <Text style={[styles.secondaryText, { color: theme.text }]}>Back</Text>
-            </Pressable>
-
-            <Pressable onPress={handleNext} disabled={saving} style={[styles.primaryBtn, { backgroundColor: theme.accent, flex: 1 }]}>
-              {saving ? (
-                <ActivityIndicator size="small" color={theme.accentText} />
-              ) : (
-                <>
-                  <Text style={[styles.primaryText, { color: theme.accentText }]}>
-                    {step === TOTAL_STEPS - 1 ? "Save & Finish" : "Next"}
-                  </Text>
-                  <ArrowRight size={16} color={theme.accentText} />
-                </>
-              )}
-            </Pressable>
+              <Switch
+                value={Boolean(form.quietHours?.enabled)}
+                onValueChange={(v) => setForm((p) => ({ ...p, quietHours: { ...p.quietHours, enabled: v } }))}
+                trackColor={{ false: theme.surfaceSoft, true: theme.accent }}
+                thumbColor="#fff"
+              />
+            </View>
           </View>
-        </View>
+
+          {statusMsg ? <Text style={[styles.statusText, { color: theme.accent }]}>{statusMsg}</Text> : null}
+
+          <Pressable
+            onPress={handleSave}
+            disabled={saving}
+            style={[styles.saveBtn, { backgroundColor: theme.accent, opacity: saving ? 0.7 : 1 }]}
+          >
+            <Check size={17} color={theme.accentText} strokeWidth={2.5} />
+            <Text style={[styles.saveText, { color: theme.accentText }]}>
+              {saving ? "Saving…" : "Save Preferences"}
+            </Text>
+          </Pressable>
+        </ScrollView>
       </KeyboardAvoidingView>
     </View>
   );
@@ -190,31 +246,23 @@ export default function PersonalizeFlowScreen({ onBack, onComplete }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  inner: { flex: 1, width: "100%", alignSelf: "center" },
-  topBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 14 },
+  inner: { width: "100%", alignSelf: "center", gap: 12 },
+  topBar: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 4 },
   iconBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  stepText: { fontSize: 13, fontWeight: "700", letterSpacing: 0.4 },
-  skipText: { fontSize: 14, fontWeight: "700", paddingHorizontal: 4 },
-  progressTrack: { height: 5, borderRadius: 4, overflow: "hidden", marginBottom: 20 },
-  progressFill: { height: "100%", borderRadius: 4 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  cardScroll: { flexGrow: 1, justifyContent: "center", paddingBottom: 16 },
-  card: { borderRadius: 22, borderWidth: 1, padding: 20, gap: 16 },
-  groupRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  groupLabel: { fontSize: 11, fontWeight: "700", letterSpacing: 1.4 },
-  question: { fontSize: 22, fontWeight: "700", lineHeight: 29, letterSpacing: -0.3 },
-  chipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  chip: { paddingHorizontal: 16, paddingVertical: 11, borderRadius: 999, borderWidth: 1 },
-  chipText: { fontSize: 14, fontWeight: "600" },
-  input: { borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 13, fontSize: 15 },
-  errorText: { fontSize: 13, fontWeight: "600", textAlign: "center", marginTop: 12 },
-  footer: { flexDirection: "row", gap: 10, paddingTop: 12 },
-  secondaryBtn: { paddingHorizontal: 22, paddingVertical: 15, borderRadius: 999, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  secondaryText: { fontSize: 15, fontWeight: "600" },
-  primaryBtn: { flexDirection: "row", gap: 8, paddingVertical: 15, borderRadius: 999, alignItems: "center", justifyContent: "center" },
-  primaryText: { fontSize: 15, fontWeight: "700" },
-  doneWrap: { flex: 1, alignItems: "center", justifyContent: "center", gap: 16 },
-  doneBadge: { width: 84, height: 84, borderRadius: 42, alignItems: "center", justifyContent: "center" },
-  doneTitle: { fontSize: 26, fontWeight: "700", textAlign: "center" },
-  doneSub: { fontSize: 14, lineHeight: 20, textAlign: "center", maxWidth: 320, marginBottom: 8 },
+  title: { fontSize: 22, fontWeight: "700", letterSpacing: -0.4 },
+  sub: { fontSize: 11.5, marginTop: 1 },
+  card: { borderRadius: 18, borderWidth: 1, padding: 14, gap: 10 },
+  label: { fontSize: 10.5, fontWeight: "700", letterSpacing: 1.2, marginTop: 2 },
+  input: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontSize: 13.5 },
+  segRow: { flexDirection: "row", gap: 6 },
+  segBtn: { flex: 1, alignItems: "center", paddingVertical: 9, borderRadius: 11, borderWidth: 1 },
+  segText: { fontSize: 11.5, fontWeight: "700" },
+  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  chip: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
+  chipText: { fontSize: 12, fontWeight: "600" },
+  switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 4 },
+  switchTitle: { fontSize: 13, fontWeight: "600" },
+  statusText: { fontSize: 12, fontWeight: "700", textAlign: "center" },
+  saveBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderRadius: 14, paddingVertical: 13, marginTop: 4 },
+  saveText: { fontSize: 14, fontWeight: "700" },
 });

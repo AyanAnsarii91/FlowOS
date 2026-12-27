@@ -1,4 +1,4 @@
-export const MEMORY_LIMIT_BYTES = 512000; // 500 KB
+export const MEMORY_LIMIT_BYTES = 10 * 1024 * 1024; // 10 MB per-user RAG cap (separate docs, safe vs 16 MB doc limit)
 
 export const PERSONALIZE_FACT_BUILDERS = {
     nickname: (v) => `Call the user "${v}".`,

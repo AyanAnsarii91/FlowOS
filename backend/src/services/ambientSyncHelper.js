@@ -1,12 +1,12 @@
 import MemoryChunk from "../models/MemoryChunk.js";
 import { byteLengthUtf8, MEMORY_LIMIT_BYTES } from "../utils/personalizeUtils.js";
 
-const MAX_AMBIENT_CHUNKS = 25;
+const MAX_AMBIENT_CHUNKS = 250;
 const TASK_AMBIENT_RE = /\b(?:remind|deadline|submit|assignment|exam|project|deploy|buy|call|meeting|schedule|todo|task|tomorrow|kal|parso|yaad|pakka|jaunga|nahi\s+jaunga)\b|कल|याद|मीटिंग|एग्जाम/i;
 
 /**
  * Prunes oldest sessionId="ambient_context" rows (never touches category="profile")
- * to keep ambient chunks <= MAX_AMBIENT_CHUNKS and under the 500 KB MEMORY_LIMIT_BYTES cap.
+ * to keep ambient chunks <= MAX_AMBIENT_CHUNKS and under the 10 MB MEMORY_LIMIT_BYTES cap.
  */
 export const pruneAmbientChunks = async (userId, incomingBytes = 0) => {
     const [ambientRows, allRows] = await Promise.all([

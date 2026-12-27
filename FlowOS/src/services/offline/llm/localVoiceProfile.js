@@ -42,18 +42,18 @@ export const getVoiceTokenBudget = ({
   const id = String(modelId || "").toLowerCase();
 
   if (resolvedScript === "hi") {
-    return wantsDetail ? 76 : 52;
+    return wantsDetail ? 160 : 56;
   }
 
-  let base = 28;
-  if (/(?:^|[^0-9.])(?:0\.5b|0\.6b|tiny|mini)\b|qwen.*0\.5/.test(id)) base = 32;
-  else if (/(?:^|[^0-9.])(?:2b|e2b|3b|4b)\b|gemma/.test(id)) base = 26;
-  if (rollingTokPerSec > 0 && rollingTokPerSec < 3.0) base = Math.min(base, 22);
+  let base = 32;
+  if (/(?:^|[^0-9.])(?:0\.5b|0\.6b|tiny|mini)\b|qwen.*0\.5/.test(id)) base = 36;
+  else if (/(?:^|[^0-9.])(?:2b|e2b|3b|4b)\b|gemma/.test(id)) base = 30;
+  if (rollingTokPerSec > 0 && rollingTokPerSec < 3.0) base = Math.min(base, 24);
 
   if (wantsDetail) {
-    return Math.min(56, Math.max(48, Math.round(userCap * 2)));
+    return Math.min(180, Math.max(96, Math.round(userCap * 3)));
   }
-  return Math.min(base, userCap <= 28 ? base : Math.max(base, 28));
+  return Math.min(base, userCap <= 28 ? base : Math.max(base, 32));
 };
 
 /**

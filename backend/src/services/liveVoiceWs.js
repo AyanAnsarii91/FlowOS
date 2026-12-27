@@ -9,6 +9,7 @@ import { createStepTimer } from "../utils/stepTimer.js";
 import { clearAmbientForUser, flushAmbientBatchForUser } from "./ambientSyncHelper.js";
 import { generateSessionGreeting, respondFromAudio } from "./geminiService.js";
 import { synthesizeSpeechWithMeta } from "./ttsService.js";
+import { splitSpeechChunks } from "./companion/responsePolicy.js";
 
 const DEV_USER_ID = "dev-user-01";
 const WS_PATH = "/ws/live-voice";
@@ -443,15 +444,19 @@ export const attachLiveVoiceWs = (server) => {
                 });
 
                 const ttsStep = turnTimer.mark();
-                // Skip blind pre-action TTS on SCREEN_QUERY & VISUAL_TASK (saves 1.4-2.5s & stops lies!)
-                const ttsRes = skipPreTts
-                    ? { audioBase64: null, lipSync: null }
-                    : await synthesizeSpeechWithMeta(shot.reply, undefined, { action: action?.type });
-                const ttsMs = skipPreTts ? 0 : turnTimer.mark().dt;
-                if (isStale()) return;
-
-                if (ttsRes?.audioBase64) {
-                    safeSend(ws, { type: "audio", data: ttsRes.audioBase64, lipSync: ttsRes.lipSync || null });
+                // Skip blind pre-action TTS on SCREEN_QUERY & VISUAL_TASK; chunk long explanations for fast first audio & instant barge-in!
+                let ttsMs = 0;
+                if (!skipPreTts && shot.reply) {
+                    const chunks = splitSpeechChunks(shot.reply);
+                    for (let ci = 0; ci < chunks.length; ci += 1) {
+                        if (isStale()) return;
+                        const cRes = await synthesizeSpeechWithMeta(chunks[ci], undefined, { action: action?.type });
+                        if (isStale()) return;
+                        if (cRes?.audioBase64) {
+                            safeSend(ws, { type: "audio", data: cRes.audioBase64, lipSync: cRes.lipSync || null, chunkIndex: ci, totalChunks: chunks.length });
+                        }
+                        if (ci === 0) ttsMs = turnTimer.mark().dt;
+                    }
                 }
                 const sendMs = turnTimer.mark().dt;
                 lastReplyAt = Date.now();

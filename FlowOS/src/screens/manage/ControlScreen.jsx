@@ -140,7 +140,7 @@ export default function ControlScreen({ onOpenProfile }) {
     { key: "local_ai", icon: Sparkles, color: "#10b981", title: "Offline Local AI", sub: "LiteRT-LM, local TTS, zero-Gemini & telemetry", onPress: () => setSubScreen("local_ai") },
     { key: "palmshare", icon: WifiOff, color: "#38bdf8", title: "PalmShare", sub: palmShareEnabled ? "Offline P2P file share · Active" : "Parked (Lean Core) — tap to configure", onPress: () => setSubScreen("palmshare") },
     { key: "focusmate", icon: Target, color: "#f59e0b", title: "FocusMate AI", sub: focusMateEnabled ? "Proactive focus coach · Active" : "Parked (Lean Core) — tap to configure", onPress: () => setSubScreen("focusmate") },
-    { key: "personalize", icon: Sparkles, color: theme.accent, title: "Personalize FlowOS", sub: "18-step quiz for tone, vibe & goals", onPress: () => setSubScreen("personalize") },
+    { key: "personalize", icon: Sparkles, color: theme.accent, title: "Personalize FlowOS", sub: "Tone, depth, interests & quiet hours", onPress: () => setSubScreen("personalize") },
     { key: "storage", icon: Database, color: "#10b981", title: "Memory & Storage", sub: storageSubtitle, onPress: () => setSubScreen("storage") },
     { key: "voice", icon: Volume2, color: "#a78bfa", title: "Voice & Audio", sub: "Voiceprint, duration, ducking & theme", onPress: () => setSubScreen("voice") },
     { key: "automation", icon: ShieldCheck, color: theme.warning, title: "Automation & Permissions", sub: accessEnabled ? "Accessibility enabled" : "Enable Accessibility & check perms", onPress: () => setSubScreen("automation") },

@@ -37,14 +37,20 @@ const isSmallEn = (modelId = "") =>
  * Verifies and cleans a candidate LLM reply right before TTS synthesis.
  * Returns { text, replaced, reasons }.
  */
+const LEARNING_EXPLAIN_RE = /\b(?:explain|detail|deep|elaborate|samjhao|samjha\s*do|poora|vistar|how\s+does|why\s+does|astronomy|quantum|science|coding|machine\s+learning|black\s*hole)\b|विस्तार|समझाओ/i;
+
 export const verifyOfflineReply = ({
   reply = "",
   userQuery = "",
   facts = null,
   fallbackDirectReply = null,
   modelId = "lfm2.5-1.2b-instruct",
-  maxWords = 22,
+  maxWords = null,
 } = {}) => {
+  const isLearning = LEARNING_EXPLAIN_RE.test(String(userQuery || ""));
+  const effectiveMaxWords = Number.isFinite(Number(maxWords)) && Number(maxWords) > 0
+    ? Number(maxWords)
+    : (isLearning ? 140 : 28);
   const reasons = [];
   let text = String(reply || "").replace(/\s+/g, " ").trim();
   const queryIsHindi = HINDI_QUERY_RE.test(String(userQuery || ""));
@@ -111,10 +117,10 @@ export const verifyOfflineReply = ({
     return { text: "", replaced: false, reasons };
   }
 
-  // 6. Enforce crisp spoken word cap (<= 22 words on clean sentence boundary)
+  // 6. Enforce adaptive spoken word cap (<=28w casual/tool, <=140w learning/explain)
   const wordCount = text.split(/\s+/).filter(Boolean).length;
-  if (wordCount > maxWords) {
-    text = trimToMaxWords(text, maxWords);
+  if (wordCount > effectiveMaxWords) {
+    text = trimToMaxWords(text, effectiveMaxWords);
     reasons.push("trimmed_length");
   }
 

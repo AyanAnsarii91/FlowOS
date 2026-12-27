@@ -33,7 +33,7 @@ export default function MemoryStorageScreen({ onBack, onEditPersonalization }) {
   const { horizontalPadding, contentMaxWidth } = useResponsive();
   const insets = useSafeAreaInsets();
 
-  const [stats, setStats] = useState({ usedBytes: 0, limitBytes: 512000, count: 0, breakdown: { profileBytes: 0, profileCount: 0, chatBytes: 0, chatCount: 0 } });
+  const [stats, setStats] = useState({ usedBytes: 0, limitBytes: 10 * 1024 * 1024, count: 0, breakdown: { profileBytes: 0, profileCount: 0, chatBytes: 0, chatCount: 0 } });
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("all");
@@ -47,7 +47,7 @@ export default function MemoryStorageScreen({ onBack, onEditPersonalization }) {
       const [statsRes, memRes] = await Promise.all([fetchMemoryStats(), fetchMemories({ limit: 200 })]);
       setStats({
         usedBytes: statsRes.usedBytes || 0,
-        limitBytes: statsRes.limitBytes || 512000,
+        limitBytes: statsRes.limitBytes || 10 * 1024 * 1024,
         count: statsRes.count || 0,
         breakdown: statsRes.breakdown || { profileBytes: 0, profileCount: 0, chatBytes: 0, chatCount: 0 },
       });

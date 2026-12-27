@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { runWithHedgedChain } from "./hedgedRunner.js";
+import { classifyResponseDepth } from "./companion/responsePolicy.js";
 import {
     TEXT_MODEL_FALLBACKS,
     TEXT_MODEL_PRIMARY,
@@ -278,7 +279,7 @@ export const respondFromAudio = async (
     '  * If user asks to search inside the currently active app (e.g. "search X" while ACTIVE APP is Play Store), emit the in-app action (PLAYSTORE_INSTALL / PLAY_YOUTUBE / etc.) — NEVER OPEN_APP("Google").',
     '  * If you emit SCREEN_QUERY, NEVER guess what is on screen (no "home screen", no app name) — return reply: "" so Vision answers accurately without contradicting itself.',
         'important_memory: concise 1-sentence fact ONLY if speech contains plans, deadlines, tasks, preferences, decisions, or names/dates worth remembering; else null.',
-        'reply: populate ONLY when intent="addressed_to_ai". Max 18–22 words, crisp Roman English or Roman Hinglish (no Devanagari).',
+        'reply: populate ONLY when intent="addressed_to_ai". Dynamic depth: 1-2 short neutral sentences for device actions; 1-4 natural sentences for casual chat; THOROUGH, structured conversational explanation (NO short word cap!) for learning/concept/why/how/detail questions (Astronomy, AI/ML, Science, Coding, English). Use Roman English or Roman Hinglish (no Devanagari).',
         ACTION_SCHEMA_HINT,
         `Saved Memories (${memories.length}, cite ONLY if relevant or conflict):`,
         formatMemories(memories),
@@ -298,7 +299,7 @@ export const respondFromAudio = async (
             const model = genAI.getGenerativeModel({
                 model: modelName,
                 systemInstruction: SYSTEM_INSTRUCTION,
-                generationConfig: { maxOutputTokens: 160, temperature: 0.25 },
+                generationConfig: { maxOutputTokens: 1536, temperature: 0.25 },
             });
             const result = await model.generateContent(
                 [{ text: prompt }, { inlineData: { mimeType: mimeType || "audio/m4a", data: base64Audio } }],
@@ -357,13 +358,15 @@ export const transcribeAudioChunk = async (buffer, mimeType = "audio/m4a") => {
 export const generateAssistantReply = async ({ text, speaker = "owner", calendarContext = "", memories = [], profileContext = "" }) => {
     const genAI = getClient();
     const maxOutputTokens = Number(process.env.MAX_OUTPUT_TOKENS) || DEFAULT_MAX_OUTPUT_TOKENS;
+    const depth = classifyResponseDepth({ text, speaker });
     const prompt = [
         `Current time: ${getIstNow()}`,
+        depth.promptRule,
         ...(profileContext ? [profileContext] : []),
         `Speaker: ${speaker}`,
         `Utterance: "${text}"`,
         `Calendar: ${calendarContext ? String(calendarContext).trim() : "None."}`,
-        'Return STRICT raw JSON only: {"reply":"...","emotion":"neutral"|"happy"|"curious"|"empathetic"|"playful"|"focused","avatarAction":"none"|"raise_hand"|"jump"|"laugh"|"wave"|"nod"|"shrug"|"bow","action":null|{...}} (max 18–22 words spoken reply).',
+        'Return STRICT raw JSON only: {"reply":"...","emotion":"neutral"|"happy"|"curious"|"empathetic"|"playful"|"focused","avatarAction":"none"|"raise_hand"|"jump"|"laugh"|"wave"|"nod"|"shrug"|"bow","action":null|{...}}.',
         ACTION_SCHEMA_HINT,
         `Saved Memories (${memories.length}, cite ONLY if directly relevant):`,
         formatMemories(memories),
@@ -374,7 +377,7 @@ export const generateAssistantReply = async ({ text, speaker = "owner", calendar
         label: "Used",
         runner: async (model) => {
             const isGemma = model.toLowerCase().startsWith("gemma-");
-            const cfg = { model, generationConfig: { maxOutputTokens, temperature: 0.3 } };
+            const cfg = { model, generationConfig: { maxOutputTokens: Math.max(maxOutputTokens, depth.maxOutputTokens), temperature: 0.3 } };
             if (!isGemma) cfg.systemInstruction = SYSTEM_INSTRUCTION;
             const instance = genAI.getGenerativeModel(cfg);
             const result = await instance.generateContent(isGemma ? `${SYSTEM_INSTRUCTION}\n\n${prompt}` : prompt);
