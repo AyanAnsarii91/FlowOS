@@ -35,7 +35,9 @@ export default function AppNavigator() {
   const setIsDeveloper = useSessionStore((s) => s.setIsDeveloper);
 
   useEffect(() => {
-    setIsDeveloper(Boolean(user?.isDeveloper));
+    const flag = Boolean(user?.isDeveloper);
+    setIsDeveloper(flag);
+    console.log("[dev] auth_flag isDeveloper=" + flag + " hasUser=" + Boolean(user));
   }, [user, setIsDeveloper]);
 
   useEffect(() => {

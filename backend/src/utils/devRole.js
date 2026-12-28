@@ -3,12 +3,14 @@
  * NEVER hardcode, log, or return the DEV_ADMIN_EMAILS list anywhere.
  */
 
+const stripQuotes = (s = "") => String(s || "").trim().replace(/^["']+|["']+$/g, "").trim();
+
 const parseDevAdminEmails = () => {
-    const raw = String(process.env.DEV_ADMIN_EMAILS || "");
-    if (!raw.trim()) return [];
+    const raw = stripQuotes(process.env.DEV_ADMIN_EMAILS || "");
+    if (!raw) return [];
     return raw
         .split(",")
-        .map((e) => e.trim().toLowerCase())
+        .map((e) => stripQuotes(e).toLowerCase())
         .filter(Boolean);
 };
 
