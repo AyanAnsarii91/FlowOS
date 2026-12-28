@@ -728,6 +728,47 @@ A reproducible benchmark harness is planned under `benchmarks/` (no published be
 - **Jarvis Voice File Operations & HUD:** End-to-end `FILE_ACTION` pipeline (`list`, `search`, `stat`, `copy`, `move`, `rename`, `read`, `write`, `mkdir`, `delete`, `scanMedia`) with `FileJarvisHud` and offline Hinglish/English routing.
 - **EAS Duplicate MMKV Gradle Fix (`plugins/withExcludeDuplicateMmkv.js`):** Excludes conflicting `com.tencent:mmkv-shared` from Gradle resolution while preserving `io.github.zhongwuzw:mmkv:2.4.1` for `react-native-mmkv`.
 
+### Complete Project Updates Through Production Release (`1fc0a60`)
+Current repository footprint: **69 Kotlin files** · **46 registered Expo modules** · **241 `FlowOS/src` JS/JSX files** · **39 `backend/src` JS files** · every file strictly `< 500L` and every `FlowOS/src/**` folder `<= 5/5`.
+
+- **Universal Autonomous Visual Agent (`services/autonomousAgent/` + `services/visualAgent/` + `backend/src/services/visualAgentStep.js`):**
+  - **Set-of-Mark `[1..N]` Hybrid Grounding:** Combines numbered accessibility marks (`tap_mark`, `long_press_mark`, `multi_tap` for batch multi-image selection, `drag`, `type_text` + `submitIme`, `press_back`) with normalized `0..1000` coordinate fallback for custom WebViews/PWAs/canvas views.
+  - **Exact Coordinate Mapper (`coordMapper.js`):** Maps `norm_1000`, `image_px` (`imgWidth × imgHeight`), `norm_01`, and `screen_px` straight into physical `screenWidth × screenHeight` px using atomic `captureFrameAndTree()` geometry (`statusBarTop`, `navBarBottom`, `cutout*`) — zero Y-axis drift or double scaling.
+  - **Self-Correction Loop (`selfCorrectionEngine.js`):** Verifies before/after UI tree signatures and pixel hashes, performs local nudge retries on unlabelled `tap_xy` misses, and passes structured `lastActionFailed` feedback to `POST /api/vision/step` instead of repeating dead taps.
+  - **Universal Recipe Handoff & Safety Fix:** Play Store install/update recipes hand off seamlessly to `runVisualTask(...)` on unexpected layouts. `visualSafetyGate.js` and `recipeUtils.js` ignore app-title substrings (`"UPI"`, `"Bank"`, `"Wallet"`, `"Loan"`) inside app stores, browsers, and launchers — pausing strictly on active finance/payment foreground packages, `isPassword === true`, or interactive OTP/PIN/CVV prompts.
+  - **Post-Screen Follow-Up Continuity (`autonomousContextBridge.js`):** Pauses `FOLLOWUP_WINDOW` expiry during active `SCREEN_QUERY` / `VISUAL_TASK` execution (synced via `visual_loop_state` WS frames), refreshes a `12s` follow-up window afterward, and routes immediate commands like `"download kar do"` or `"ispe click karo"` straight to `VISUAL_TASK`.
+- **Accessibility Multi-Window & Gesture Primitives (`FlowAccessibilityGestures.kt` + `FlowAccessibilityHelpers.kt`):**
+  - Scans sorted `service.windows` (skipping FlowOS's own overlay package and `com.android.systemui`) to eliminate empty-tree stalls on Play Store bottom sheets and system dialogs, exporting rich node metadata (`nodeId`, `bounds`, `hintText`, `isCheckable`, `isSelected`, `windowLayer`).
+  - Adds `longPressAt`, `dragFromTo`, `batchTapSequence` (cancels immediately on user touch override or Volume Down panic stop), `clickNodeById`, and `clickNearestClickable`.
+- **AI Calling Agent (`FlowCallAgentModule.kt` + `FlowCallStateHelper.kt` + `services/calling/` + `CallingAgentSettingsScreen.jsx`):**
+  - End-to-end inbound & outbound SIM call assistance with natural Hinglish/English dialogue via `POST /api/assistant/call-turn` (`callPersonaService.js`), `Ask Me First` / `Auto When Busy` / `Outbound Only` modes, VIP always-ask overrides, confirm-before-dial, speakerphone voice bridge note, persisted call summaries, and global `IncomingCallAgentBanner.jsx` mounted in `AppNavigator.jsx`.
+  - Permission parity verified across `withFlowNativeServices.js` and `AndroidManifest.xml` (`CALL_PHONE`, `ANSWER_PHONE_CALLS`, `READ_PHONE_STATE`, `READ_CONTACTS`, `MODIFY_AUDIO_SETTINGS`); registered as module #46 in `expo-module.config.json`.
+- **3D Avatar Emotes, Physics Stunts, SVG Icons & Stability (`src/avatar/` + `components/settings/avatar/`):**
+  - **27 Realtime Emotes & SI Physics Stunts** (`emoteCatalog.js`, `emotePhysics.js`, `emoteRunner.js`, `emoteSafety.js`) including `jump`, `backflip`, `frontflip`, and `spin_360` with analytical 2-bone IK, tightened mid-air knee tuck, skirt spring-bone damping, and upright `±2π` landings.
+  - **27 Dual-Tone SVG Vector Icons (`EmoteSvgIcon.jsx`)** via `react-native-svg` replacing raw emoji tiles across `EmotesModal.jsx` and `AvatarCustomizationScreen.jsx`.
+  - **`shy_smile` / `bow` / `cross_arms` Face `NaN` Fix:** Added `"relaxed"` to `emotionKeys` / `EXPR_ALIASES` and `Number.isFinite()` guards in `lipSyncEngine.js` and `vrmViewerHtml.js`.
+  - **Tab Keep-Alive & Render Pause:** `AppNavigator.jsx` keeps `<AvatarScreen />` mounted with `rAF` paused (`SET_RENDER_PAUSED`) when `avatarEnabled === true` (instant `0ms` tab switch), while still fully unmounting in Lean Core Mode (`avatarEnabled === false`).
+- **Dynamic Response Depth, Hybrid Voice Output & Latency Hardening:**
+  - Removed rigid reply word-count caps in `geminiService.js` with `responsePolicy.js` dynamic depth routing (short for actions, full length for essays/explanations).
+  - Added **Hybrid Voice Output Mode** (`voiceOutputMode: "cloud_neural" | "local_sherpa"`) pairing Gemini reasoning with local `react-native-sherpa-onnx/tts` audio (`skipTts: true` backend flag; `speakFallback()` strictly paused in default `cloud_neural` mode).
+  - Added instant Hinglish outcome templates & `2500ms` cap in `POST /api/assistant/narrate` (`outcomeNarrator.js` untouched) and hardened `ttsService.js` (`2500ms`/`3200ms` retry + warm-client drop on stream close).
+- **Habit Learning, Media Trash-First & Clean Multi-Screen Settings:**
+  - Added `services/habits/`, `services/media/` (`.FlowOS_Trash` undoable delete, ColorOS privacy-mask fallback, partial SHA-256 duplicate scanner, `POST /api/vision/media/find`), `10 MB` passive RAG memory cap (`category: "profile"` immune), and single-screen personalization.
+  - Reorganized **Offline AI** (`OfflineAiHub.jsx`), **FocusMate AI** (`Schedule | Shield | Insights`), and **PalmShare** (`Transfer | Settings | History`) into clean tabbed screens with zero developer jargon.
+- **Owner-Only Developer Diagnostics & `expo-updates` OTA:**
+  - Added `backend/src/utils/devRole.js` (`isDeveloperEmail`, `requireDeveloper`, quote-safe parsing strictly from `DEV_ADMIN_EMAILS` env var — zero hardcoded emails), `GET /api/assistant/dev-health`, `devLogBuffer.js` (400-entry secret-redacting ring buffer + `ErrorUtils` chaining), and `DevDiagnosticsScreen.jsx` gated exclusively by backend-issued `isDeveloper === true`.
+  - Configured `expo-updates@~58.0.25` with `runtimeVersion: { policy: "appVersion" }` in `app.json` and `channel` (`development`/`preview`/`production`) in `eas.json` while keeping `"buildType": "apk"` on all Android profiles.
+
+### Production Build & OTA Update Commands
+```powershell
+# 1. Standalone Android .apk build (all native modules + expo-updates)
+cd FlowOS
+npx eas build --platform android --profile production
+
+# 2. Future JS-only OTA updates (after installing the standalone .apk)
+npx eas update --channel production --message "OTA update"
+```
+
 ---
 
 ## Contributing
