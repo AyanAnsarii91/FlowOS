@@ -7,6 +7,9 @@ import {
     handleProactiveCheckIn,
 } from "../controllers/assistantController.js";
 import { requireAuth } from "../middleware/authMiddleware.js";
+import { requireDeveloper } from "../utils/devRole.js";
+import { TEXT_MODEL_FALLBACKS, TEXT_MODEL_PRIMARY } from "../config/aiModels.js";
+import { getActiveWsCount } from "../services/liveVoiceWs.js";
 import { narrateOutcome } from "../services/outcomeNarrator.js";
 import { synthesizeSpeechWithMeta } from "../services/ttsService.js";
 import { generateCallTurnReply } from "../services/companion/callPersonaService.js";
@@ -146,6 +149,21 @@ router.post("/call-turn", requireAuth, async (req, res) => {
             reason: err?.message || "call_turn_error",
         });
     }
+});
+
+/**
+ * GET /api/assistant/dev-health — Safe runtime diagnostics (developer-only, zero secrets/PII).
+ */
+router.get("/dev-health", requireAuth, requireDeveloper, (_req, res) => {
+    return res.status(200).json({
+        ok: true,
+        uptimeSec: Math.round(process.uptime()),
+        nodeEnv: process.env.NODE_ENV || "development",
+        modelPrimary: TEXT_MODEL_PRIMARY,
+        modelFallback: TEXT_MODEL_FALLBACKS[0] || "",
+        activeWsCount: getActiveWsCount(),
+        timestamp: new Date().toISOString(),
+    });
 });
 
 export default router;

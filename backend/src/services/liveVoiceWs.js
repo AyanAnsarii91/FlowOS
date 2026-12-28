@@ -72,6 +72,16 @@ const matchesOnlineWake = (text, strictness = "standard") => {
     return strictness !== "strict" && !SOLO_FLOW_BLOCK_RE.test(s) && SOLO_FLOW_RE.test(s);
 };
 
+let activeWssRef = null;
+export const getActiveWsCount = () => {
+    if (!activeWssRef?.clients) return 0;
+    let count = 0;
+    for (const c of activeWssRef.clients) {
+        if (c && c.readyState === 1) count += 1;
+    }
+    return count;
+};
+
 const resolveWsUserId = (reqUrl) => {
     try {
         const parsed = new URL(reqUrl || "/", "http://localhost");
@@ -97,6 +107,7 @@ const safeSend = (ws, payload) => {
  */
 export const attachLiveVoiceWs = (server) => {
     const wss = new WebSocketServer({ server, path: WS_PATH });
+    activeWssRef = wss;
 
     wss.on("connection", (ws, req) => {
         const userId = resolveWsUserId(req.url);

@@ -32,6 +32,11 @@ export default function AppNavigator() {
   const avatarEnabled = useSessionStore((s) => Boolean(s.avatarEnabled));
   const avatarPrefs = useSessionStore((s) => s.avatarPrefs);
   const callingPrefs = useSessionStore((s) => s.callingPrefs);
+  const setIsDeveloper = useSessionStore((s) => s.setIsDeveloper);
+
+  useEffect(() => {
+    setIsDeveloper(Boolean(user?.isDeveloper));
+  }, [user, setIsDeveloper]);
 
   useEffect(() => {
     setAvatarRuntimeState({ enabled: avatarEnabled, prefs: avatarPrefs });

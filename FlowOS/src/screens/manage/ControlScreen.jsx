@@ -24,6 +24,7 @@ import PalmShareSettingsScreen from "../../components/settings/palmshare/PalmSha
 import FocusMateScreen from "../../components/settings/focusmate/FocusMateScreen";
 import AvatarCustomizationScreen from "../../components/settings/avatar/AvatarCustomizationScreen";
 import CallingAgentSettingsScreen from "../../components/settings/calling/CallingAgentSettingsScreen";
+import DevDiagnosticsScreen from "../../components/settings/dev/DevDiagnosticsScreen";
 
 const DURATION_OPTIONS = [15, 30, 45];
 const formatBytes = (b = 0) => (b / 1024 >= 1024 ? `${(b / 1048576).toFixed(2)} MB` : `${(b / 1024).toFixed(1)} KB`);
@@ -46,6 +47,7 @@ export default function ControlScreen({ onOpenProfile, onOpenAvatar }) {
   const avatarPrefs = useSessionStore((s) => s.avatarPrefs) || {};
   const voiceOutputMode = useSessionStore((s) => s.voiceOutputMode || "cloud_neural");
   const setVoiceOutputMode = useSessionStore((s) => s.setVoiceOutputMode);
+  const isDeveloper = useSessionStore((s) => Boolean(s.isDeveloper));
 
   const [subScreen, setSubScreen] = useState(null); // null | "personalize" | "storage" | "voice" | "automation"
   const [storageSubtitle, setStorageSubtitle] = useState("Tap to view usage");
@@ -90,6 +92,10 @@ export default function ControlScreen({ onOpenProfile, onOpenAvatar }) {
 
   if (subScreen === "calling") {
     return <CallingAgentSettingsScreen onBack={() => setSubScreen(null)} />;
+  }
+
+  if (subScreen === "dev" && isDeveloper) {
+    return <DevDiagnosticsScreen onBack={() => setSubScreen(null)} />;
   }
 
   const renderBackHeader = (title) => (
@@ -198,6 +204,7 @@ export default function ControlScreen({ onOpenProfile, onOpenAvatar }) {
     { key: "storage", icon: Database, color: "#10b981", title: "Memory & Storage", sub: storageSubtitle, onPress: () => setSubScreen("storage") },
     { key: "voice", icon: Volume2, color: "#a78bfa", title: "Voice & Audio", sub: "Voiceprint, duration, ducking & theme", onPress: () => setSubScreen("voice") },
     { key: "automation", icon: ShieldCheck, color: theme.warning, title: "Automation & Permissions", sub: accessEnabled ? "Accessibility enabled" : "Enable Accessibility & check perms", onPress: () => setSubScreen("automation") },
+    ...(isDeveloper ? [{ key: "dev", icon: Sparkles, color: "#38bdf8", title: "Developer Diagnostics", sub: "Live logs, runtime info & health checks", onPress: () => setSubScreen("dev") }] : []),
     { key: "account", icon: User, color: "#38bdf8", title: "Account & Sync", sub: user?.email || "Manage profile & logout", onPress: () => onOpenProfile?.() },
   ];
 

@@ -85,6 +85,7 @@ export const useSessionStore = create(
         palmShareEnabled: false,
         autoSendExplicitMessage: true,
         voiceOutputMode: "cloud_neural", // "cloud_neural" | "local_sherpa"
+        isDeveloper: false,
         callingPrefs: {
           enabled: false,
           inboundMode: "ask_first",
@@ -142,6 +143,7 @@ export const useSessionStore = create(
         toggleMediaDucking: () => set((s) => ({ mediaDucking: !s.mediaDucking })),
         setVoiceOutputMode: (mode) =>
           set({ voiceOutputMode: mode === "local_sherpa" ? "local_sherpa" : "cloud_neural" }),
+        setIsDeveloper: (flag) => set({ isDeveloper: Boolean(flag) }),
         setCallingPrefs: (patch) =>
           set((s) => ({ callingPrefs: { ...(s.callingPrefs || {}), ...(patch || {}) } })),
         setAvatarPrefs: (patch) =>

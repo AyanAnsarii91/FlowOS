@@ -3,6 +3,12 @@ import jwt from "jsonwebtoken";
 
 import User from "../models/User.js";
 import { getJwtSecret } from "../middleware/authMiddleware.js";
+import { isDeveloperEmail } from "../utils/devRole.js";
+
+const toAuthUserPayload = (user) => ({
+    ...user.toPublicJSON(),
+    isDeveloper: isDeveloperEmail(user.email),
+});
 
 const TOKEN_EXPIRY = "30d";
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -57,7 +63,7 @@ export const signup = async (req, res, next) => {
         return res.status(201).json({
             success: true,
             token,
-            user: user.toPublicJSON(),
+            user: toAuthUserPayload(user),
         });
     } catch (error) {
         return next(error);
@@ -99,7 +105,7 @@ export const login = async (req, res, next) => {
         return res.status(200).json({
             success: true,
             token,
-            user: user.toPublicJSON(),
+            user: toAuthUserPayload(user),
         });
     } catch (error) {
         return next(error);
@@ -121,7 +127,7 @@ export const getMe = async (req, res, next) => {
 
         return res.status(200).json({
             success: true,
-            user: user.toPublicJSON(),
+            user: toAuthUserPayload(user),
         });
     } catch (error) {
         return next(error);
