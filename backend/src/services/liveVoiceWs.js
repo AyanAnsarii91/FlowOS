@@ -129,6 +129,7 @@ export const attachLiveVoiceWs = (server) => {
         let lastActionAt = 0;
         let pendingAction = null;
         let activeContext = null;
+        let visualLoopActive = false;
         const recentTurns = [];
         const recentSpokenReplies = [];
         let awakeUntil = 0;
@@ -248,6 +249,11 @@ export const attachLiveVoiceWs = (server) => {
                     const msg = JSON.parse(data.toString());
                     if (msg?.type === "pending_action") {
                         pendingAction = msg.pendingAction || null;
+                    } else if (msg?.type === "visual_loop_state") {
+                        visualLoopActive = Boolean(msg.active);
+                        const bumpMs = visualLoopActive ? 45000 : Math.max(12000, wakeConfig.followupWindowMs || FOLLOW_UP_WINDOW_MS);
+                        awakeUntil = Math.max(awakeUntil, Date.now() + bumpMs);
+                        pushWakeState("FOLLOWUP_WINDOW", awakeUntil);
                     } else if (msg?.type === "clear_ambient") {
                         clearAmbientServerData().catch(() => {});
                     } else if (msg?.type === "wake_config") {
@@ -312,7 +318,7 @@ export const attachLiveVoiceWs = (server) => {
             currentStartedAt = now;
             const turnTimer = createStepTimer(`turn#${requestId}`);
             const startedAt = now;
-            const isAwake = now < awakeUntil;
+            const isAwake = visualLoopActive || now < awakeUntil;
             const authCtxMs = turnTimer.mark().dt;
 
             const isStale = () => requestId !== currentRequestId || abortController.signal.aborted;
@@ -438,7 +444,10 @@ export const attachLiveVoiceWs = (server) => {
                     recentSpokenReplies.push({ text: shot.reply, ts: Date.now() });
                     while (recentSpokenReplies.length > 2) recentSpokenReplies.shift();
                 }
-                awakeUntil = Date.now() + (wakeConfig.followupWindowMs || 7000);
+                const postFollowupMs = (isScreenQuery || isVisualTask)
+                    ? Math.max(12000, wakeConfig.followupWindowMs || 7000)
+                    : (wakeConfig.followupWindowMs || 7000);
+                awakeUntil = Date.now() + postFollowupMs;
                 pushWakeState("FOLLOWUP_WINDOW", awakeUntil);
                 safeSend(ws, {
                     type: "reply", requestId, text: (isScreenQuery || isVisualTask) ? "" : shot.reply,

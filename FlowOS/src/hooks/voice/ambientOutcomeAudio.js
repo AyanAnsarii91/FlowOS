@@ -4,6 +4,8 @@ import { abandonDuckFocus, requestDuckFocus } from "../../services/native/voice/
 import { sendControlFrame, stopNativeSpeech } from "../../services/native/voice/voiceService";
 import { speakReply } from "../../services/audio/speechService";
 import { sanitizeSpokenNarration, shouldSuppressDuplicateNarration } from "../../services/visualAgent/visualVoiceBridge";
+import { recordScreenQueryObservation } from "../../services/autonomousAgent/autonomousContextBridge";
+import { resumeFollowupWindow } from "../../services/wake/wakeSessionController";
 import { getLocalSherpaVoiceReadiness, speakWithLocalSherpa, stopLocalSherpa } from "../../services/offline/hybrid/hybridSherpaSpeaker";
 import { getCompanionProfileSync } from "../../services/personalization/companionProfileStore";
 
@@ -163,6 +165,9 @@ export const speakActionOutcome = async (outcomeOrText, userTranscript = "") => 
   // TODO: re-enable local TTS later (speakFallback)
 };
 
+export const emitVisualLoopStateWs = (active) =>
+  sendControlFrame({ type: "visual_loop_state", active: Boolean(active) }).catch(() => {});
+
 /**
  * Handles SCREEN_QUERY inline Vision TTS playback and sends lastVisionSummary
  * back to the backend WS context for follow-up questions.
@@ -170,8 +175,10 @@ export const speakActionOutcome = async (outcomeOrText, userTranscript = "") => 
 export const handleVisionAnswerAudio = async (res, lastUserTranscript = "") => {
   const answerText = String(res?.answer || res?.message || "").trim();
   if (res?.answer) {
+    recordScreenQueryObservation({ answer: res.answer, source: res?.source || "screen" });
     sendControlFrame({ type: "context", lastVisionSummary: String(res.answer).slice(0, 220) }).catch(() => {});
   }
+  resumeFollowupWindow(12000);
   if (res?.ttsSkipped && answerText) {
     const playStart = Date.now();
     await playWithHybridSherpa(answerText);

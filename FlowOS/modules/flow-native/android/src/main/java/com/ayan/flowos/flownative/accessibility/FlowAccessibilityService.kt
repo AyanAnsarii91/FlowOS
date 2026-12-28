@@ -55,26 +55,10 @@ class FlowAccessibilityService : AccessibilityService() {
   }
 
   fun getScreenTreeJson(maxNodes: Int = 120): String {
-    val arr = JSONArray()
-    try {
-      val root = try { rootInActiveWindow } catch (_: Throwable) { null }
-      if (root != null) {
-        try { FlowAccessibilityHelpers.collectNodes(root, arr, maxNodes) } finally { FlowAccessibilityHelpers.safeRecycle(root) }
-      }
-      if (arr.length() == 0) {
-        val winList = try { windows?.sortedByDescending { it.layer } } catch (_: Throwable) { null }
-        for (win in winList.orEmpty()) {
-          if (win == null || win.type == AccessibilityWindowInfo.TYPE_SYSTEM) continue
-          val winRoot = try { win.root } catch (_: Throwable) { null } ?: continue
-          val pkg = winRoot.packageName?.toString().orEmpty()
-          if (pkg == "com.android.systemui") { FlowAccessibilityHelpers.safeRecycle(winRoot); continue }
-          try { FlowAccessibilityHelpers.collectNodes(winRoot, arr, maxNodes) } finally { FlowAccessibilityHelpers.safeRecycle(winRoot) }
-          if (arr.length() > 0) break
-        }
-      }
-      return arr.toString()
+    return try {
+      FlowAccessibilityHelpers.collectAllWindowsTree(this, maxNodes.coerceIn(20, 220)).toString()
     } catch (_: Throwable) {
-      return "[]"
+      "[]"
     }
   }
 
@@ -147,12 +131,26 @@ class FlowAccessibilityService : AccessibilityService() {
   }
 
   fun clickNodeByLabels(labels: List<String>, skipEditable: Boolean = false): Boolean {
-    val root = rootInActiveWindow ?: return false
     val targets = labels.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
     if (targets.isEmpty()) return false
-    val matched = findMatchingNode(root, targets, skipEditable) ?: return false
+    val winRoots = try {
+      windows?.sortedByDescending { it.layer }?.mapNotNull { w ->
+        if (w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || w.type == AccessibilityWindowInfo.TYPE_SYSTEM) null
+        else try { w.root } catch (_: Throwable) { null }
+      }?.filter { it.packageName?.toString() != packageName && it.packageName?.toString() != "com.android.systemui" }
+    } catch (_: Throwable) { null }.orEmpty()
+    val candidates = if (winRoots.isNotEmpty()) winRoots else listOfNotNull(try { rootInActiveWindow } catch (_: Throwable) { null })
     markAutomatedGestureStart()
-    return try { FlowAccessibilityHelpers.clickNodeOrParent(matched) } finally { markAutomatedGestureEnd() }
+    return try {
+      for (r in candidates) {
+        val matched = findMatchingNode(r, targets, skipEditable)
+        if (matched != null && FlowAccessibilityHelpers.clickNodeOrParent(matched)) return true
+      }
+      false
+    } finally {
+      markAutomatedGestureEnd()
+      candidates.forEach { FlowAccessibilityHelpers.safeRecycle(it) }
+    }
   }
 
   private fun findMatchingNode(node: AccessibilityNodeInfo?, targets: List<String>, skipEditable: Boolean): AccessibilityNodeInfo? {

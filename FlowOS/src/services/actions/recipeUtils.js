@@ -1,23 +1,8 @@
 import { Linking } from "react-native";
 import { getScreenTree, tapAt } from "../native/system/accessibility/accessibilityService";
+import { checkSensitiveScreen } from "../visualAgent/visualSafetyGate";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const SENSITIVE_KEYWORDS = [
-  "upi",
-  "enter pin",
-  "upi pin",
-  "password",
-  "passcode",
-  "otp",
-  "cvv",
-  "card number",
-  "net banking",
-  "bank account",
-  "confirm payment",
-  "pay now",
-  "checkout",
-];
 
 const STRICT_WHATSAPP_SECURITY_KEYWORDS = [
   "enter upi pin",
@@ -31,26 +16,24 @@ const STRICT_WHATSAPP_SECURITY_KEYWORDS = [
 ];
 
 /**
- * Returns false if screen text indicates a sensitive screen (UPI, PIN, password, OTP, banking, payment).
- * Inside com.whatsapp, ignores normal chat preview snippets containing words like "pay"/"payment".
+ * Returns false ONLY on real financial packages, isPassword inputs, or active PIN/OTP prompts.
+ * Ignores store/browser/launcher app titles containing "UPI", "Bank", "Wallet", or "Loan".
  */
 export const isSafeScreen = (nodes = []) => {
   if (!Array.isArray(nodes) || nodes.length === 0) return true;
-  const inWhatsapp = nodes.some((n) =>
-    String(n?.packageName || "").toLowerCase().startsWith("com.whatsapp")
-  );
-  const keywords = inWhatsapp ? STRICT_WHATSAPP_SECURITY_KEYWORDS : SENSITIVE_KEYWORDS;
-
-  for (const node of nodes) {
-    if (node?.isPassword) {
-      console.warn("[recipeUtils] Password field detected — halting automation safely.");
-      return false;
+  const fgPkg = String(nodes.find((n) => n?.packageName && n.packageName !== "com.android.systemui")?.packageName || "").toLowerCase();
+  if (fgPkg.startsWith("com.whatsapp")) {
+    for (const node of nodes) {
+      if (node?.isPassword) return false;
+      const label = `${node?.text || ""} ${node?.contentDescription || ""}`.toLowerCase();
+      if (STRICT_WHATSAPP_SECURITY_KEYWORDS.some((kw) => label.includes(kw))) return false;
     }
-    const label = `${node?.text || ""} ${node?.contentDescription || ""}`.toLowerCase();
-    if (keywords.some((kw) => label.includes(kw))) {
-      console.warn("[recipeUtils] Sensitive screen detected — halting automation safely.");
-      return false;
-    }
+    return true;
+  }
+  const check = checkSensitiveScreen({ foregroundPackage: fgPkg, nodes, isBlankOrBlack: false });
+  if (check.blocked) {
+    console.warn(`[recipeUtils] ${check.reason} — halting automation safely.`);
+    return false;
   }
   return true;
 };

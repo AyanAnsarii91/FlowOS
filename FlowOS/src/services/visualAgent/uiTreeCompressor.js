@@ -3,6 +3,8 @@
  * for Gemini while retaining the exact-pixel nodeMap locally in JS (zero RN deps).
  */
 
+import { resolveStepTargets } from "../autonomousAgent/coordMapper.js";
+
 const shortRole = (className = "") => {
   const s = String(className || "").toLowerCase();
   if (s.includes("button") || s.includes("imagebutton")) return "btn";
@@ -73,8 +75,8 @@ export const compressUiTree = (
     if (b.right <= 0 || b.bottom <= 0 || b.left >= sw || b.top >= sh) continue;
 
     const text = String(n.text || "").replace(/\s+/g, " ").trim().slice(0, 80);
-    const desc = String(n.contentDescription || "").replace(/\s+/g, " ").trim().slice(0, 80);
-    const isInteractive = Boolean(n.isClickable || n.isEditable || n.isScrollable);
+    const desc = String(n.contentDescription || n.contentDesc || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    const isInteractive = Boolean(n.isClickable || n.isEditable || n.isCheckable || n.isScrollable);
     if (!isInteractive && !text && !desc) continue;
 
     // Deduplicate identical overlapping wrappers
@@ -104,8 +106,13 @@ export const compressUiTree = (
       packageName: pkg,
       className: String(n.className || "").trim(),
       isClickable: Boolean(n.isClickable),
+      isCheckable: Boolean(n.isCheckable),
+      isChecked: Boolean(n.isChecked),
+      isSelected: Boolean(n.isSelected),
       isEditable: Boolean(n.isEditable),
+      isPassword: Boolean(n.isPassword),
       isScrollable: Boolean(n.isScrollable),
+      windowLayer: Number(n.windowLayer) || 0,
     });
   }
 
@@ -118,17 +125,19 @@ export const compressUiTree = (
 
   for (let i = 0; i < picked.length; i += 1) {
     const item = picked[i];
-    nodeMap[i] = item;
+    const markId = i + 1; // 1-based Set-of-Mark IDs [1]..[N]
+    nodeMap[markId] = { ...item, markId };
     const role = shortRole(item.className);
     const label = (item.text || item.contentDescription || "").replace(/"/g, "'").slice(0, 48);
     const nx = normCoord(item.cx, sw);
     const ny = normCoord(item.cy, sh);
     const flags = [
       item.isClickable ? "click" : "",
+      item.isCheckable ? (item.isChecked ? "checked" : "check") : "",
       item.isEditable ? "edit" : "",
       item.isScrollable ? "scroll" : "",
     ].filter(Boolean).join(",");
-    lines.push(`[${i}] ${role}${label ? ` "${label}"` : ""} @(${nx},${ny})${flags ? ` ${flags}` : ""}`);
+    lines.push(`[${markId}] ${role}${label ? ` "${label}"` : ""} @(${nx},${ny})${flags ? ` ${flags}` : ""}`);
     sigParts.push(`${role}:${label.slice(0, 18)}:${Math.round(nx / 25)}:${Math.round(ny / 25)}`);
   }
 
@@ -154,32 +163,5 @@ export const compressUiTree = (
  * - tap_xy: scales clamped 0..1000 normalized coords to screenWidthPx x screenHeightPx
  */
 export const resolveTargetPoint = (step = {}, nodeMap = {}, screenWidthPx = 1080, screenHeightPx = 2400) => {
-  const sw = Math.max(1, Number(screenWidthPx) || 1080);
-  const sh = Math.max(1, Number(screenHeightPx) || 2400);
-
-  if (step?.action === "tap_node" && step.nodeId !== null && step.nodeId !== undefined) {
-    const node = nodeMap?.[step.nodeId];
-    if (node && Number.isFinite(node.cx) && Number.isFinite(node.cy)) {
-      return {
-        x: Math.max(0, Math.min(sw, Math.round(node.cx))),
-        y: Math.max(0, Math.min(sh, Math.round(node.cy))),
-        source: "node_exact",
-        node,
-      };
-    }
-  }
-
-  const nx = Number(step?.x);
-  const ny = Number(step?.y);
-  if (Number.isFinite(nx) && Number.isFinite(ny)) {
-    const clampedX = Math.max(0, Math.min(1000, nx));
-    const clampedY = Math.max(0, Math.min(1000, ny));
-    return {
-      x: Math.round((clampedX / 1000) * sw),
-      y: Math.round((clampedY / 1000) * sh),
-      source: "norm_xy",
-      node: null,
-    };
-  }
-  return null;
+  return resolveStepTargets(step, nodeMap, { screenWidth: screenWidthPx, screenHeight: screenHeightPx }).primary;
 };

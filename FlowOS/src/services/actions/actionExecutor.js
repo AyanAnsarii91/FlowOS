@@ -30,6 +30,8 @@ import { runMediaRecipe } from "./recipes/media/mediaRecipe";
 import { runAddToCart, runCheckoutGuard, runGetOrderStatus } from "./recipes/commerce/commerceRecipe";
 import { runVisualTask } from "../visualAgent/visualActionLoop";
 import { abortActiveVisualTask } from "../visualAgent/visualVoiceBridge";
+import { executeOutboundCallAgent } from "../calling/callAgentRuntime";
+import { recordScreenQueryObservation } from "../autonomousAgent/autonomousContextBridge";
 import { recordAppOpen } from "../habits/habitTracker";
 import { runAvatarEmoteAction } from "../../avatar/bridge/emoteDispatcher";
 import { createStepTimer } from "../../utils/stepTimer";
@@ -283,6 +285,9 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
       const question = String(params.question || params.query || "What is on the screen right now?").trim();
       const preferredSource = params.source || getActiveSource() || null;
       const res = await askAboutScreen(question, { includeTts: !options?.skipTts, skipTts: Boolean(options?.skipTts), replyLangOverride: options?.replyLangOverride || null, preferredSource });
+      if (res?.ok && res?.answer) {
+        recordScreenQueryObservation({ answer: res.answer, source: res.source || preferredSource || "screen" });
+      }
       console.log(`[exec:timing] action=SCREEN_QUERY source=${res?.source || preferredSource || "none"} facing=${res?.facing || "none"} ok=${Boolean(res?.ok)} vision_tts_ms=${res?.ttsMs || 0} ${qTimer.mark().fmt}`);
       return {
         ok: Boolean(res?.ok),
@@ -295,6 +300,10 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
         lipSync: res?.lipSync || null,
         ttsMs: Number(res?.ttsMs) || 0,
       };
+    }
+
+    if (type === "CALL_AGENT_OUTBOUND") {
+      return executeOutboundCallAgent(params || {}, options || {});
     }
 
     if (type === "CAMERA_ACTION") {
@@ -476,7 +485,7 @@ export const executeDeviceAction = async (rawAction, options = {}) => {
       const mergedCallbacks = { ...(params?.callbacks || {}), ...(options?.callbacks || {}) };
       const vRes = await runVisualTask({
         goal,
-        maxSteps: Number(params?.maxSteps) || 12,
+        maxSteps: Number(params?.maxSteps) || 14,
         language: params?.language === "en" ? "en" : "hinglish",
         autoSendExplicitMessage: params?.autoSendExplicitMessage ?? options?.autoSendExplicitMessage ?? true,
         callbacks: mergedCallbacks,

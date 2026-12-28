@@ -225,14 +225,15 @@ export const runPlayStoreUpdateAll = async (_params = {}, options = {}) => {
             visionTriedManage = true;
             logStep(step, "handoff_visual_task", `emptyAfterProfile=${emptyAfterProfile}`);
             const vTask = await runVisualTask({
-              goal: "Open Manage apps & device and tap Update all in Play Store",
-              maxSteps: 8,
+              goal: "In Play Store, open Manage apps & device and tap Update all (or confirm all apps are up to date)",
+              maxSteps: 10,
               callbacks: options?.callbacks || {},
             });
             return {
               ok: Boolean(vTask?.ok),
-              narrate: true,
-              code: vTask?.ok ? "STARTED_UPDATING" : "NEEDS_USER_TAP_MANAGE",
+              narrate: !vTask?.narratedInLoop,
+              narratedInLoop: Boolean(vTask?.narratedInLoop),
+              code: vTask?.ok ? "STARTED_UPDATING" : "UPDATE_ALL_NOT_FOUND",
               message: vTask?.summary || "",
               context: { app: "Play Store", target: "Manage apps & device", via: "visual_task" },
             };
@@ -268,23 +269,36 @@ export const runPlayStoreUpdateAll = async (_params = {}, options = {}) => {
       nodes = await fetchTree();
     }
 
-    // Hybrid Vision fallback (locateAndTap now verifies screenSignature changed!)
-    const beforeSig = getScreenSignature(nodes);
-    if (!tappedManage && !visionTriedManage) {
-      const vManage = await locateAndTap("Manage apps & device", { verifyChange: true });
-      const afterSig = vManage?.ok ? getScreenSignature(await fetchTree()) : beforeSig;
-      const changed = Boolean(vManage?.ok) && (!beforeSig || !afterSig || afterSig !== beforeSig);
-      console.log(`[recipe:playstore:update] vision_fallback instruction="Manage apps & device" ok=${Boolean(vManage?.ok)} changed=${changed}`);
-      if (changed) return { ok: true, narrate: true, code: "OPENED_MANAGE_APPS", context: { app: "Play Store", target: "Manage apps & device" } };
-      return { ok: false, narrate: true, code: "NEEDS_USER_TAP_MANAGE", context: { app: "Play Store", target: "Manage apps & device" } };
-    } else {
-      const vUpdate = await locateAndTap("Update all button", { verifyChange: true });
-      const afterSig = vUpdate?.ok ? getScreenSignature(await fetchTree()) : beforeSig;
-      const changed = Boolean(vUpdate?.ok) && (!beforeSig || !afterSig || afterSig !== beforeSig);
-      console.log(`[recipe:playstore:update] vision_fallback instruction="Update all button" ok=${Boolean(vUpdate?.ok)} changed=${changed}`);
-      if (changed) return { ok: true, narrate: true, code: "STARTED_UPDATING", context: { app: "Play Store" } };
-      return { ok: false, narrate: true, code: "UPDATE_ALL_NOT_FOUND", context: { app: "Play Store", target: "Update all" } };
+    // Universal Visual Agent fallback (never abort on rigid recipe mismatch!)
+    logStep(MAX_STEPS + 1, "handoff_universal_agent", `tappedManage=${tappedManage}`);
+    const vTask = await runVisualTask({
+      goal: !tappedManage
+        ? "In Play Store, open profile menu or Manage apps & device, then tap Update all (or confirm all apps are up to date)"
+        : "In Play Store, tap Updates available / See details and tap Update all (or confirm all apps are up to date)",
+      maxSteps: 10,
+      callbacks: options?.callbacks || {},
+    });
+    if (vTask?.ok) {
+      return { ok: true, narrate: !vTask?.narratedInLoop, narratedInLoop: Boolean(vTask?.narratedInLoop), code: "STARTED_UPDATING", message: vTask?.summary || "", context: { app: "Play Store", via: "visual_task" } };
     }
+
+    const beforeSig = getScreenSignature(nodes);
+    const instruction = !tappedManage ? "Manage apps & device" : "Update all button";
+    const vFallback = await locateAndTap(instruction, { verifyChange: true });
+    const afterSig = vFallback?.ok ? getScreenSignature(await fetchTree()) : beforeSig;
+    const changed = Boolean(vFallback?.ok) && (!beforeSig || !afterSig || afterSig !== beforeSig);
+    console.log(`[recipe:playstore:update] vision_fallback instruction="${instruction}" ok=${Boolean(vFallback?.ok)} changed=${changed}`);
+    if (changed) {
+      return { ok: true, narrate: true, code: !tappedManage ? "OPENED_MANAGE_APPS" : "STARTED_UPDATING", context: { app: "Play Store", target: instruction } };
+    }
+    return {
+      ok: false,
+      narrate: !vTask?.narratedInLoop,
+      narratedInLoop: Boolean(vTask?.narratedInLoop),
+      code: "UPDATE_ALL_NOT_FOUND",
+      message: vTask?.summary || "Update all option screen par nahi mila.",
+      context: { app: "Play Store", target: "Update all" },
+    };
   } catch (err) {
     console.warn("[recipe:playstore:update] error:", err?.message || String(err));
     return { ok: false, code: "UPDATE_ERROR", context: { app: "Play Store", detail: err?.message || "unknown" } };

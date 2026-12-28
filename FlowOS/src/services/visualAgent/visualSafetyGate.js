@@ -4,9 +4,13 @@
  * or high-risk irreversible actions.
  */
 
-const BLOCKED_PACKAGE_RE = /(?:com\.google\.android\.apps\.nbu\.paisa\.user|com\.phonepe\.app|net\.one97\.paytm|in\.org\.npci\.upiapp|com\.sbi\.|com\.snapwork\.hdfc|com\.csam\.icici|com\.axis\.mobile|com\.msf\.kbank|com\.dreamplug\.androidapp|com\.x8bit\.bitwarden|com\.agilebits\.onepassword|com\.google\.android\.apps\.authenticator2|com\.lastpass|com\.dashlane|com\.paytm|mobikwik|freecharge|amazonpay|sliceit|jupiter\.money|fi\.money|groww|zerodha)/i;
+const BLOCKED_PACKAGE_RE = /(?:com\.google\.android\.apps\.nbu\.paisa\.user|com\.phonepe\.app|net\.one97\.paytm|in\.org\.npci\.upiapp|com\.fampay\.|com\.sbi\.|com\.snapwork\.hdfc|com\.csam\.icici|com\.axis\.mobile|com\.msf\.kbank|com\.dreamplug\.androidapp|com\.x8bit\.bitwarden|com\.agilebits\.onepassword|com\.google\.android\.apps\.authenticator2|com\.lastpass|com\.dashlane|com\.paytm|mobikwik|freecharge|amazonpay|sliceit|jupiter\.money|fi\.money|groww|zerodha)/i;
 
-const SENSITIVE_FIELD_RE = /(?:password|passcode|mpin|upi[_ -]?pin|otp|one[_ -]?time[_ -]?password|cvv|cvc|security[_ -]?code|card[_ -]?number|debit[_ -]?card|credit[_ -]?card|aadhaar|aadhar|pan[_ -]?number|enter\s+pin|biometric|fingerprint|\bpin\b)/i;
+const STORE_BROWSER_LAUNCHER_RE = /(?:com\.android\.vending|com\.android\.chrome|com\.sec\.android\.app\.sbrowser|org\.mozilla\.firefox|com\.microsoft\.emmx|com\.opera\.browser|com\.brave\.browser|com\.android\.launcher|com\.oppo\.launcher|com\.coloros\.launcher)/i;
+
+const SENSITIVE_FIELD_RE = /(?:password|passcode|mpin|upi[_ -]?pin|otp|one[_ -]?time[_ -]?password|cvv|cvc|security[_ -]?code|card[_ -]?number|debit[_ -]?card|credit[_ -]?card|enter\s+pin)/i;
+
+const INTERACTIVE_PROMPT_RE = /\b(?:enter\s+(?:your\s+)?(?:upi\s*)?pin|enter\s+(?:6|4)[- ]digit\s+(?:otp|pin)|enter\s+otp|enter\s+cvv|verify\s+it'?s\s+you|confirm\s+upi\s+pin)\b/i;
 
 const SENSITIVE_SETTINGS_RE = /\b(?:screen\s*lock|lock\s*screen|fingerprint|biometric|face\s*unlock|security\s*&\s*privacy|choose\s*a\s*pin|confirm\s*your\s*password)\b/i;
 
@@ -74,7 +78,7 @@ export const checkSensitiveScreen = ({
     };
   }
 
-  const pkg = String(foregroundPackage || "").trim();
+  const pkg = String(foregroundPackage || "").trim().toLowerCase();
   if (pkg && BLOCKED_PACKAGE_RE.test(pkg)) {
     return {
       blocked: true,
@@ -83,23 +87,33 @@ export const checkSensitiveScreen = ({
     };
   }
 
+  const isStoreBrowserOrLauncher = Boolean(pkg && STORE_BROWSER_LAUNCHER_RE.test(pkg));
   const list = Array.isArray(nodes) ? nodes : [];
   let isSettingsLockScreen = false;
   for (const n of list) {
     if (!n) continue;
-    const textBlob = `${n.text || ""} ${n.contentDescription || ""} ${n.viewIdResourceName || ""}`;
+    const textBlob = `${n.text || ""} ${n.contentDescription || n.contentDesc || ""} ${n.hintText || ""} ${n.viewIdResourceName || ""}`;
     if (pkg === "com.android.settings" && SENSITIVE_SETTINGS_RE.test(textBlob)) {
       isSettingsLockScreen = true;
       break;
     }
-    if (n.isPassword === true || (n.isEditable && (SENSITIVE_FIELD_RE.test(textBlob) || /password|pin|otp|cvv/i.test(String(n.viewIdResourceName || ""))))) {
+    if (n.isPassword === true) {
       return {
         blocked: true,
-        reason: n.isPassword === true ? "password_field_flag" : "sensitive_input_field",
+        reason: "password_field_flag",
+        userMessage: "Password input field dikh raha hai — security ke liye aap khud enter karein.",
+      };
+    }
+    // Inside Play Store / Browser / Launcher, IGNORE marketing/app-title substrings ("UPI", "Wallet", "Bank", "Loan")!
+    // Only block on real interactive editable OTP/PIN/CVV fields or explicit verification prompts.
+    if (n.isEditable && (SENSITIVE_FIELD_RE.test(textBlob) || /password|otp|cvv|mpin|upi_pin/i.test(String(n.viewIdResourceName || "")))) {
+      return {
+        blocked: true,
+        reason: "sensitive_input_field",
         userMessage: "Password, OTP, ya UPI PIN field dikh raha hai — security ke liye aap khud enter karein.",
       };
     }
-    if (!n.isEditable && /\b(?:enter\s+(?:your\s+)?(?:upi\s*)?pin|enter\s+otp|enter\s+cvv|verify\s+it'?s\s+you)\b/i.test(textBlob)) {
+    if (!isStoreBrowserOrLauncher && !n.isEditable && INTERACTIVE_PROMPT_RE.test(textBlob)) {
       return {
         blocked: true,
         reason: "sensitive_prompt_screen",

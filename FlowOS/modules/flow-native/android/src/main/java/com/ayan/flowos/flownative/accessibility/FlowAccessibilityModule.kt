@@ -412,5 +412,38 @@ class FlowAccessibilityModule : Module() {
       val ts = FlowAccessibilityWatcher.triggerPanicStopNow()
       return@AsyncFunction mapOf("ok" to true, "timestamp" to ts)
     }
+
+    AsyncFunction("longPressAt") { x: Double, y: Double, holdMs: Double?, promise: Promise ->
+      val service = FlowAccessibilityService.instance
+      if (service == null) { promise.resolve(mapOf("ok" to false, "reason" to "accessibility_disabled")); return@AsyncFunction null }
+      FlowAccessibilityGestures.longPressAt(service, x.toFloat(), y.toFloat(), (holdMs ?: 600.0).toLong()) { res -> promise.resolve(res) }
+      null
+    }
+
+    AsyncFunction("dragFromTo") { x1: Double, y1: Double, x2: Double, y2: Double, durationMs: Double?, promise: Promise ->
+      val service = FlowAccessibilityService.instance
+      if (service == null) { promise.resolve(mapOf("ok" to false, "reason" to "accessibility_disabled")); return@AsyncFunction null }
+      FlowAccessibilityGestures.dragFromTo(service, x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), (durationMs ?: 450.0).toLong()) { res -> promise.resolve(res) }
+      null
+    }
+
+    AsyncFunction("batchTapSequence") { pointsJson: String, delayMs: Double?, promise: Promise ->
+      val service = FlowAccessibilityService.instance
+      if (service == null) { promise.resolve(mapOf("ok" to false, "completedCount" to 0, "reason" to "accessibility_disabled")); return@AsyncFunction null }
+      FlowAccessibilityGestures.batchTapSequence(service, pointsJson, (delayMs ?: 220.0).toLong()) { res -> promise.resolve(res) }
+      null
+    }
+
+    AsyncFunction("clickNodeById") { nodeId: String ->
+      val service = FlowAccessibilityService.instance ?: return@AsyncFunction false
+      return@AsyncFunction try { FlowAccessibilityGestures.clickNodeById(service, nodeId) } catch (_: Throwable) { false }
+    }
+
+    AsyncFunction("clickNearestClickable") { x: Double, y: Double, promise: Promise ->
+      val service = FlowAccessibilityService.instance
+      if (service == null) { promise.resolve(mapOf("ok" to false, "reason" to "accessibility_disabled")); return@AsyncFunction null }
+      FlowAccessibilityGestures.clickNearestClickable(service, x.toFloat(), y.toFloat()) { res -> promise.resolve(res) }
+      null
+    }
   }
 }

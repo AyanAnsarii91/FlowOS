@@ -70,6 +70,7 @@ router.post("/step", async (req, res) => {
         uiTreeText: req.body?.uiTreeText,
         foregroundPackage: req.body?.foregroundPackage,
         history: req.body?.history,
+        lastActionFailed: req.body?.lastActionFailed || null,
         stepIndex: req.body?.stepIndex,
         maxSteps: req.body?.maxSteps,
         language: req.body?.language,

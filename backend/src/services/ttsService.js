@@ -7,7 +7,8 @@ const DEFAULT_EN_VOICE = "en-IN-NeerjaNeural";
 const TTS_FORMAT =
     OUTPUT_FORMAT.AUDIO_16KHZ_32KBITRATE_MONO_MP3 ||
     OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3;
-const TTS_TIMEOUT_MS = 4500;
+const TTS_TIMEOUT_MS = 2500;
+const TTS_RETRY_TIMEOUT_MS = 3200;
 const TTS_MAX_ATTEMPTS = 2; // Initial attempt + 1 fast retry
 const TTS_CACHE_MAX = 40;
 const TTS_CACHE_MAX_LEN = 80;
@@ -56,7 +57,7 @@ const drainMetadata = async (metadataStream) => {
     return chunks;
 };
 
-const runTtsAttempt = async (cleaned, voice) => {
+const runTtsAttempt = async (cleaned, voice, attempt = 1) => {
     const timer = createStepTimer("tts-attempt");
     let timeoutId = null;
     let socketConnectMs = 0;
@@ -96,7 +97,8 @@ const runTtsAttempt = async (cleaned, voice) => {
         };
     })();
 
-    const timeoutMs = Math.max(TTS_TIMEOUT_MS, Math.min(25000, Math.round(cleaned.length * 14)));
+    const baseMs = attempt > 1 ? TTS_RETRY_TIMEOUT_MS : TTS_TIMEOUT_MS;
+    const timeoutMs = Math.max(baseMs, Math.min(18000, Math.round(cleaned.length * 14)));
     const timeout = new Promise((_, reject) => {
         timeoutId = setTimeout(
             () => reject(new Error(`TTS timed out after ${timeoutMs}ms`)),
@@ -144,7 +146,7 @@ export const synthesizeSpeechWithMeta = async (text, lang, hintCtx = {}) => {
 
     for (let attempt = 1; attempt <= TTS_MAX_ATTEMPTS; attempt += 1) {
         try {
-            const res = await runTtsAttempt(cleaned, voice);
+            const res = await runTtsAttempt(cleaned, voice, attempt);
             const audioBase64 = res?.base64 || null;
             if (audioBase64) {
                 const baseLipSync = {
@@ -166,13 +168,14 @@ export const synthesizeSpeechWithMeta = async (text, lang, hintCtx = {}) => {
                 );
                 return { audioBase64, mimeType: "audio/mpeg", lipSync: baseLipSync };
             }
-            return { audioBase64: null, mimeType: null, lipSync: null };
+            dropWarmClient(voice);
         } catch (error) {
             lastError = error;
+            dropWarmClient(voice);
             console.warn(`[ttsService] Attempt ${attempt}/${TTS_MAX_ATTEMPTS} failed (${voice}): ${error.message} ${timer.mark().fmt}`);
-            if (attempt < TTS_MAX_ATTEMPTS) {
-                await new Promise((r) => setTimeout(r, 150));
-            }
+        }
+        if (attempt < TTS_MAX_ATTEMPTS) {
+            await new Promise((r) => setTimeout(r, 90));
         }
     }
 

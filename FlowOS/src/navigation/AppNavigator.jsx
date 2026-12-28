@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { setAvatarRuntimeState } from "../avatar/bridge/emoteDispatcher";
+import IncomingCallAgentBanner from "../components/settings/calling/IncomingCallAgentBanner";
+import { configureCallAgentRuntime, syncCallMonitorWithEnabled } from "../services/calling/callAgentRuntime";
+import { speakNeuralPlainText } from "../hooks/voice/ambientOutcomeAudio";
+import { getFocusStoreSnapshot } from "../services/focus/focusStore";
 import {
   DarkTheme,
   DefaultTheme,
@@ -27,10 +31,21 @@ export default function AppNavigator() {
   const hasCompletedSetup = useSessionStore((s) => s.hasCompletedSetup);
   const avatarEnabled = useSessionStore((s) => Boolean(s.avatarEnabled));
   const avatarPrefs = useSessionStore((s) => s.avatarPrefs);
+  const callingPrefs = useSessionStore((s) => s.callingPrefs);
 
   useEffect(() => {
     setAvatarRuntimeState({ enabled: avatarEnabled, prefs: avatarPrefs });
   }, [avatarEnabled, avatarPrefs]);
+
+  useEffect(() => {
+    configureCallAgentRuntime({
+      getPrefs: () => useSessionStore.getState().callingPrefs,
+      getUserName: () => useSessionStore.getState().userName || "Ayan",
+      getBusy: () => Boolean(getFocusStoreSnapshot().activeBlock),
+      onSpeakPrompt: (txt) => speakNeuralPlainText(txt),
+    });
+    syncCallMonitorWithEnabled(Boolean(callingPrefs?.enabled)).catch(() => {});
+  }, [callingPrefs?.enabled]);
 
   const [activeTab, setActiveTab] = useState("flow");
   const [showProfile, setShowProfile] = useState(false);
@@ -119,6 +134,7 @@ export default function AppNavigator() {
         </View>
 
         <FloatingTabBar activeTab={activeTab} onSelectTab={setActiveTab} showAvatar={avatarEnabled} />
+        <IncomingCallAgentBanner />
       </View>
     </NavigationContainer>
   );

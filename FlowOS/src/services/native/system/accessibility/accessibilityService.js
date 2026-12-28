@@ -331,3 +331,33 @@ export const performDelayedSmartTap = async (
     return { ok: false, reason: err?.message || "native_error" };
   }
 };
+
+/** Guarded press-and-hold gesture at screen px (multi-image selection / context menus). */
+export const longPressAt = async (x, y, holdMs = 600) => {
+  if (!NativeAccessibility?.longPressAt) return { ok: false, reason: "native_method_unavailable" };
+  try { return await NativeAccessibility.longPressAt(Number(x), Number(y), Number(holdMs)); }
+  catch (err) { return { ok: false, reason: err?.message || "native_error" }; }
+};
+
+/** Guarded smooth drag gesture from (x1, y1) to (x2, y2). */
+export const dragFromTo = async (x1, y1, x2, y2, durationMs = 450) => {
+  if (!NativeAccessibility?.dragFromTo) return { ok: false, reason: "native_method_unavailable" };
+  try { return await NativeAccessibility.dragFromTo(Number(x1), Number(y1), Number(x2), Number(y2), Number(durationMs)); }
+  catch (err) { return { ok: false, reason: err?.message || "native_error" }; }
+};
+
+/** Guarded batch tap sequence (cancels immediately if user touches screen). */
+export const batchTapSequence = async (points = [], delayMs = 220) => {
+  if (!NativeAccessibility?.batchTapSequence || !Array.isArray(points) || !points.length) {
+    return { ok: false, completedCount: 0, reason: "native_method_unavailable" };
+  }
+  try { return await NativeAccessibility.batchTapSequence(JSON.stringify(points), Number(delayMs)); }
+  catch (err) { return { ok: false, completedCount: 0, reason: err?.message || "native_error" }; }
+};
+
+/** Clicks node directly by numeric nodeId or viewIdResourceName via ACTION_CLICK. */
+export const clickNodeById = async (nodeId) => {
+  if (!NativeAccessibility?.clickNodeById || (nodeId !== 0 && !nodeId)) return false;
+  try { return Boolean(await NativeAccessibility.clickNodeById(String(nodeId))); }
+  catch { return false; }
+};

@@ -11,7 +11,8 @@ import { clearPendingInstall, getPendingInstall } from "../../services/actions/r
 import { addPackageInstalledListener } from "../../services/native/system/accessibility/accessibilityService";
 import { abandonDuckFocus, requestDuckFocus } from "../../services/native/voice/audioFocusService";
 import { emitHudUpdate } from "../../services/hudBridge";
-import { getHybridVoiceFlags, handleVisionAnswerAudio, playWithHybridSherpa, pushHybridWakeConfig, speakActionOutcome, speakNeuralPlainText, stopLocalSherpa } from "./ambientOutcomeAudio";
+import { emitVisualLoopStateWs, getHybridVoiceFlags, handleVisionAnswerAudio, playWithHybridSherpa, pushHybridWakeConfig, speakActionOutcome, speakNeuralPlainText, stopLocalSherpa } from "./ambientOutcomeAudio";
+import { tryInboundCallVoiceReply } from "../../services/calling/callAgentRuntime";
 import { resolvePendingVoiceConfirm, waitForVoiceConfirmation } from "../../services/visualAgent/visualVoiceBridge";
 import { useSessionSensors } from "../sync/useSessionSensors";
 import { useDeviceContextSync } from "../sync/useDeviceContextSync";
@@ -26,6 +27,8 @@ import { getBatteryInfo } from "../../services/native/system/device/deviceUtilsS
 import {
   createOnlineWakeConfigSync,
   hydrateWakeSettings,
+  pauseFollowupWindow,
+  resumeFollowupWindow,
   setWakeSessionState,
   subscribeWakeState,
 } from "../../services/wake/wakeSessionController";
@@ -199,6 +202,7 @@ export const useAmbientLoop = ({
         if (!e?.isReply && e?.text) {
           lastUserTranscript = String(e.text);
           if (resolvePendingVoiceConfirm(lastUserTranscript)) return;
+          if (tryInboundCallVoiceReply(lastUserTranscript)) return;
           const fastAction = matchLocalFastPath(lastUserTranscript);
           if (fastAction) {
             const val = fastAction.payload?.direction || fastAction.payload?.action || "";
@@ -313,7 +317,9 @@ export const useAmbientLoop = ({
         lastActionAt = nowTs;
         if (reqId != null) lastActionRequestId = reqId;
         const actionLabel = rawType.replace(/_/g, " ");
+        const isVisualAction = upperType === "SCREEN_QUERY" || upperType === "VISUAL_TASK";
         try {
+          if (isVisualAction) { pauseFollowupWindow(); emitVisualLoopStateWs(true); }
           const actionStart = Date.now();
           useSessionStore.setState({ ephemeralAction: actionLabel });
           emitHudUpdate({ ephemeralAction: actionLabel });
@@ -325,7 +331,7 @@ export const useAmbientLoop = ({
           };
           const { skipTts, replyLangOverride } = await getHybridVoiceFlags();
           const s = useSessionStore.getState();
-          const res = await executeDeviceAction({ type: rawType, payload }, { callbacks, skipTts, replyLangOverride, autoSendExplicitMessage: s.autoSendExplicitMessage ?? true, isAvatarEnabled: Boolean(s.avatarEnabled), avatarPrefs: s.avatarPrefs });
+          const res = await executeDeviceAction({ type: rawType, payload }, { callbacks, skipTts, replyLangOverride, autoSendExplicitMessage: s.autoSendExplicitMessage ?? true, isAvatarEnabled: Boolean(s.avatarEnabled), avatarPrefs: s.avatarPrefs, callingPrefs: s.callingPrefs, userName: s.userName });
           const execMs = Date.now() - execStart;
           let narrateMs = "skip";
           let visionExtra = "";
@@ -346,6 +352,7 @@ export const useAmbientLoop = ({
           console.warn("[FlowVoice] action dispatch error:", err?.message);
           speakActionOutcome("Action complete nahi ho paya.");
         } finally {
+          if (isVisualAction) { emitVisualLoopStateWs(false); resumeFollowupWindow(12000); }
           resetOverlayLabel();
         }
       }),

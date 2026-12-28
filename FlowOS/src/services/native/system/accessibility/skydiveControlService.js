@@ -39,9 +39,69 @@ export const getDisplayInsets = async () => {
 
 /** Atomic frame + UI tree + display insets snapshot (graceful tree-only fallback < API 30). */
 export const captureFrameAndTree = async ({ maxNodes = 120, quality = 50, maxWidth = 540 } = {}) => {
-  if (!AccNative?.captureFrameAndTree) return { ok: false, base64: "", tree: "[]", reason: "native_unavailable" };
-  try { return await AccNative.captureFrameAndTree(Number(maxNodes), Number(quality), Number(maxWidth)); }
-  catch (err) { return { ok: false, base64: "", tree: "[]", reason: err?.message || "native_error" }; }
+  if (!AccNative?.captureFrameAndTree) return { ok: false, base64: "", tree: "[]", nodes: [], reason: "native_unavailable" };
+  try {
+    const res = await AccNative.captureFrameAndTree(Number(maxNodes), Number(quality), Number(maxWidth));
+    if (!res || typeof res !== "object") return { ok: false, base64: "", tree: "[]", nodes: [] };
+    let nodes = Array.isArray(res.nodes) ? res.nodes : null;
+    if (!nodes && typeof res.tree === "string") {
+      try { nodes = JSON.parse(res.tree || "[]"); } catch { nodes = []; }
+    }
+    return {
+      ...res,
+      nodes: Array.isArray(nodes) ? nodes : [],
+      imgWidth: Number(res.imgWidth || res.frameWidth || 0),
+      imgHeight: Number(res.imgHeight || res.frameHeight || 0),
+      screenWidth: Number(res.screenWidth || res.width || 0),
+      screenHeight: Number(res.screenHeight || res.height || 0),
+      statusBarTop: Number(res.statusBarTop ?? res.insets?.top ?? 0),
+      navBarBottom: Number(res.navBarBottom ?? res.insets?.bottom ?? 0),
+      cutoutTop: Number(res.cutoutTop ?? 0),
+      cutoutLeft: Number(res.cutoutLeft ?? 0),
+      cutoutRight: Number(res.cutoutRight ?? 0),
+      cutoutBottom: Number(res.cutoutBottom ?? 0),
+    };
+  } catch (err) {
+    return { ok: false, base64: "", tree: "[]", nodes: [], reason: err?.message || "native_error" };
+  }
+};
+
+/** Genuine long-press gesture at exact screen px (multi-image selection / context menus). */
+export const longPressAt = async (x, y, holdMs = 600) => {
+  if (!AccNative?.longPressAt) return { ok: false, reason: "native_unavailable" };
+  try { return await AccNative.longPressAt(Number(x), Number(y), Number(holdMs)); }
+  catch (err) { return { ok: false, reason: err?.message || "native_error" }; }
+};
+
+/** Smooth drag gesture from (x1, y1) to (x2, y2). */
+export const dragFromTo = async (x1, y1, x2, y2, durationMs = 450) => {
+  if (!AccNative?.dragFromTo) return { ok: false, reason: "native_unavailable" };
+  try { return await AccNative.dragFromTo(Number(x1), Number(y1), Number(x2), Number(y2), Number(durationMs)); }
+  catch (err) { return { ok: false, reason: err?.message || "native_error" }; }
+};
+
+/** Sequential verified multi-tap bridge call (cancels immediately on user touch override). */
+export const batchTapSequence = async (points = [], delayMs = 220) => {
+  if (!Array.isArray(points) || points.length === 0) return { ok: false, completedCount: 0, reason: "empty_points" };
+  if (!AccNative?.batchTapSequence) return { ok: false, completedCount: 0, reason: "native_unavailable" };
+  try { return await AccNative.batchTapSequence(JSON.stringify(points), Number(delayMs)); }
+  catch (err) { return { ok: false, completedCount: 0, reason: err?.message || "native_error" }; }
+};
+
+/** Clicks node directly by numeric nodeId or viewIdResourceName via ACTION_CLICK. */
+export const clickNodeById = async (nodeId) => {
+  if (!AccNative?.clickNodeById || (nodeId !== 0 && !nodeId)) return false;
+  try { return Boolean(await AccNative.clickNodeById(String(nodeId))); }
+  catch { return false; }
+};
+
+/** Tries ACTION_CLICK on smallest containing clickable node around (x, y) before tapAt fallback. */
+export const clickNearestClickable = async (x, y) => {
+  if (!AccNative?.clickNearestClickable) {
+    return tapAtWithResult(x, y, 100);
+  }
+  try { return await AccNative.clickNearestClickable(Number(x), Number(y)); }
+  catch (err) { return { ok: false, reason: err?.message || "native_error" }; }
 };
 
 /** Explicit pasteText alias using ACTION_SET_TEXT -> Clipboard + ACTION_PASTE fallback. */

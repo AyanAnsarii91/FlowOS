@@ -4,6 +4,7 @@
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSessionStore } from "../../store/useSessionStore";
+import { registerVisualFollowupHooks } from "../autonomousAgent/autonomousContextBridge";
 import { DEFAULT_FOLLOWUP_MS } from "./wakeWordGate";
 
 const SETTINGS_KEY = "flowos_wake_settings_v1";
@@ -20,7 +21,26 @@ let settingsCache = { ...DEFAULT_WAKE_SETTINGS };
 let hydrated = false;
 let currentState = "AMBIENT_STANDBY"; // "AMBIENT_STANDBY" | "AWAKE_LISTENING" | "FOLLOWUP_WINDOW"
 let followupUntilMs = 0;
+let followupPausedCount = 0;
 const listeners = new Set();
+
+export const pauseFollowupWindow = () => {
+  followupPausedCount += 1;
+  followupUntilMs = Math.max(followupUntilMs, Date.now() + 60000);
+  try { useSessionStore.setState({ isAwake: true, awakeUntil: followupUntilMs }); } catch { /* ignore */ }
+};
+
+export const resumeFollowupWindow = (windowMs = 12000) => {
+  followupPausedCount = Math.max(0, followupPausedCount - 1);
+  if (followupPausedCount === 0) {
+    setWakeSessionState("FOLLOWUP_WINDOW", { mode: "visual_resume", action: "post_visual", durationMs: Math.max(12000, Number(windowMs) || 12000) });
+  }
+};
+
+registerVisualFollowupHooks({
+  onBusyChange: (busy) => { if (busy) pauseFollowupWindow(); },
+  onResumeFollowup: (ms) => resumeFollowupWindow(ms),
+});
 
 const notify = () => {
   const snap = getWakeSnapshot();
@@ -98,7 +118,7 @@ export const setWakeSessionState = (nextState, { mode = "offline", action = "syn
 };
 
 export const isWakeFollowupExpired = () =>
-  currentState === "FOLLOWUP_WINDOW" && Date.now() >= followupUntilMs;
+  followupPausedCount === 0 && currentState === "FOLLOWUP_WINDOW" && Date.now() >= followupUntilMs;
 
 /**
  * Composes a dynamic zero-LLM greeting for session boot using live device & memory context.

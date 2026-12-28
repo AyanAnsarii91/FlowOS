@@ -23,6 +23,31 @@ router.post("/", askAssistant);
 router.post("/audio", upload.single("audio"), askAssistantAudio);
 router.post("/proactive", handleProactiveCheckIn);
 
+const NARRATOR_LLM_TIMEOUT_MS = 2500;
+
+const buildInstantOutcomeText = (code, ctx = {}) => {
+    const app = String(ctx?.app || ctx?.appName || "App").trim();
+    const map = {
+        PAUSED_SENSITIVE_SCREEN: `${app} par security screen dikh rahi hai, isliye main ruk gaya.`,
+        NEEDS_USER_TAP_MANAGE: "Play Store updates screen khol di hai — Manage apps & device tap kar dein.",
+        STARTED_UPDATING: "Play Store mein sabhi apps update hona shuru ho gaye hain.",
+        ALREADY_UPTO_DATE: "Sabhi apps pehle se updated hain.",
+        ALREADY_UP_TO_DATE: "Sabhi apps pehle se updated hain.",
+        UPDATES_IN_PROGRESS: "Play Store updates pehle se chal rahe hain.",
+        INSTALL_STARTED: `${ctx?.appName || "App"} install hona shuru ho gaya hai.`,
+        ALREADY_INSTALLED: `${ctx?.appName || "App"} pehle se installed hai.`,
+        INSTALL_BUTTON_NOT_FOUND: `${ctx?.appName || "App"} ka install button screen par nahi mila.`,
+        UPDATE_ALL_NOT_FOUND: "Update all button screen par nahi mila.",
+        CANCEL_BUTTON_NOT_FOUND: "Cancel button screen par nahi mila.",
+        INSTALL_CANCELLED: "Download cancel kar diya hai.",
+        SCROLLED: `Screen ${ctx?.direction || "neeche"} scroll kar di hai.`,
+        FLASHLIGHT_ON: "Flashlight on kar di.",
+        FLASHLIGHT_OFF: "Flashlight off kar di.",
+        ACCESSIBILITY_DISABLED: "Screen control ke liye FlowOS Accessibility on karein.",
+    };
+    return map[code] || "";
+};
+
 router.post("/narrate", requireAuth, async (req, res) => {
     const timer = createStepTimer("narrate");
     const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
@@ -30,12 +55,23 @@ router.post("/narrate", requireAuth, async (req, res) => {
     if (!code) {
         return res.status(400).json({ ok: false, reason: "code is required." });
     }
-    const result = await narrateOutcome({
-        code,
-        ok: Boolean(req.body?.ok),
-        context: req.body?.context && typeof req.body.context === "object" ? req.body.context : {},
-        userTranscript: typeof req.body?.userTranscript === "string" ? req.body.userTranscript : "",
-    });
+    const ctx = req.body?.context && typeof req.body.context === "object" ? req.body.context : {};
+    const instantText = buildInstantOutcomeText(code, ctx);
+    let result = instantText
+        ? { ok: true, text: instantText, source: "instant_template" }
+        : await Promise.race([
+            narrateOutcome({
+                code,
+                ok: Boolean(req.body?.ok),
+                context: ctx,
+                userTranscript: typeof req.body?.userTranscript === "string" ? req.body.userTranscript : "",
+            }),
+            new Promise((resolve) => setTimeout(() => resolve({ ok: false, reason: "narrator_2500ms_timeout" }), NARRATOR_LLM_TIMEOUT_MS)),
+        ]);
+    if (!result?.ok || !result?.text) {
+        const fb = instantText || String(ctx?.detail || "").trim();
+        if (fb) result = { ok: true, text: fb, source: "fallback" };
+    }
     const llmMs = timer.mark().dt;
     if (!result?.ok || !result?.text) {
         console.log(`[narrate:timing] code=${code} req_parse_ms=${reqParseMs} llm_ms=${llmMs} tts_ms=0 encode_ms=0 res_bytes=0 dt=${llmMs}ms total=${timer.elapsed()}ms`);

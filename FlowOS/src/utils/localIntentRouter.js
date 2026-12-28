@@ -2,6 +2,8 @@ import { matchLocalFastPath } from "../services/actions/localFastPath";
 import { matchOfflineExternalAction } from "../services/actions/offlineExternalActions";
 import { matchOfflineFileIntent } from "./localFileIntent";
 import { matchVoiceEmote } from "../avatar/emotes/casualEmoteMapper";
+import { matchPostScreenFollowup } from "../services/autonomousAgent/autonomousContextBridge";
+import { matchCallOutboundCommand } from "../services/calling/callAgentStateMachine";
 
 const norm = (s) =>
   String(s || "")
@@ -160,7 +162,19 @@ export const matchOfflineIntent = (transcript, voiceCaps = null) => {
     return { action: { type: "MEDIA_CONTROL", payload: { command: "PREVIOUS" } }, reply: "Previous song laga raha hoon.", emotion: "focused" };
   }
 
-  // 7. Play Store update all / search / WhatsApp offline draft parity
+  // 7. Play Store update all / search / WhatsApp offline draft parity + AI Calling + Screen Follow-up
+  const postScreen = matchPostScreenFollowup(transcript);
+  if (postScreen) {
+    return { action: postScreen, reply: "Dekh raha hoon.", emotion: "focused" };
+  }
+  const outboundCall = matchCallOutboundCommand(transcript);
+  if (outboundCall) {
+    return {
+      action: { type: "CALL_AGENT_OUTBOUND", payload: outboundCall },
+      reply: `${outboundCall.contactQuery} ko call kar raha hoon.`,
+      emotion: "focused",
+    };
+  }
   const extHit = matchOfflineExternalAction(transcript, { isOffline: true });
   if (extHit) {
     return {

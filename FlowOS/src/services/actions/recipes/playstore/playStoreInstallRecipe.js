@@ -192,7 +192,7 @@ const handleActionButtons = async (nodes, appName, sponsoredBands = []) => {
  * Skips Sponsored/Ad cards, opens the matching non-sponsored app detail page first,
  * then taps Install and records pendingInstall for onPackageInstalled completion tracking.
  */
-export const runPlayStoreRecipe = async (params = {}) => {
+export const runPlayStoreRecipe = async (params = {}, options = {}) => {
   try {
     const timer = createStepTimer("playstore");
     const appName = String(params.appName || params.query || "").trim();
@@ -271,32 +271,27 @@ export const runPlayStoreRecipe = async (params = {}) => {
     const directRes = await handleActionButtons(nodes, appName, getSponsoredBands(nodes));
     if (directRes.done) return directRes.result;
 
-    // 3. Wait for non-blank loaded frame (>18KB), then hand off to visualActionLoop (no Stop-pill blind tap!)
-    let loaded = false;
-    for (let w = 0; w < 3; w += 1) {
-      const f = await captureCompactShot({ maxAgeMs: 1200 });
-      if (f?.ok && (Number(f.frameBytes) || 0) > 18000 && !f.isBlankOrBlack) {
-        loaded = true;
-        break;
-      }
-      await nativeDelay(600);
+    // 3. Hand off cleanly to the Universal Autonomous Visual Agent (never give up!)
+    const vTask = await runVisualTask({
+      goal: `In Google Play Store, open "${appName}" (avoid Sponsored ads) and tap Install`,
+      maxSteps: 8,
+      callbacks: options?.callbacks || {},
+    });
+    if (vTask?.ok) {
+      setPendingInstall({ appName, startedAt: Date.now() });
+      return { ok: true, code: "INSTALL_STARTED", narratedInLoop: Boolean(vTask?.narratedInLoop), context: { app: "Play Store", appName, via: "visual_task" } };
     }
-    if (loaded) {
-      const vTask = await runVisualTask({ goal: `Tap the Install button for ${appName} in Play Store`, maxSteps: 5 });
-      if (vTask?.ok) {
-        setPendingInstall({ appName, startedAt: Date.now() });
-        return { ok: true, code: "INSTALL_STARTED", context: { app: "Play Store", appName } };
-      }
-    }
-    const visionInstruction = "the main Install button for this app (ignore Sponsored, ads, and top Stop pill)";
-    const vRes = loaded ? await locateAndTap(visionInstruction) : { ok: false, reason: "blank_loading_screen" };
+
+    const f = await captureCompactShot({ maxAgeMs: 1200 });
+    const loaded = Boolean(f?.ok && (Number(f.frameBytes) || 0) > 12000 && !f.isBlankOrBlack);
+    const vRes = loaded ? await locateAndTap("the main Install button for this app (ignore Sponsored, ads, and top Stop pill)") : { ok: false, reason: "blank_loading_screen" };
     console.log(`[recipe:playstore] vision_fallback loaded=${loaded} ok=${Boolean(vRes?.ok)}`);
     if (vRes?.ok) {
       setPendingInstall({ appName, startedAt: Date.now() });
       return { ok: true, code: "INSTALL_STARTED", context: { app: "Play Store", appName } };
     }
 
-    return { ok: false, code: "INSTALL_BUTTON_NOT_FOUND", context: { app: "Play Store", appName } };
+    return { ok: false, code: "INSTALL_BUTTON_NOT_FOUND", narratedInLoop: Boolean(vTask?.narratedInLoop), context: { app: "Play Store", appName } };
   } catch (err) {
     console.warn("[recipe:playstore] error:", err?.message || String(err));
     return { ok: false, code: "PLAYSTORE_ERROR", context: { app: "Play Store", detail: err?.message || "unknown" } };

@@ -38,6 +38,8 @@ object FlowAccessibilityWatcher {
   @Volatile var onPanicStop: ((Long) -> Unit)? = null
   @Volatile var onWindowChanged: ((Map<String, Any?>) -> Unit)? = null
   @Volatile var onUserTouchOverride: ((Map<String, Any?>) -> Unit)? = null
+  @Volatile var lastUserTouchOverrideAtMs: Long = 0L
+  @Volatile var lastPanicStopAtMs: Long = 0L
 
   fun handleKeyEvent(event: KeyEvent?): Boolean {
     if (event == null || event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN || event.action != KeyEvent.ACTION_DOWN) {
@@ -47,6 +49,7 @@ object FlowAccessibilityWatcher {
     val now = System.currentTimeMillis()
     if (now - lastVolDownMs <= PANIC_WINDOW_MS) {
       lastVolDownMs = 0L
+      lastPanicStopAtMs = now
       FlowAnnotationOverlay.clearAnnotations()
       try { onPanicStop?.invoke(now) } catch (_: Throwable) {}
       return true
@@ -173,6 +176,7 @@ object FlowAccessibilityWatcher {
 
   fun triggerPanicStopNow(): Long {
     val now = System.currentTimeMillis()
+    lastPanicStopAtMs = now
     FlowAnnotationOverlay.clearAnnotations()
     try { onPanicStop?.invoke(now) } catch (_: Throwable) {}
     return now
@@ -192,6 +196,7 @@ object FlowAccessibilityWatcher {
     val pkg = event.packageName?.toString()?.trim().orEmpty()
     if (pkg == service.packageName || pkg == "com.android.systemui") return
     lastTouchOverrideEmitMs = now
+    lastUserTouchOverrideAtMs = now
     try {
       onUserTouchOverride?.invoke(mapOf("packageName" to pkg, "eventType" to type, "timestamp" to now))
     } catch (_: Throwable) {}
