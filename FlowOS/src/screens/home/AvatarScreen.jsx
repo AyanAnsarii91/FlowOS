@@ -14,13 +14,17 @@ import { configureAudioMode, requestMicPermission, stopChunkRecording } from "..
 import { stopSpeaking } from "../../services/audio/speechService";
 import { startBackgroundSession, stopBackgroundSession } from "../../services/session/backgroundSessionService";
 
-export default function AvatarScreen() {
+export default function AvatarScreen({ isTabActive = true }) {
   const avatarRef = useRef(null);
   const [emotesOpen, setEmotesOpen] = useState(false);
 
   useEffect(() => {
-    avatarRef.current?.setCameraPreviewMode(emotesOpen);
-  }, [emotesOpen]);
+    avatarRef.current?.setCameraPreviewMode(emotesOpen && isTabActive);
+  }, [emotesOpen, isTabActive]);
+
+  useEffect(() => {
+    avatarRef.current?.setRenderPaused(!isTabActive);
+  }, [isTabActive]);
   const insets = useSafeAreaInsets();
   const { isDark } = useAppTheme();
   const { horizontalPadding } = useResponsive();

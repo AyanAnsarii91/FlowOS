@@ -6,7 +6,7 @@ import { useAppTheme } from "../../../../store/useThemeStore";
 import { getOfflineSttStatus } from "../../../../services/offline/voice/localSttService";
 
 const MODES = [
-  { id: "cloud", label: "Cloud", sub: "Gemini / Render", icon: Cloud },
+  { id: "cloud", label: "Cloud AI", sub: "Online Assistant", icon: Cloud },
   { id: "hybrid_auto", label: "Hybrid", sub: "Auto fallback", icon: Zap },
   { id: "offline_only", label: "Offline Only", sub: "Local AI only", icon: ShieldCheck },
 ];
@@ -66,7 +66,7 @@ export default function ModeSwitcherCard({ engineMode, onSelectMode, blockedCall
       </View>
 
       <Text style={[styles.scopeNote, { color: theme.textMuted }]}>
-        Local AI Companion Only — No Gemini calls · Login &amp; app features stay active.
+        Private On-Device Assistant — 100% offline replies · Login &amp; app features stay active.
       </Text>
 
       <View style={[styles.sttRow, { backgroundColor: theme.surfaceSoft, borderColor: theme.border }]}>

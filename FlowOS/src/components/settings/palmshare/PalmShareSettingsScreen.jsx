@@ -62,6 +62,7 @@ export default function PalmShareSettingsScreen({ onBack }) {
   const [gesture, setGesture] = useState(getGestureState());
   const [warnings, setWarnings] = useState([]);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [tab, setTab] = useState("transfer"); // "transfer" | "settings" | "history"
 
   useEffect(() => {
     hydratePalmShareStore()
@@ -195,66 +196,91 @@ export default function PalmShareSettingsScreen({ onBack }) {
           </View>
         ) : null}
 
-        <PalmShareModeCard
-          theme={theme}
-          settings={store.settings}
-          mode={rt.mode}
-          busy={rt.busy}
-          onUpdateSettings={(patch) => updatePalmShareSettings(patch)}
-          onStartReceiving={startReceiving}
-          onStartScanning={startScanning}
-          onStopSession={stopSession}
-          onOpenGuide={() => setShowOnboarding(true)}
-        />
-
-        <PalmSharePeersCard
-          theme={theme}
-          peers={rt.peers}
-          connectedPeer={rt.connectedPeer}
-          incomingRequest={rt.incomingRequest}
-          activeTransfer={rt.activeTransfer}
-          warnings={warnings}
-          onConnectPeer={connectPeer}
-          onDisconnectPeer={disconnectPeer}
-          onRespondConnection={respondConnection}
-          onPickFile={async () => handlePickedResult(await pickAnyFile())}
-          onPickMedia={async () => handlePickedResult(await pickRecentMediaItem())}
-          onGrabScreenshot={async () => handlePickedResult(await grabScreenshotFile())}
-          onCancelTransfer={cancelActiveTransfer}
-        />
-
-        <PalmSharePermissionsCard
-          theme={theme}
-          permissions={rt.permissions}
-          saveSubfolder={store.settings.saveSubfolder}
-          onRequestGroup={requestPalmSharePermissions}
-          onOpenSettings={openPalmShareAppSettings}
-        />
-
-        <PalmShareSecurityCard
-          theme={theme}
-          settings={store.settings}
-          gestureState={gesture}
-          onUpdateSettings={(patch) => updatePalmShareSettings(patch)}
-          onToggleGestureMode={handleToggleGestureMode}
-          onRequestCameraPerm={requestGestureCameraPermission}
-          onOpenSettings={openPalmShareAppSettings}
-          onToggleGestureTest={handleToggleGestureTest}
-        />
-
-        <View style={[styles.learnCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-          <Text style={[styles.learnTitle, { color: theme.text }]}>Learn Gestures</Text>
-          <Text style={[styles.learnRow, { color: theme.textMuted }]}>✋ Open Palm → Ready to grab</Text>
-          <Text style={[styles.learnRow, { color: theme.textMuted }]}>✊ Fist (hold 250ms) → Grab context item</Text>
-          <Text style={[styles.learnRow, { color: theme.textMuted }]}>👐 Open Palm after Fist → Send / Scan peer</Text>
-          <Text style={[styles.learnRow, { color: theme.textMuted }]}>✊ Fist during transfer → Cancel immediately</Text>
+        <View style={styles.tabRow}>
+          {[
+            { k: "transfer", l: "Transfer" },
+            { k: "settings", l: "Settings" },
+            { k: "history", l: "History" },
+          ].map((it) => {
+            const act = tab === it.k;
+            return (
+              <Pressable key={it.k} onPress={() => setTab(it.k)} style={[styles.tabPill, { backgroundColor: act ? theme.accent : theme.surface, borderColor: act ? theme.accent : theme.border }]}>
+                <Text style={[styles.tabText, { color: act ? theme.accentText : theme.text }]}>{it.l}</Text>
+              </Pressable>
+            );
+          })}
         </View>
 
-        <PalmShareHistoryCard
-          theme={theme}
-          history={store.history}
-          onClearHistory={clearPalmShareHistory}
-        />
+        {tab === "transfer" ? (
+          <>
+            <PalmShareModeCard
+              theme={theme}
+              settings={store.settings}
+              mode={rt.mode}
+              busy={rt.busy}
+              onUpdateSettings={(patch) => updatePalmShareSettings(patch)}
+              onStartReceiving={startReceiving}
+              onStartScanning={startScanning}
+              onStopSession={stopSession}
+              onOpenGuide={() => setShowOnboarding(true)}
+            />
+
+            <PalmSharePeersCard
+              theme={theme}
+              peers={rt.peers}
+              connectedPeer={rt.connectedPeer}
+              incomingRequest={rt.incomingRequest}
+              activeTransfer={rt.activeTransfer}
+              warnings={warnings}
+              onConnectPeer={connectPeer}
+              onDisconnectPeer={disconnectPeer}
+              onRespondConnection={respondConnection}
+              onPickFile={async () => handlePickedResult(await pickAnyFile())}
+              onPickMedia={async () => handlePickedResult(await pickRecentMediaItem())}
+              onGrabScreenshot={async () => handlePickedResult(await grabScreenshotFile())}
+              onCancelTransfer={cancelActiveTransfer}
+            />
+          </>
+        ) : null}
+
+        {tab === "settings" ? (
+          <>
+            <PalmSharePermissionsCard
+              theme={theme}
+              permissions={rt.permissions}
+              saveSubfolder={store.settings.saveSubfolder}
+              onRequestGroup={requestPalmSharePermissions}
+              onOpenSettings={openPalmShareAppSettings}
+            />
+
+            <PalmShareSecurityCard
+              theme={theme}
+              settings={store.settings}
+              gestureState={gesture}
+              onUpdateSettings={(patch) => updatePalmShareSettings(patch)}
+              onToggleGestureMode={handleToggleGestureMode}
+              onRequestCameraPerm={requestGestureCameraPermission}
+              onOpenSettings={openPalmShareAppSettings}
+              onToggleGestureTest={handleToggleGestureTest}
+            />
+
+            <View style={[styles.learnCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+              <Text style={[styles.learnTitle, { color: theme.text }]}>Gesture Shortcuts</Text>
+              <Text style={[styles.learnRow, { color: theme.textMuted }]}>Open Palm → Ready to grab</Text>
+              <Text style={[styles.learnRow, { color: theme.textMuted }]}>Fist (hold) → Grab item</Text>
+              <Text style={[styles.learnRow, { color: theme.textMuted }]}>Open Palm after Fist → Send / Scan peer</Text>
+              <Text style={[styles.learnRow, { color: theme.textMuted }]}>Fist during transfer → Cancel immediately</Text>
+            </View>
+          </>
+        ) : null}
+
+        {tab === "history" ? (
+          <PalmShareHistoryCard
+            theme={theme}
+            history={store.history}
+            onClearHistory={clearPalmShareHistory}
+          />
+        ) : null}
       </ScrollView>
 
       <PalmShareOnboardingModal
@@ -291,4 +317,7 @@ const styles = StyleSheet.create({
   howToRow: { flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 9 },
   howToText: { flex: 1, fontSize: 12.5, fontWeight: "700" },
   howToSub: { fontSize: 11.5, fontWeight: "600" },
+  tabRow: { flexDirection: "row", gap: 8 },
+  tabPill: { flex: 1, paddingVertical: 9, borderRadius: 12, borderWidth: 1, alignItems: "center" },
+  tabText: { fontSize: 12.5, fontWeight: "700" },
 });

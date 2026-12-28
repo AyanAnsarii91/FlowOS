@@ -10,6 +10,7 @@ import { useSessionStore } from "../../../store/useSessionStore";
 import { useResponsive } from "../../../utils/responsive";
 import { getEmoteById } from "../../../avatar/emotes/emoteCatalog";
 import { dispatchAvatarEmote, pushAvatarPrefs } from "../../../avatar/bridge/emoteDispatcher";
+import EmoteSvgIcon from "../../../avatar/icons/EmoteSvgIcon";
 import EmotesModal from "./EmotesModal";
 
 const FLIRTY_OPTS = [
@@ -212,7 +213,7 @@ export default function AvatarCustomizationScreen({ onBack, onOpenAvatar }) {
                 onPress={() => handlePlayFavorite(id)}
                 style={[styles.favChip, { backgroundColor: theme.surface, borderColor: theme.border }]}
               >
-                <Text style={styles.favEmoji}>{em.emoji}</Text>
+                <EmoteSvgIcon id={em.id} size={18} active />
                 <Text style={[styles.favLabel, { color: theme.text }]}>{em.label}</Text>
               </Pressable>
             );

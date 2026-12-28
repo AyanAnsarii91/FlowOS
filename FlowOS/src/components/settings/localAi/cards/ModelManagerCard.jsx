@@ -83,13 +83,13 @@ export default function ModelManagerCard({ selectedModelId, onSelectModel, loadS
     <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <View style={styles.header}>
         <Cpu size={16} color={theme.accent} />
-        <Text style={[styles.title, { color: theme.text }]}>On-Device Models (LiteRT-LM)</Text>
+        <Text style={[styles.title, { color: theme.text }]}>On-Device AI Models</Text>
       </View>
 
       {!sdkAvailable ? (
         <View style={styles.warnBanner}>
           <AlertTriangle size={14} color="#f59e0b" />
-          <Text style={styles.warnText}>LiteRT-LM native binding not detected in this APK.</Text>
+          <Text style={styles.warnText}>On-device AI engine not available in this APK.</Text>
         </View>
       ) : null}
 

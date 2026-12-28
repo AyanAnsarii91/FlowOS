@@ -74,6 +74,7 @@ const AvatarView = forwardRef(function AvatarView({ bgColor = "#0d1117", onStatu
     playEmote: (emoteId, opts = {}) => injectDispatch({ type: "PLAY_EMOTE", emoteId, opts }),
     stopEmote: () => injectDispatch({ type: "STOP_EMOTE" }),
     setCameraPreviewMode: (active) => injectDispatch({ type: "SET_CAMERA_PREVIEW_MODE", active: Boolean(active) }),
+    setRenderPaused: (paused) => injectDispatch({ type: "SET_RENDER_PAUSED", paused: Boolean(paused) }),
   }));
 
   const streamVrmIntoWebView = useCallback(async () => {

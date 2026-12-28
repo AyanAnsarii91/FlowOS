@@ -40,7 +40,7 @@ export default function LocalTtsCard({ ttsConfig, onUpdateTts }) {
     <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <View style={styles.header}>
         <Volume2 size={16} color={theme.accent} />
-        <Text style={[styles.title, { color: theme.text }]}>Offline Local TTS (expo-speech)</Text>
+        <Text style={[styles.title, { color: theme.text }]}>System Voice Fallback</Text>
       </View>
 
       <Text style={[styles.miniLabel, { color: theme.textMuted }]}>SPEAK MODE</Text>

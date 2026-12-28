@@ -82,7 +82,7 @@ export default function MemoryScreen() {
           <View>
             <Text style={[styles.title, { color: theme.text }]}>Memory</Text>
             <Text style={[styles.subtitle, { color: theme.textMuted }]}>
-              Ambient event log & live RAG context
+              Ambient event log &amp; live Personal Memory
             </Text>
           </View>
 

@@ -81,7 +81,7 @@ export default function TelemetryCard({ telemetry }) {
         <Text style={[styles.benchOut, { color: benchResult.error ? "#f87171" : "#10b981" }]}>
           {benchResult.error
             ? benchResult.error
-            : `Benchmark: ${benchResult.rating} · ${benchResult.tps} tok/s · TTFT ${benchResult.ttft}ms · Total ${benchResult.total}ms (cloud_calls=0)`}
+            : `Benchmark: ${benchResult.rating} · ${benchResult.tps} tok/s · TTFT ${benchResult.ttft}ms · Total ${benchResult.total}ms (Private On-Device)`}
         </Text>
       ) : null}
 

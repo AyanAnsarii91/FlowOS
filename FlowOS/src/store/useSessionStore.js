@@ -85,6 +85,18 @@ export const useSessionStore = create(
         palmShareEnabled: false,
         autoSendExplicitMessage: true,
         voiceOutputMode: "cloud_neural", // "cloud_neural" | "local_sherpa"
+        callingPrefs: {
+          enabled: false,
+          inboundMode: "ask_first",
+          autoAttendAfterSec: 0,
+          confirmBeforeDial: true,
+          introTemplate: "Hello, namaste! Main Ayan ka assistant bol raha hoon.",
+          tone: "warm",
+          language: "hinglish",
+          speakerphoneBridge: true,
+          maxCallDurationSec: 120,
+          vipAlwaysAsk: [],
+        },
         avatarPrefs: {
           flirtyLevel: "subtle", // "off" | "subtle" | "playful"
           idleEnergy: "alive", // "calm" | "alive" | "energetic"
@@ -130,6 +142,8 @@ export const useSessionStore = create(
         toggleMediaDucking: () => set((s) => ({ mediaDucking: !s.mediaDucking })),
         setVoiceOutputMode: (mode) =>
           set({ voiceOutputMode: mode === "local_sherpa" ? "local_sherpa" : "cloud_neural" }),
+        setCallingPrefs: (patch) =>
+          set((s) => ({ callingPrefs: { ...(s.callingPrefs || {}), ...(patch || {}) } })),
         setAvatarPrefs: (patch) =>
           set((s) => ({ avatarPrefs: { ...(s.avatarPrefs || {}), ...(patch || {}) } })),
         toggleFavoriteEmote: (emoteId) =>
@@ -385,6 +399,7 @@ export const useSessionStore = create(
         palmShareEnabled: s.palmShareEnabled,
         autoSendExplicitMessage: s.autoSendExplicitMessage,
         voiceOutputMode: s.voiceOutputMode,
+        callingPrefs: s.callingPrefs,
         avatarPrefs: s.avatarPrefs,
       }),
     }

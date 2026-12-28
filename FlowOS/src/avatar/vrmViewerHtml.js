@@ -129,6 +129,8 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     let baseCamPos = DEFAULT_CAM_POS.clone();
     let baseTarget = DEFAULT_TARGET.clone();
     let camPreviewMode = false;
+    let renderPaused = false;
+    let morphNanWarned = false;
     let camZoomOffset = new THREE.Vector3();
     let camTargetShift = new THREE.Vector3();
     let camAppliedShift = new THREE.Vector3();
@@ -305,6 +307,10 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           camPreviewMode = Boolean(msg.active);
           break;
         }
+        case "SET_RENDER_PAUSED": {
+          renderPaused = Boolean(msg.paused);
+          break;
+        }
         case "renderRate": {
           const fps = Number(msg.fps);
           if (Number.isFinite(fps)) {
@@ -353,6 +359,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
       stopEmote: () => dispatch({ type: "STOP_EMOTE" }),
       setAvatarPrefs: (prefs) => dispatch({ type: "SET_AVATAR_PREFS", prefs }),
       setCameraPreviewMode: (active) => dispatch({ type: "SET_CAMERA_PREVIEW_MODE", active }),
+      setRenderPaused: (paused) => dispatch({ type: "SET_RENDER_PAUSED", paused }),
       resetCamera() {
         if (currentVrm) frameCameraFullBody(currentVrm);
         else {
@@ -368,6 +375,7 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
     let lastRenderTs = 0;
     const animate = (nowTs) => {
       requestAnimationFrame(animate);
+      if (renderPaused) { clock.getDelta(); return; }
       const effectiveFps = emoteRunner.isPhysicsActive() ? Math.max(targetFps, 45) : emoteRunner.isActive() ? Math.max(targetFps, 30) : targetFps;
       if (effectiveFps <= 0) { clock.getDelta(); return; }
       const minInterval = 1000 / effectiveFps;
@@ -416,12 +424,26 @@ export const buildVrmViewerHtml = (bgColor = "#0d1117") => `<!DOCTYPE html>
           heightOffset: (eRes && eRes.active ? eRes.hipsYOffset : (gRes && gRes.hipsYOffset)) || 0,
         });
         currentVrm.update(dt);
+        currentVrm.scene.traverse((obj) => {
+          if (obj.isMesh && obj.morphTargetInfluences) {
+            for (let mi = 0; mi < obj.morphTargetInfluences.length; mi += 1) {
+              const mv = obj.morphTargetInfluences[mi];
+              if (!Number.isFinite(mv)) {
+                obj.morphTargetInfluences[mi] = 0;
+                if (!morphNanWarned) {
+                  morphNanWarned = true;
+                  post("log", { level: "warn", message: "[AvatarDiag] sanitized_nan=morph:" + (obj.name || "mesh") + ":" + mi });
+                }
+              }
+            }
+          }
+        });
       }
 
-      // Smooth camera framing shift for Emotes tray (upper ~60% clear) & stunt zoom-out
+      // Smooth camera framing shift for Emotes tray (upper ~60% clear) & generous stunt pullback
       const isStunt = emoteRunner.isPhysicsActive();
-      const targetShiftY = (camPreviewMode ? -0.34 : 0) + (isStunt ? 0.16 : 0);
-      const targetZoomZ = (camPreviewMode ? 0.62 : 0) + (isStunt ? 0.78 : 0);
+      const targetShiftY = (camPreviewMode ? -0.34 : 0) + (isStunt ? 0.24 : 0);
+      const targetZoomZ = (camPreviewMode ? 0.68 : 0) + (isStunt ? 1.18 : 0);
       const camAlpha = Math.min(1, dt * 6.5);
       camTargetShift.set(0, targetShiftY, 0);
       camZoomOffset.set(0, camPreviewMode ? 0.04 : 0, targetZoomZ);

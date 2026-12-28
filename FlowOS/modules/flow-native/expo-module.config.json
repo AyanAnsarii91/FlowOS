@@ -46,7 +46,8 @@
       "com.ayan.flowos.flownative.camera.FlowCameraPreviewModule",
       "com.ayan.flowos.flownative.device.FlowDeviceControlModule",
       "com.ayan.flowos.flownative.device.FlowIntentBridgeModule",
-      "com.ayan.flowos.flownative.files.FlowMediaStoreModule"
+      "com.ayan.flowos.flownative.files.FlowMediaStoreModule",
+      "com.ayan.flowos.flownative.calling.FlowCallAgentModule"
     ]
   }
 }

@@ -205,14 +205,14 @@ export default function LocalVoiceModelsSection({ voiceModels = {}, onUpdateVoic
     <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <View style={styles.header}>
         <Volume2 size={16} color={theme.accent} />
-        <Text style={[styles.title, { color: theme.text }]}>Offline Neural Voices & STT</Text>
+        <Text style={[styles.title, { color: theme.text }]}>On-Device Voices &amp; Recognition</Text>
         <Text style={[styles.storageBadge, { color: theme.textMuted }]}>{storageMb} MB</Text>
       </View>
 
       {!sherpaReady ? (
         <View style={styles.warnBanner}>
           <AlertTriangle size={14} color="#f59e0b" />
-          <Text style={styles.warnText}>Requires updated dev build (sherpa-onnx)</Text>
+          <Text style={styles.warnText}>Requires updated app build for local voices</Text>
         </View>
       ) : null}
 
@@ -250,7 +250,7 @@ export default function LocalVoiceModelsSection({ voiceModels = {}, onUpdateVoic
         <Text style={[styles.hinglishText, { color: theme.accentText }]}>Test Mixed Hinglish Neural Voice</Text>
       </Pressable>
 
-      <Text style={[styles.miniLabel, { color: theme.textMuted }]}>OFFLINE STT LANGUAGE</Text>
+      <Text style={[styles.miniLabel, { color: theme.textMuted }]}>VOICE RECOGNITION LANGUAGE</Text>
       <View style={styles.row}>
         {STT_LANGS.map((l) => {
           const active = (voiceModels.sttLanguage || "auto") === l.id;
@@ -269,10 +269,10 @@ export default function LocalVoiceModelsSection({ voiceModels = {}, onUpdateVoic
         Streaming runs in English mode; Auto &amp; Hindi modes use Whisper Tiny.
       </Text>
 
-      {renderGroup("OFFLINE MIC (STT) MODEL", "stt", voiceModels.sttModelId, (id) => onUpdateVoiceModels?.({ sttModelId: id }), Mic)}
+      {renderGroup("VOICE RECOGNITION MODEL", "stt", voiceModels.sttModelId, (id) => onUpdateVoiceModels?.({ sttModelId: id }), Mic)}
 
       <View style={styles.row}>
-        <Pressable onPress={() => Promise.all([unloadAllSherpa(), unloadStreamingStt()]).then(() => setStatusMsg("Unloaded sherpa engines to free RAM."))} style={[styles.footerBtn, { backgroundColor: theme.surfaceSoft, borderColor: theme.border }]}>
+        <Pressable onPress={() => Promise.all([unloadAllSherpa(), unloadStreamingStt()]).then(() => setStatusMsg("Unloaded local voice engines to free memory."))} style={[styles.footerBtn, { backgroundColor: theme.surfaceSoft, borderColor: theme.border }]}>
           <Text style={[styles.btnText, { color: theme.text }]}>Free RAM</Text>
         </Pressable>
         <Pressable onPress={handleClearAll} style={[styles.footerBtn, styles.delBtn]}>

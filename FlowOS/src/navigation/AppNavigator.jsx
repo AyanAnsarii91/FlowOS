@@ -98,9 +98,12 @@ export default function AppNavigator() {
           <FlowScreen />
         </View>
 
-        {avatarEnabled && activeTab === "avatar" ? (
-          <View style={styles.screen}>
-            <AvatarScreen />
+        {avatarEnabled ? (
+          <View
+            style={[styles.screen, activeTab !== "avatar" && styles.avatarHidden]}
+            pointerEvents={activeTab === "avatar" ? "auto" : "none"}
+          >
+            <AvatarScreen isTabActive={activeTab === "avatar"} />
           </View>
         ) : null}
 
@@ -125,6 +128,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   screen: { flex: 1 },
   hidden: { display: "none" },
+  avatarHidden: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, opacity: 0 },
   splash: { flex: 1, alignItems: "center", justifyContent: "center", gap: 14 },
   splashText: { fontSize: 12, fontWeight: "700", letterSpacing: 4 },
 });

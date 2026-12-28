@@ -324,6 +324,10 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics, post }) => {
       const tR = a.pt(a.rSh, -0.35, -0.4 + lift * 1.25, 0.65 - f.tuck * 0.35);
       solveArmToWorld(vrm, "left", tL, new THREE.Vector3(0.8, -0.2, 0.5), 0.9);
       solveArmToWorld(vrm, "right", tR, new THREE.Vector3(-0.8, -0.2, 0.5), 0.9);
+      // Damp skirt spring-bones gently while inverted during flips so skirt stays neat
+      if (Math.abs(f.pitchX) > 1.0 && Math.abs(f.pitchX) < Math.PI * 2 - 1.0 && safety) {
+        if (Math.abs(f.tuck) > 0.65) safety.resetSpringBones(vrm);
+      }
       if (f.done) {
         if (safety) { safety.resetBoneToRest(bones.hips, "hips", 1.0); safety.resetSpringBones(vrm); }
         active = null; weight = 0;
@@ -350,8 +354,8 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics, post }) => {
     } else if (k === "flying_kiss") {
       const blow = smoothstep((p - 0.38) / 0.40);
       slerpBoneEuler(bones.head, -0.05 - blow * 0.05, -0.08, -0.10, hw, "head");
-      const lips = a.pt(a.head, -0.06, 0.02, 0.58);
-      const fwd = a.pt(a.head, -0.18, 0.04, 1.48);
+      const lips = a.pt(a.head, -0.05, -0.10, 0.72);
+      const fwd = a.pt(a.head, -0.20, -0.06, 1.52);
       vTarget.lerpVectors(lips, fwd, blow);
       solveArmToWorld(vrm, "right", vTarget, pLowR, hw);
       if (!isSpeaking && exprTarget && p > 0.18 && p < 0.56) {
@@ -365,10 +369,11 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics, post }) => {
       solveArmToWorld(vrm, "right", a.pt(a.chest, -0.16, -0.35, 0.62), pLowR, hw);
     } else if (k === "finger_heart") {
       slerpBoneEuler(bones.head, -0.04, 0, -0.10, hw, "head");
-      solveArmToWorld(vrm, "left", a.pt(a.chest, 0.10, 0.20, 0.80), pLowL, hw);
-      solveArmToWorld(vrm, "right", a.pt(a.chest, -0.10, 0.20, 0.80), pLowR, hw);
-      applyFingerPose("right", { Thumb: 0.10, Index: 0.12, Middle: 0.90, Ring: 0.95, Little: 1.0 }, hw);
-      applyFingerPose("left", { Thumb: 0.10, Index: 0.12, Middle: 0.90, Ring: 0.95, Little: 1.0 }, hw);
+      // Open symmetrical heart framing in front of upper chest (no crossed overlap)
+      solveArmToWorld(vrm, "left", a.pt(a.chest, 0.24, 0.22, 0.84), pOutL, hw);
+      solveArmToWorld(vrm, "right", a.pt(a.chest, -0.24, 0.22, 0.84), pOutR, hw);
+      applyFingerPose("right", { Thumb: 0.12, Index: 0.16, Middle: 0.88, Ring: 0.94, Little: 1.0 }, hw);
+      applyFingerPose("left", { Thumb: 0.12, Index: 0.16, Middle: 0.88, Ring: 0.94, Little: 1.0 }, hw);
     } else if (k === "peace") {
       slerpBoneEuler(bones.head, -0.04, -0.06, -0.14, hw, "head");
       solveArmToWorld(vrm, "right", a.pt(a.head, -0.58, 0.12, 0.42), pOutR, hw);
@@ -420,8 +425,8 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics, post }) => {
       slerpBoneEuler(bones.head, Math.sin(t * 8.2) * 0.04, 0, 0, hw, "head");
     } else if (k === "thumbs_up") {
       slerpBoneEuler(bones.head, -0.04, 0, -0.08, hw, "head");
-      solveArmToWorld(vrm, "right", a.pt(a.rSh, -0.32, 0.15, 0.96), pLowR, hw);
-      applyFingerPose("right", { Thumb: 0.02, Index: 0.96, Middle: 1.0, Ring: 1.0, Little: 1.05 }, hw);
+      solveArmToWorld(vrm, "right", a.pt(a.rSh, -0.28, 0.08, 1.02), pLowR, hw);
+      applyFingerPose("right", { Thumb: 0.0, Index: 1.05, Middle: 1.08, Ring: 1.1, Little: 1.12 }, hw);
     } else if (k === "cheer_pump") {
       const pump = Math.sin(t * 9.0) * 0.28;
       hipsYOffset = Math.max(0, Math.abs(Math.sin(t * 4.5)) * 0.04) * hw;
@@ -458,10 +463,11 @@ const createEmoteRunner = ({ THREE, getBone, cfg, physics, post }) => {
       solveArmToWorld(vrm, "right", a.pt(a.chest, -0.28, -0.58, 0.35), pLowR, hw * 0.75);
     } else if (k === "flex_muscle") {
       slerpBoneEuler(bones.chest, -0.08, 0, 0, hw, "chest");
-      solveArmToWorld(vrm, "left", a.pt(a.lSh, 0.62, 0.58, 0.25), new THREE.Vector3(1.0, -0.3, 0.0), hw);
-      solveArmToWorld(vrm, "right", a.pt(a.rSh, -0.62, 0.58, 0.25), new THREE.Vector3(-1.0, -0.3, 0.0), hw);
-      applyFingerPose("left", { Thumb: 0.9, Index: 1.0, Middle: 1.0, Ring: 1.0, Little: 1.0 }, hw);
-      applyFingerPose("right", { Thumb: 0.9, Index: 1.0, Middle: 1.0, Ring: 1.0, Little: 1.0 }, hw);
+      // Upper arms horizontal at shoulder level, elbows out, forearms curled inward
+      solveArmToWorld(vrm, "left", a.pt(a.lSh, 0.72, 0.36, 0.36), new THREE.Vector3(1.0, -0.55, 0.0), hw);
+      solveArmToWorld(vrm, "right", a.pt(a.rSh, -0.72, 0.36, 0.36), new THREE.Vector3(-1.0, -0.55, 0.0), hw);
+      applyFingerPose("left", { Thumb: 0.9, Index: 1.05, Middle: 1.08, Ring: 1.1, Little: 1.12 }, hw);
+      applyFingerPose("right", { Thumb: 0.9, Index: 1.05, Middle: 1.08, Ring: 1.1, Little: 1.12 }, hw);
     }
 
     if (safety) safety.enforceHeadFacingFront(vrm, bones, active.isPhysics, k, p);

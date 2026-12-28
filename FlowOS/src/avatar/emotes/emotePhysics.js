@@ -216,7 +216,7 @@ export const evaluateStuntFrame = (stuntId = "jump", elapsedSec = 0, preset = "r
       hipsY: y,
       pitchX: flip.angle,
       yawY,
-      kneeBend: m.flipDir ? 0.15 + 1.38 * flip.tuck : 0.18 * Math.sin(u * Math.PI),
+      kneeBend: m.flipDir ? 0.25 + 1.55 * flip.tuck : 0.18 * Math.sin(u * Math.PI),
       armDrive: m.flipDir ? 1.2 * (1 - flip.tuck * 0.85) : 0.75 * Math.sin(u * Math.PI),
       tuck: flip.tuck,
       omega: flip.omega,
@@ -320,7 +320,7 @@ const createEmotePhysics = () => {
       const spinEase = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
       return {
         phase: "airborne", done: false, hipsY: y, pitchX: flip.angle, yawY: sp.spinRad * spinEase,
-        kneeBend: sp.flipDir ? 0.15 + 1.38 * flip.tuck : 0.18 * Math.sin(u * Math.PI),
+        kneeBend: sp.flipDir ? 0.25 + 1.55 * flip.tuck : 0.18 * Math.sin(u * Math.PI),
         armDrive: sp.flipDir ? 1.2 * (1 - flip.tuck * 0.85) : 0.75 * Math.sin(u * Math.PI),
         tuck: flip.tuck,
       };

@@ -23,7 +23,7 @@ export const smoothMouthEnvelope = (cur, target, dt = 0.016) => {
 export const LIP_SYNC_ENGINE_JS = `
 const createLipSyncEngine = ({ cfg, post } = {}) => {
   const mouthKeys = ["aa", "ih", "ou", "ee", "oh"];
-  const emotionKeys = ["happy", "joy", "fun", "angry", "sad", "sorrow", "surprised", "neutral"];
+  const emotionKeys = ["happy", "joy", "fun", "relaxed", "angry", "sad", "sorrow", "surprised", "Surprised", "neutral"];
   const MOUTH_CAPS = (cfg && cfg.mouthCaps) || { aa: 0.64, oh: 0.62, ou: 0.54, ih: 0.54, ee: 0.58 };
   const DRIFT_SNAP_MS = (cfg && cfg.driftSnapMs) || 100;
   const DRIFT_SLEW = (cfg && cfg.driftSlewRate) || 10.0;
@@ -39,9 +39,9 @@ const createLipSyncEngine = ({ cfg, post } = {}) => {
 
   const EXPR_ALIASES = {
     aa: ["aa", "a"], ih: ["ih", "i"], ou: ["ou", "u"], ee: ["ee", "e"], oh: ["oh", "o"],
-    happy: ["happy", "joy"], joy: ["joy", "happy"], fun: ["fun", "happy", "joy"],
+    happy: ["happy", "joy"], joy: ["joy", "happy"], fun: ["fun", "happy", "joy"], relaxed: ["relaxed", "fun"],
     sad: ["sad", "sorrow"], sorrow: ["sorrow", "sad"],
-    angry: ["angry"], surprised: ["surprised"], neutral: ["neutral"],
+    angry: ["angry"], surprised: ["surprised", "Surprised"], Surprised: ["Surprised", "surprised"], neutral: ["neutral"],
     blink: ["blink", "Blink"], blinkLeft: ["blinkLeft"], blinkRight: ["blinkRight"],
   };
 
@@ -49,6 +49,7 @@ const createLipSyncEngine = ({ cfg, post } = {}) => {
     happy: { key: "happy", cap: 0.14 }, joy: { key: "joy", cap: 0.14 },
     fun: { key: "fun", cap: 0.12 }, playful: { key: "fun", cap: 0.14 },
     curious: { key: "surprised", cap: 0.24 }, warm: { key: "happy", cap: 0.14 },
+    relaxed: { key: "relaxed", cap: 0.35 },
     celebratory: { key: "joy", cap: 0.14 }, confident: { key: "neutral", cap: 0 },
     helpful: { key: "fun", cap: 0.10 }, calm: { key: "neutral", cap: 0 },
     empathetic: { key: "sorrow", cap: 0.22 }, alert: { key: "surprised", cap: 0.20 },
@@ -229,8 +230,14 @@ const createLipSyncEngine = ({ cfg, post } = {}) => {
     exprTarget[mapped] = clamped;
   };
 
+  let nanWarned = false;
   const applySafe = (em, name, value) => {
-    const clamped = Math.max(0, Math.min(1, value));
+    const safeVal = Number.isFinite(value) ? value : 0;
+    if (!Number.isFinite(value) && !nanWarned && typeof post === "function") {
+      nanWarned = true;
+      post("log", { level: "warn", message: "[AvatarDiag] sanitized_nan=expr:" + name });
+    }
+    const clamped = Math.max(0, Math.min(1, safeVal));
     const candidates = EXPR_ALIASES[name] || [name];
     for (let i = 0; i < candidates.length; i += 1) {
       const key = candidates[i];
@@ -295,10 +302,18 @@ const createLipSyncEngine = ({ cfg, post } = {}) => {
         if ((k === "blinkLeft" || k === "blinkRight") && !rig.hasBlinkLR) return;
         const isMouth = Boolean(MOUTH_CAPS[k]);
         const safeDt = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0.016));
+        const curPrev = Number.isFinite(exprCurrent[k]) ? exprCurrent[k] : 0;
+        const tgtVal = Number.isFinite(exprTarget[k]) ? Math.max(0, Math.min(1, exprTarget[k])) : 0;
+        if ((!Number.isFinite(exprCurrent[k]) || !Number.isFinite(exprTarget[k])) && !nanWarned && typeof post === "function") {
+          nanWarned = true;
+          post("log", { level: "warn", message: "[AvatarDiag] sanitized_nan=state:" + k });
+        }
+        exprCurrent[k] = curPrev;
+        exprTarget[k] = tgtVal;
         // Asymmetric attack (~55ms) / release (~115ms) kills spiky open-close flapping!
-        const lambda = isMouth ? (exprTarget[k] > exprCurrent[k] ? 18.0 : 8.7) : 10.0;
+        const lambda = isMouth ? (tgtVal > curPrev ? 18.0 : 8.7) : 10.0;
         const alpha = 1 - Math.exp(-lambda * safeDt);
-        exprCurrent[k] += (exprTarget[k] - exprCurrent[k]) * alpha;
+        exprCurrent[k] = Math.max(0, Math.min(1, curPrev + (tgtVal - curPrev) * alpha));
         applySafe(em, k, exprCurrent[k]);
       });
     }

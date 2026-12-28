@@ -62,7 +62,7 @@ export default function FocusRulesCard({
         })}
       </View>
 
-      <Text style={[styles.label, { color: theme.textMuted }]}>ESCALATION MODE (GEMINI CALLS = 0)</Text>
+      <Text style={[styles.label, { color: theme.textMuted }]}>ESCALATION MODE (PRIVATE ON-DEVICE)</Text>
       <View style={styles.pillRow}>
         {ESCALATION_MODES.map((m) => {
           const active = rules.escalationMode === m.key;

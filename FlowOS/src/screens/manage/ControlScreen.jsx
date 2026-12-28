@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-nat
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
-import { ArrowLeft, Bell, Bluetooth, Calendar, Check, ChevronRight, Database, Fingerprint, Mic, Moon, ShieldCheck, Sparkles, Sun, Target, User, Volume2, WifiOff } from "lucide-react-native";
+import { ArrowLeft, Bell, Bluetooth, Calendar, Check, ChevronRight, Database, Fingerprint, Mic, Moon, PhoneCall, ShieldCheck, Sparkles, Sun, Target, User, Volume2, WifiOff } from "lucide-react-native";
 
 import { useSessionStore } from "../../store/useSessionStore";
 import { useAuthStore } from "../../store/useAuthStore";
@@ -23,6 +23,7 @@ import LocalAiSettingsScreen from "../../components/settings/localAi/LocalAiSett
 import PalmShareSettingsScreen from "../../components/settings/palmshare/PalmShareSettingsScreen";
 import FocusMateScreen from "../../components/settings/focusmate/FocusMateScreen";
 import AvatarCustomizationScreen from "../../components/settings/avatar/AvatarCustomizationScreen";
+import CallingAgentSettingsScreen from "../../components/settings/calling/CallingAgentSettingsScreen";
 
 const DURATION_OPTIONS = [15, 30, 45];
 const formatBytes = (b = 0) => (b / 1024 >= 1024 ? `${(b / 1048576).toFixed(2)} MB` : `${(b / 1024).toFixed(1)} KB`);
@@ -87,6 +88,10 @@ export default function ControlScreen({ onOpenProfile, onOpenAvatar }) {
     return <AvatarCustomizationScreen onBack={() => setSubScreen(null)} onOpenAvatar={onOpenAvatar} />;
   }
 
+  if (subScreen === "calling") {
+    return <CallingAgentSettingsScreen onBack={() => setSubScreen(null)} />;
+  }
+
   const renderBackHeader = (title) => (
     <View style={styles.subHeader}>
       <Pressable onPress={() => setSubScreen(null)} style={[styles.backBtn, { backgroundColor: theme.surface, borderColor: theme.border }]}>
@@ -114,8 +119,8 @@ export default function ControlScreen({ onOpenProfile, onOpenAvatar }) {
           <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, gap: 8 }]}>
             <View style={styles.durationRow}>
               {[
-                { key: "cloud_neural", label: "Cloud Neural" },
-                { key: "local_sherpa", label: "Local Sherpa" },
+                { key: "cloud_neural", label: "Cloud AI Voice" },
+                { key: "local_sherpa", label: "On-Device Voice" },
               ].map((opt) => {
                 const active = voiceOutputMode === opt.key;
                 return (
@@ -137,10 +142,10 @@ export default function ControlScreen({ onOpenProfile, onOpenAvatar }) {
             </View>
             <Text style={[styles.rowSub, { color: theme.textMuted }]}>
               {voiceOutputMode === "local_sherpa" && sherpaReady.ready
-                ? `Ready · ${sherpaReady.voiceLabel}${sherpaReady.isEnglishOnly ? " (English-only — Gemini replies in English)" : " (Multilingual)"}`
+                ? `Ready · ${sherpaReady.voiceLabel}${sherpaReady.isEnglishOnly ? " (English)" : " (Multilingual)"}`
                 : sherpaReady.ready
-                  ? "Default · Neerja Neural Hinglish & English (switch to Local Sherpa to skip server TTS)."
-                  : "No local Sherpa voice downloaded — tap Local Sherpa to open Offline Local AI → Voices."}
+                  ? "Default · Cloud AI Hinglish & English (switch to On-Device Voice to save data)."
+                  : "No local voice downloaded — tap On-Device Voice to open Offline AI → Voice."}
             </Text>
           </View>
           <Text style={[styles.sectionLabel, { color: theme.textMuted }]}>SESSION DURATION</Text>
@@ -184,7 +189,8 @@ export default function ControlScreen({ onOpenProfile, onOpenAvatar }) {
   }
 
   const menuRows = [
-    { key: "local_ai", icon: Sparkles, color: "#10b981", title: "Offline Local AI", sub: "LiteRT-LM, local TTS, zero-Gemini & telemetry", onPress: () => setSubScreen("local_ai") },
+    { key: "local_ai", icon: Sparkles, color: "#10b981", title: "Offline AI", sub: "On-device models, local voice & speed tuning", onPress: () => setSubScreen("local_ai") },
+    { key: "calling", icon: PhoneCall, color: "#34d399", title: "AI Calling Agent", sub: "Smart call attendance, intro & summaries", onPress: () => setSubScreen("calling") },
     { key: "avatar", icon: Sparkles, color: "#f472b6", title: "Avatar Customization", sub: avatarEnabled ? `Active · ${(avatarPrefs.flirtyLevel || "subtle")} vibe` : "Parked (Lean Core) — tap to customize", onPress: () => setSubScreen("avatar") },
     { key: "palmshare", icon: WifiOff, color: "#38bdf8", title: "PalmShare", sub: palmShareEnabled ? "Offline P2P file share · Active" : "Parked (Lean Core) — tap to configure", onPress: () => setSubScreen("palmshare") },
     { key: "focusmate", icon: Target, color: "#f59e0b", title: "FocusMate AI", sub: focusMateEnabled ? "Proactive focus coach · Active" : "Parked (Lean Core) — tap to configure", onPress: () => setSubScreen("focusmate") },

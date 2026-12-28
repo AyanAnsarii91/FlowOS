@@ -59,6 +59,8 @@ const SIDELOAD_PERMISSIONS = [
   { name: "android.permission.CALL_PHONE" },
   { name: "android.permission.ANSWER_PHONE_CALLS" },
   { name: "android.permission.READ_PHONE_STATE" },
+  { name: "android.permission.READ_CONTACTS" },
+  { name: "android.permission.MODIFY_AUDIO_SETTINGS" },
   { name: "android.permission.READ_CALL_LOG" },
   { name: "android.permission.CAMERA" },
   { name: "android.permission.FOREGROUND_SERVICE" },

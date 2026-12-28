@@ -15,6 +15,7 @@ import { useAppTheme } from "../../../store/useThemeStore";
 import { useSessionStore } from "../../../store/useSessionStore";
 import { EMOTE_CATEGORIES, filterEmotes } from "../../../avatar/emotes/emoteCatalog";
 import { dispatchAvatarEmote } from "../../../avatar/bridge/emoteDispatcher";
+import EmoteSvgIcon from "../../../avatar/icons/EmoteSvgIcon";
 
 export default function EmotesModal({ visible, onClose, onPlayEmote, onEnableAvatar }) {
   const { theme } = useAppTheme();
@@ -190,7 +191,9 @@ export default function EmotesModal({ visible, onClose, onPlayEmote, onEnableAva
                       />
                     </Pressable>
                   </View>
-                  <Text style={styles.emoji}>{item.emoji}</Text>
+                  <View style={styles.emoji}>
+                    <EmoteSvgIcon id={item.id} size={24} active={isLast} />
+                  </View>
                   <Text style={styles.tileLabel} numberOfLines={1}>
                     {item.label}
                   </Text>

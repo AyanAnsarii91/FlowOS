@@ -50,6 +50,7 @@ export default function FocusMateScreen({ onBack }) {
   const [perms, setPerms] = useState({ usage: false, overlay: false, alarm: true });
   const [aiBusy, setAiBusy] = useState(false);
   const [aiAdvice, setAiAdvice] = useState("");
+  const [tab, setTab] = useState("schedule"); // "schedule" | "shield" | "insights"
 
   const refreshPerms = async () => {
     try {
@@ -125,7 +126,7 @@ export default function FocusMateScreen({ onBack }) {
           <View style={styles.flexOne}>
             <Text style={[styles.title, { color: theme.text }]}>FocusMate AI</Text>
             <Text style={[styles.sub, { color: theme.textMuted }]}>
-              Local Context + Hybrid RAG · Zero-Nag Coach
+              Smart daily focus coach · Zero nagging
             </Text>
           </View>
         </View>
@@ -175,33 +176,54 @@ export default function FocusMateScreen({ onBack }) {
 
         <FocusDashboardCard theme={theme} store={store} />
 
-        <FocusRoutineCard
-          theme={theme}
-          store={store}
-          aiBusy={aiBusy}
-          aiAdvice={aiAdvice}
-          onAddBlock={addFocusBlock}
-          onDeleteBlock={deleteFocusBlock}
-          onStartBlock={startActiveBlock}
-          onAutoBuild={() => buildOfflineDailyRoutine(store.goals)}
-          onAiOptimize={handleAiOptimize}
-        />
+        <View style={styles.tabRow}>
+          {[
+            { k: "schedule", l: "Schedule" },
+            { k: "shield", l: "Shield" },
+            { k: "insights", l: "Insights" },
+          ].map((it) => {
+            const act = tab === it.k;
+            return (
+              <Pressable key={it.k} onPress={() => { Haptics.selectionAsync(); setTab(it.k); }} style={[styles.tabPill, { backgroundColor: act ? theme.accent : theme.surface, borderColor: act ? theme.accent : theme.border }]}>
+                <Text style={[styles.tabText, { color: act ? theme.accentText : theme.text }]}>{it.l}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
 
-        <FocusRulesCard
-          theme={theme}
-          rules={store.rules}
-          perms={perms}
-          onUpdateRules={updateFocusRules}
-          onOpenUsageSettings={openUsageAccessSettings}
-          onOpenAlarmSettings={openExactAlarmSettings}
-          onOpenOverlaySettings={openOverlaySettings}
-        />
+        {tab === "schedule" ? (
+          <FocusRoutineCard
+            theme={theme}
+            store={store}
+            aiBusy={aiBusy}
+            aiAdvice={aiAdvice}
+            onAddBlock={addFocusBlock}
+            onDeleteBlock={deleteFocusBlock}
+            onStartBlock={startActiveBlock}
+            onAutoBuild={() => buildOfflineDailyRoutine(store.goals)}
+            onAiOptimize={handleAiOptimize}
+          />
+        ) : null}
 
-        <FocusInsightsCard
-          theme={theme}
-          store={store}
-          onTestNudge={triggerTestNudge}
-        />
+        {tab === "shield" ? (
+          <FocusRulesCard
+            theme={theme}
+            rules={store.rules}
+            perms={perms}
+            onUpdateRules={updateFocusRules}
+            onOpenUsageSettings={openUsageAccessSettings}
+            onOpenAlarmSettings={openExactAlarmSettings}
+            onOpenOverlaySettings={openOverlaySettings}
+          />
+        ) : null}
+
+        {tab === "insights" ? (
+          <FocusInsightsCard
+            theme={theme}
+            store={store}
+            onTestNudge={triggerTestNudge}
+          />
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -223,4 +245,7 @@ const styles = StyleSheet.create({
   bBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 10, borderWidth: 1, paddingVertical: 8 },
   bText: { fontSize: 11.5, fontWeight: "700" },
   endBtn: { width: 36, height: 34, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  tabRow: { flexDirection: "row", gap: 8 },
+  tabPill: { flex: 1, paddingVertical: 9, borderRadius: 12, borderWidth: 1, alignItems: "center" },
+  tabText: { fontSize: 12.5, fontWeight: "700" },
 });

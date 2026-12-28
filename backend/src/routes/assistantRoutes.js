@@ -9,6 +9,7 @@ import {
 import { requireAuth } from "../middleware/authMiddleware.js";
 import { narrateOutcome } from "../services/outcomeNarrator.js";
 import { synthesizeSpeechWithMeta } from "../services/ttsService.js";
+import { generateCallTurnReply } from "../services/companion/callPersonaService.js";
 import { createStepTimer } from "../utils/stepTimer.js";
 
 const router = Router();
@@ -78,6 +79,36 @@ router.post("/speak", requireAuth, async (req, res) => {
         });
     } catch (err) {
         return res.status(200).json({ ok: false, text, audioBase64: null, reason: err?.message || "tts_error" });
+    }
+});
+
+/**
+ * POST /api/assistant/call-turn — Natural human-etiquette AI Calling Agent turn reply.
+ */
+router.post("/call-turn", requireAuth, async (req, res) => {
+    try {
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const result = await generateCallTurnReply({
+            direction: body.direction === "outbound" ? "outbound" : "inbound",
+            callerName: String(body.callerName || "Caller").slice(0, 80),
+            userName: String(body.userName || req.user?.name || "Ayan").slice(0, 60),
+            goal: String(body.goal || "").slice(0, 260),
+            introTemplate: String(body.introTemplate || "").slice(0, 220),
+            tone: String(body.tone || "warm").slice(0, 32),
+            language: String(body.language || "hinglish").slice(0, 24),
+            transcriptHistory: Array.isArray(body.transcriptHistory) ? body.transcriptHistory.slice(-12) : [],
+            latestCallerText: String(body.latestCallerText || "").slice(0, 400),
+            maxTurns: Math.max(2, Math.min(12, Number(body.maxTurns) || 8)),
+        });
+        return res.status(200).json(result);
+    } catch (err) {
+        return res.status(200).json({
+            ok: false,
+            reply: "Theek hai, main unhe bata dunga. Take care, bye!",
+            shouldHangup: false,
+            summaryBullet: "",
+            reason: err?.message || "call_turn_error",
+        });
     }
 });
 

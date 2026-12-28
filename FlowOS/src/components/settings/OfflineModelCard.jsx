@@ -142,7 +142,7 @@ export default function OfflineModelCard() {
 
       <View style={styles.toggleRow}>
         <View style={styles.flexOne}>
-          <Text style={[styles.toggleTitle, { color: theme.text }]}>Use Offline Mode (LiteRT-LM)</Text>
+          <Text style={[styles.toggleTitle, { color: theme.text }]}>Use On-Device AI (Offline Mode)</Text>
           <Text style={[styles.toggleSub, { color: theme.textMuted }]}>
             {settings.offlineModelDownloaded ? "Run local AI on device" : "Download model first to enable"}
           </Text>

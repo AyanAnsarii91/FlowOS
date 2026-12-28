@@ -12,7 +12,7 @@ export default function FocusInsightsCard({ theme, store, onTestNudge }) {
     <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <View style={styles.headerRow}>
         <Lightbulb size={16} color="#f59e0b" />
-        <Text style={[styles.cardTitle, { color: theme.text }]}>Adaptive Insights & RAG</Text>
+        <Text style={[styles.cardTitle, { color: theme.text }]}>Adaptive Insights &amp; Personal Memory</Text>
       </View>
 
       <Text style={[styles.suggestion, { color: theme.text }]}>{suggestion}</Text>
